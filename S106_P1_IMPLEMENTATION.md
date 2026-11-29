@@ -1,8 +1,15 @@
-# S106 P1 — Generators: implementation schedule
+# S106 P1 — Generators: implementation schedule (revision 2)
 
-**Date:** 2026-11-28. **Branch:** `dev-ph7-alkaline`, clean at `1d2e42ca`.
-**Status:** schedule. No source was changed. The design is
+**Date:** 2026-11-28. **Branch:** `dev-ph7-alkaline`. **Base tree:** `1d2e42ca`. The source
+at `adfdb720` is identical (those commits add only the plan and this schedule), so every
+line number below holds on either.
+**Status:** schedule. No source is changed by this document. The design is
 `S106_P1_GENERATORS_PLAN.md` (revision 5, every question answered).
+
+**Revision 2 (2026-11-28)** follows a first implementation that was reverted. What went
+wrong is recorded in `S106_P1x_FAILED_IMPLEMENTATION.md`; read it before step 0. This
+revision corrects the schedule defects that run exposed. §0.6 lists every changed entry,
+and §0.7 holds the rules the implementer must follow.
 
 **Decisions in force:** the plan's G1–G43, its §14 decision table (FQ1–FQ12), and
 RAM approved at ≈ 5,483 B (Q13). §0.4 lists the schedule-level decisions this dive had
@@ -35,25 +42,29 @@ the RAM delta (§0.3) above all.
 | Step | Entries | Why this order |
 |---|---|---|
 | 0 | B-1 | Baseline before any edit |
-| 1 | F-1 .. F-6 | 64-bit Scene automation mask; the new targets depend on it |
-| 2 | T-1 .. T-12 | Scene target table: shuffle rows out, 28 lane rows in |
-| 3 | S-1 .. S-18 | Scene settings, setters, AutoSave v4, `sceneset.scg`, identity, copy |
-| 4 | G-1 .. G-12 | `GeneratorEngine` with `off` only; hooks; service; switch-time build |
-| 5 | R-1 .. R-10 | Sequencer read routing and the `ato` gate |
+| 1 | F-1 .. F-7 | 64-bit Scene automation mask; the new targets depend on it. F-7 is its test |
+| 2 | T-1 .. T-13 | Scene target table: shuffle rows out, 28 lane rows in. T-13 is its test |
+| 3 | S-1 .. S-20 | Scene settings, setters, AutoSave v4, `sceneset.scg`, identity, copy, the stage cache (S-19). S-20 is its test |
+| 4 | G-1 .. G-13 | `GeneratorEngine` with `off` only; hooks; service; switch-time build. G-13 is its test |
+| 5 | R-1 .. R-11 | Sequencer read routing and the `ato` gate. R-11 is its test |
 | 6 | M-1 .. M-30 | Menu, buttons, LEDs, MIDI Learn fields |
 | 7 | K-1 .. K-6 | Roll values `leg` / `sus` / `l+s` (encoding only) |
-| 8 | A-1 .. A-9 | The Arpeggiator, `MNM_ARP` and the live arp |
-| 9 | L-1 .. L-14 | Colloid legato/sustain; the live-record `leg` rule |
+| 8 | A-1 .. A-11 | The Arpeggiator, `MNM_ARP` and the live arp. A-10 and A-11 are its tests |
+| 9 | L-1 .. L-15 | Colloid legato/sustain; the live-record `leg` rule; silent hits (L-15). L-14 and L-15 hold its tests |
 | 10 | C-1 .. C-6 | The commit job |
 
-**After each step:**
+**After each step** (§0.7 makes each item a stop condition):
 - `make all && make img`;
-- `make -C tools/dsp_test -k all`: only the known failures may remain (`voice_control`
-  14, `alkaline` AL-OD0, and whatever B-1 records);
-- the step's own host laws (§11);
-- `python3 tools/dsp_test/elf_hotloops.py` and the inlined-set diff against the B-1
-  baseline. Steps 5, 9 and 10 touch TIM3 or the render-loop trigger drain, so the ISR
-  bodies are diffed too (§11.2).
+- `make -C tools/dsp_test -k all`: only the known failures may remain. B-1 recorded
+  exactly 15: `voice_control` 14 and `alkaline` AL-OD0;
+- the step's own host laws (§11.1), written in the same step, passing, with each break
+  proof caught;
+- `make -C tools/dsp_test elf_p4_check` and `elf_s099_check` (B-1 baselines), plus the
+  `elf_symdump.py --compare` of the four bodies, against §11.2's expectation for the
+  step;
+- the step's flash, ITCM and SRAM1 `.bss` from `link_budget.py` and
+  `arm-none-eabi-size -A build/lxr02.elf`, recorded as a delta from the previous step in
+  `S106_P1_NOTES.md` (§0.7 R5). Never record them in this schedule.
 
 ### 0.3 RAM
 
@@ -65,18 +76,21 @@ The approved table (plan §8) is reproduced with the rows this dive measured or 
 | S | `GeneratorEngine.c` | SRAM1 | 112 | `gen_trig[7][16]` |
 | S | `GeneratorEngine.c` | SRAM1 | 3,584 | `gen_spec[7][128][4]` |
 | R | `GeneratorEngine.c` + `GeneratorArp.c` | SRAM1 | 166 | runtime state (G-2, A-3). In `GeneratorEngine.c`: masks 5 + request 1, built type 7, built lanes 28, built length 7, overrides 28 + 4, Scene-dirty 4, check cursor 1. In `GeneratorArp.c`: live arp 7 × 11 = 77 and its RNG 4. Sum 85 + 81 = 166. Plan: 228; the live arp is computed, not tabled (−62 B). |
-| C | `SceneData.c` | SRAM1 | 1,547 | 91 B × 17 `scene_t` (padding measured at S-1) |
+| C | `SceneData.c` | SRAM1 | 1,530 | 90 B × 17 `scene_t`: `scenes[16]` + `scene_background`. Measured in the first run; `scene_settings_t` grows 91 B, but `scene_t` grows 90 B because existing padding absorbs 1 |
 | F1 | `sequencer.c` | SRAM1 | +4 | `seq_scene_automation_dirty` 32 → 64 bit |
 | M | `menuGenerator.c` | SRAM1 | 6 | browse candidate, edit flag, Morph view, commit state, LED cache valid, last type |
 | **L** | **`InstrumentManager.c`** | **SRAM1** | **+6** | **`instrumentManager_gateHold[6]`, the sustain hold request (L-4)** |
-| **L** | **`MidiNoteModes.c`** | **SRAM1** | **+14** | **`midiNoteMode_held[7]` (keys held per track, normal mode), `midiNoteMode_legPend[7]` (L-10)** |
+| **L** | **`MidiNoteModes.c`** | **SRAM1** | **+21** | **`midiNoteMode_held[7]` (keys held per track, normal mode), `midiNoteMode_legPend[7]`, `midiNoteMode_legNote[7]` (the candidate's own key, L-10)** |
 | **L** | **`LiveRecord.c`** | **SRAM1** | **+7** | **`liveRec_lastHitStep[7]`, the step a hit was placed on (L-12)** |
 | **M** | **`MidiLearn.c`** | **SRAM1** | **+1** | **`midiLearn_targetField`, the field of a waiting generator Learn (M-28)** |
 | **A** | **`GeneratorEngine.c`** | **SRAM1** | **+2** | **`gen_freezeMask`, `gen_uiChanged` (C-4, M-24)** |
-| | | **Total** | **≈ 5,449 B** | approved ≈ 5,483; net −34 B; new rows +30 B |
+| **FS** | **`filesystem.c`** | **SRAM1** | **+88** | **`fs_stage_workspace`: `FS_STAGE_CACHE_BYTES` 2,048 → 2,136 (S-19). Forced: the stage-cache static assert (`filesystem.c:1189`) fails once `scene_settings_t` is 166 B. 2,136 is the smallest value both asserts accept (verified with the target flags: 2,135 fails)** |
+| | | **Total** | **≈ 5,527 B** | in symbols, against the approved ≈ 5,483 (+44 B). The first run also measured 24 B of section padding (`.bss` alignment +12, `.data` +12), so expect ≈ 5,551 B in `arm-none-eabi-size -A` |
 
-The total is below the approved figure, because the live arp shrank. The bold rows are
-new objects with new owners, so they are listed for sign-off all the same.
+The total is above the approved figure because of the forced stage-cache growth (+88)
+and the legato key byte (+7). The bold rows are new or enlarged objects, and each needs
+your sign-off. If the measured `.bss` + `.data` delta after step 10 exceeds 5,560 B,
+stop and report the symbol-by-symbol difference (§0.7 R4).
 
 ### 0.4 Schedule decisions needing your confirmation
 
@@ -93,6 +107,10 @@ new objects with new owners, so they are listed for sign-off all the same.
 | SD9 | **`clear track … all` does not reset the generator.** | Not in the plan; flagged in case you want it. |
 | SD10 | **A track's rebuilds are frozen while its commit job runs.** | The commit's own Pattern writes would otherwise request rebuilds that change the store it is reading. |
 | SD11 | **Tracks 6 and 7 share one held-key group** (slot 5) in `MidiNoteModes`, as paraphonic Colloid already does. | The note-mode pools are keyed by slot (`MidiNoteModes.c:122–126`, `:205`). Two arp tracks on slot 5 fed on one channel see one held set. |
+| SD12 | **`mixer_calcNextSampleBlock`'s body changes at step 9** (≈ +25 instructions, per block, measured in the first run). Its per-sample loops stay exact (`elf_p4_check` 37/37, `elf_s099_check` 16/16). | The sustain-hold consumption (L-8) sits in `instrumentManager_calcSlotAsync()`, which LTO inlines into the mixer. It is control work, once per slot per block: under 1 instruction per sample by the S093 rule. Any slot-side consumer of a TIM3 request lands there. |
+| SD13 | **`FS_STAGE_CACHE_BYTES` grows 2,048 → 2,136 (+88 B SRAM1, S-19).** | Forced by the stage-cache static assert once `scene_settings_t` is 166 B. The plan and the first schedule missed it. |
+| SD14 | **A live-record hit that did not sound places no echo mark and cancels no pending trigger** (L-15). In S106 that means every `MNM_ARP` note-on. | The echo mark exists to stop a double hit from a live note that already played. An arp key never triggers the voice (SD4), so a mark would silence the arp's own note on that step. This is plan R6's "echo marks" item. |
+| SD15 | **A commit the job refuses at its start shows `--`, like a request refused at the click** (M-11). `--` lasts until the cell is clicked again, the track changes, or the page is re-entered. | FQ2/FQ4 say a refusal is shown. The job's CLAIM phase can refuse after the click was accepted (the Scene switched, or the type changed while the job was queued). |
 
 ### 0.5 Corrections to the plan found in the dive
 
@@ -108,6 +126,71 @@ new objects with new owners, so they are listed for sign-off all the same.
 | The legato rule detected at note-on | The release usually arrives after the new note-on; `MNM_NORMAL` keeps no held state (`MidiNoteModes.c:654–664`) | Held state per track in `MidiNoteModes`, decided at the release, applied by `liveRec_markLegato()` (L-10 .. L-13) |
 | `gen_builtScene[7]` | Rebuild requests use the played Scene; nothing reads the built Scene | Dropped (−7 B) |
 | Scene targets "1 spare" | 42 − 7 + 28 = 63 | Unchanged; the spare stays free (FQ12) |
+| §1.9 "Loads … reach `pat_markSceneDirty()`" is enough to rebuild | A root Scene Load assigns `target->settings` directly (`filesystem.c:18531`), calls no SceneData setter and makes no switch. The Pattern-dirty signal is the only notice the engine gets. | `gen_service()` requests every track that plays a dirty Scene, whatever its type; the rebuild refreshes the masks first (G-2). Otherwise an `off` → `arp` load is never seen. |
+| §6.1 lists `nln` as `fil` + 16 values | G28 gives `nln` 4 bits with 16 values (`1 … 100`); 17 values do not fit | G28 holds: 16 values, no `fil`, default index 15 = `100` (A-3) |
+| R6 lists echo marks among the interactions to confirm | `liveRec_commitHit()` places an echo mark or cancels a pending trigger for every recorded hit (`LiveRecord.c:1218–1221`) | L-15, SD14 |
+| §6.6 "the first note plays at the track's next step" | The live arp is read through `gen_readStep()`, whose ready test (G10) would silence a hold on a track that was just switched | The live branch comes before the ready test (A-4) |
+
+### 0.6 What revision 2 changes (against the schedule of the first run)
+
+| Entry | Change | Why (`S106_P1x_FAILED_IMPLEMENTATION.md`) |
+|---|---|---|
+| §0.2, §0.7 | Each step's gates are stop conditions; tests are written in their own step; measurements go to `S106_P1_NOTES.md` | F-T1, F-P1 |
+| §0.3 | RAM rows: Scene measured 1,530; MidiNoteModes +21; stage cache +88; total ≈ 5,527 | F-R1 |
+| G-2 | `gen_refreshMasks()` also clears `gen_liveMask` for an `off` type. `gen_service()` requests every track on a dirty Scene, not only active ones | F-B1, F-M2 |
+| S-19 (new) | `FS_STAGE_CACHE_BYTES` 2,136 and its comment | F-R1 |
+| A-3 | `nln` has no `fil` (16 values, G28) | F-M4 |
+| A-4 | The live branch comes before the ready test | F-M1 |
+| A-8 | The arp group's slot is mapped back to its track(s); slot 5 checks tracks 6 and 7 | F-B3 |
+| K-1, K-6 | The trigger branch moves into two extractable helpers (`seq_fireStepTrigger()`, `seq_firePlainStep()`). `seq_rolltypes` compiles the extracted firmware code and the real macros | F-T2 |
+| L-3, L-5 | Call the K-1 helpers instead of open-coding the branch | F-T2 |
+| L-10 | The `leg` rule remembers the candidate's own key; only another key's release marks `leg` | F-B4 |
+| L-15 (new) | A hit that did not sound places no echo mark (SD14) | F-B2 |
+| M-10, M-11, M-24 | The held edit computes one field value and writes it into each held step's own lanes; the commit refusal shows `--` (SD15) | F-B5, F-M3 |
+| C-2 | The dispatch keeps the existing ternary and adds one `if`; the commit executor is `noinline` | F-F1 |
+| §11 | Every host test is specified with its harness, extracted functions, stubs and break proof. §11.2 states SD12 | F-T1, F-T2, F-G1 |
+
+### 0.7 Rules for the implementer (binding for this schedule)
+
+- **R1 — No step without its gates.** A step is done only when everything in §0.2's
+  "After each step" list passes, including that step's §11.1 laws and break proofs. If a
+  gate fails, stop and report; never carry a failing or unwritten gate to the next step.
+  "Host tests not yet written" is not a valid step outcome.
+- **R2 — Tests exercise the firmware.** The code under test is always the firmware's own
+  text. It is extracted at build time with `tools/dsp_test/extract.py` (`--func`,
+  `--object`, `--typedef`, `--macro`, or `--body` for a whole file without its quoted
+  includes), or compiled from the source file with a host-test include switch (the
+  `MIDI_NOTEMODE_HOST_TEST` pattern). The rules:
+  - Hand-written host stand-ins (a `*_host.h`, as `tools/midi_test/notemode_host.h`)
+    may provide only the *dependencies* the code calls or reads: other modules'
+    functions, platform intrinsics (`__get_PRIMASK()` …), and types or constants the
+    extractor cannot reach.
+  - A test never hand-copies a function, macro, table or type that belongs to the change
+    under test. The first run's `seq_rolltypes` redefined `SEQ_ROLL_*` and tested only
+    its own copy.
+  - A break proof seds the extracted firmware text (under `build/`) and must fail a named
+    law. A break proof that patches the test file is not a break proof.
+- **R3 — Only the listed changes.** Change only what an entry names. If the build forces
+  anything else (a static assert, a size, a new include), stop and report it with its
+  byte cost. S-19 exists because the first run grew a buffer silently.
+- **R4 — RAM.** After steps 3, 4, 8, 9 and 10, compare the `.bss` + `.data` delta from
+  B-1 with §0.3, using `arm-none-eabi-nm -S` symbol sizes. Any object not in §0.3, or
+  any row more than 8 B over, stops the work for sign-off.
+- **R5 — Flash.** After every step, record the flash delta from the previous step in
+  `S106_P1_NOTES.md`. The first run grew +22,332 B against an estimate of +10..14 KB.
+  If the cumulative delta passes **+14,000 B**, stop and report the per-symbol
+  difference (`arm-none-eabi-nm -S --size-sort`, base vs now) before continuing.
+- **R6 — Shapes that move LTO inlining.** Do not convert an existing dispatch, ternary
+  or call shape into another form unless an entry shows the new form. C-2 is the known
+  case: the first run's `switch` merged `ccCopy_runJob()` and `ccClear_runJob()` into a
+  9,012 B `ccSvc_tick()`. After step 10, `arm-none-eabi-nm build/lxr02.elf` must still
+  list `ccCopy_runJob` and `ccClear_runJob` as separate symbols.
+- **R7 — Notes go elsewhere.** Implementation notes, measurements and deviations go to
+  `S106_P1_NOTES.md` (new, repository root). This schedule is not edited during
+  implementation.
+- **R8 — Exit report.** State each gate's result as measured: suite failures by name,
+  each loop-gate line, each body-compare line, flash, ITCM, `.bss`, `.data`. Never
+  report "gates pass" without the numbers.
 
 ---
 
@@ -128,6 +211,19 @@ make -C tools/dsp_test -k all > tools/dsp_test/baselines/s106p1/host_suite.txt 2
 
 - Copy the `link_budget.py` lines (flash, ITCM, SRAM1 `.bss`) into
   `tools/dsp_test/baselines/s106p1/link_budget.txt`.
+- Record the section and symbol baselines that R4 and R5 compare against (§0.7):
+
+  ```
+  arm-none-eabi-size -A build/lxr02.elf > tools/dsp_test/baselines/s106p1/sections.txt
+  arm-none-eabi-nm -S --size-sort build/lxr02.elf > tools/dsp_test/baselines/s106p1/symbols.txt
+  ```
+
+  Expected at `1d2e42ca` (measured): flash 710,780 B used (headroom 42,884), ITCM 15,424,
+  `.bss` 289,052, `.data` 460. A different figure means the base is not clean: stop.
+- `host_suite.txt` must show exactly the 15 known failures (`voice_control` 14, `alkaline`
+  AL-OD0).
+- If `tools/dsp_test/baselines/s106p1/` survives from the first run, delete it and
+  record it again. Baselines are taken only from the clean base.
 - The RAM rows of §0.3 are checked against the after-step-3 and after-step-10 figures.
 - **The gates after each step:**
   - `make -C tools/dsp_test elf_p4_check P4BASE=baselines/s106p1/p4base`
@@ -147,16 +243,37 @@ Every entry is in `Core/Sequencer/sequencer.c`. Apply bottom-up.
 
 Anchor: `seq_scene_automation_dirty |= (1u << index);`
 
+Replace the line with a call:
+
 ```c
-	/*
-	 * S106 P1: 64-bit restore bitmap. The Scene target table has up to 64
-	 * rows (SceneModTargets.c static assert), so a 32-bit shift by an index of
-	 * 32..63 was undefined; on Cortex-M7 the register LSL gave 0 and the
-	 * targets at indices 32..41 (tracks 5-7 scale, all shuffle before S106)
-	 * never set their bit. Affiliates: seq_restoreAllSceneAutomation().
-	 */
-	seq_scene_automation_dirty |= (1ull << index);
+	seq_markSceneAutomationBit(index);   /* S106 P1: 64-bit, see the helper */
 ```
+
+and add the helper directly after `seq_clearSceneAutomationBit()` (F-4), so the host test
+can extract the set and the clear together:
+
+```c
+/*
+ * Set one bit in the Scene-automation restore bitmap (S106 P1).
+ *
+ * What: marks Scene target index `index` (0..63) for the transport restore.
+ * Why: the Scene target table has up to 64 rows (SceneModTargets.c static
+ * assert), so the former 32-bit shift by an index of 32..63 was undefined; on
+ * Cortex-M7 the register LSL gave 0 and the targets at indices 32..41 (tracks
+ * 5-7 scale, all shuffle before S106) never set their bit. The generator lanes
+ * (indices 35..62) depend on this. Context: foreground (the automation drain).
+ * Affiliates: seq_clearSceneAutomationBit(), seq_restoreAllSceneAutomation().
+ */
+static void seq_markSceneAutomationBit(uint8_t index)
+{
+    if (index >= 64u)
+        return;
+    seq_scene_automation_dirty |= (1ull << index);
+}
+```
+
+Forward-declare it beside `seq_clearSceneAutomationBit()`'s prototype if a caller precedes
+the definition. `seq_applySceneAutomation()` (`:4090`) comes after it, so none does.
 
 ### F-5 — `sequencer.c:1773`, `:1804` — **Modify** (`seq_restoreAllSceneAutomation()`)
 
@@ -234,6 +351,55 @@ static uint64_t seq_scene_automation_dirty;
 ```
 
 The zero assignments at `:1578` and `:1600` need no change.
+
+### F-7 — host test `seq_scenemask` — **New file** `tools/dsp_test/modules/seq_scenemask.c` and a Makefile rule
+
+**Extraction** (verified: `extract.py` finds each selector):
+
+```make
+# S106 P1: the 64-bit Scene restore bitmap (F1). Break: the 32-bit shift must
+# fail SM-1.
+seq_scenemask: | $(GEN)
+	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.c \
+	  --func seq_clearSceneAutomationBit --func seq_markSceneAutomationBit \
+	  --out $(GEN)/seq_scenemask_funcs.c
+	$(HOSTCC) $(HOSTFLAGS) -I$(GEN) modules/seq_scenemask.c -o build/seq_scenemask -lm
+	./build/seq_scenemask
+	mkdir -p build/break_scenemask
+	sed 's/seq_scene_automation_dirty |= (1ull << index);/seq_scene_automation_dirty |= (uint32_t)(1u << index);/' \
+	  $(GEN)/seq_scenemask_funcs.c > build/break_scenemask/seq_scenemask_funcs.c
+	@grep -q '(uint32_t)(1u << index)' build/break_scenemask/seq_scenemask_funcs.c || \
+	  { echo "seq_scenemask_break: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_scenemask $(HOSTFLAGS) modules/seq_scenemask.c \
+	  -o build/seq_scenemask_break -lm
+	@if ./build/seq_scenemask_break >/dev/null 2>&1; then \
+	  echo "seq_scenemask_break: FAILED (the 32-bit shift was not caught)"; \
+	  exit 1; else echo "seq_scenemask_break: caught (SM-1 fails as expected)"; fi
+```
+
+Add `seq_scenemask` to the `all:` list (`tools/dsp_test/Makefile:66`).
+
+**The test file** owns the one static the functions touch, then includes the extracted
+text:
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+static uint64_t seq_scene_automation_dirty;    /* the sequencer.c static */
+#include "seq_scenemask_funcs.c"
+```
+
+The index is read through a `volatile uint8_t`, so the shift happens at run time, as
+in the firmware.
+
+**Laws:**
+- **SM-1:** from 0, mark 41 then 62: the mask is exactly `(1ull << 41) | (1ull << 62)`.
+- **SM-2:** then clear 41: the mask is exactly `1ull << 62`.
+- **SM-3:** mark 64 and clear 64 leave the mask unchanged.
+- **SM-4:** marking each index 0..63 in turn gives all 64 bits, popcount 64.
+
+The break build's 32-bit shift sets bit 9 for index 41 (a 5-bit shift count on both
+x86-64 and arm64), so SM-1 fails.
 
 ---
 
@@ -672,6 +838,65 @@ The field-row form is M-28.
   `presetMorphEngine.c:1164`) is unchanged.
 - `copyOps.c:399` and `menu.c:15068` iterate the table by count and pick the rows up.
 - `InstrumentManager.c:1740` and `MidiLearn.c:115` use the index API and need no change.
+
+### T-13 — host test `scene_targets` — **New file** `tools/dsp_test/modules/scene_targets.c` and a Makefile rule
+
+**Extraction** (prototyped on the first run's tree: it compiles and gives 63 rows, no
+shuffle row, `1g1` = 419, `7g4` = 446):
+
+```make
+# S106 P1: the Scene target table after shuffle out / 28 lanes in. Break: a
+# swapped lane must fail ST-1.
+scene_targets: | $(GEN)
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/InstrumentManager.h \
+	  --macro INSTRUMENT_VOICE_ID_COUNT --macro INSTRUMENT_PARAM_INVALID \
+	  --out $(GEN)/st_im.h
+	$(EX) --src $(ROOT)/Core/Bank/Scene/SceneModTargets.h \
+	  --typedef scene_mod_target_kind_t --typedef scene_mod_target_use_t \
+	  --typedef scene_mod_target_descriptor_t --out $(GEN)/st_types.h
+	$(EX) --src $(ROOT)/Core/Bank/Scene/SceneModTargets.c \
+	  --macro SCENE_MOD_TARGET_BASE --macro SCENE_MOD_TARGET_ID \
+	  --object scene_mod_targets --macro SCENE_MOD_TARGET_COUNT \
+	  --func sceneModTarget_genLaneId --out $(GEN)/st_funcs.c
+	$(HOSTCC) $(HOSTFLAGS) -I$(GEN) modules/scene_targets.c -o build/scene_targets -lm
+	./build/scene_targets
+	mkdir -p build/break_targets
+	sed 's/SCENE_GEN_LANE_ROW(36u, 0u, 1u,/SCENE_GEN_LANE_ROW(36u, 0u, 2u,/' \
+	  $(GEN)/st_funcs.c > build/break_targets/st_funcs.c
+	@grep -q 'SCENE_GEN_LANE_ROW(36u, 0u, 2u,' build/break_targets/st_funcs.c || \
+	  { echo "scene_targets_break: sed did not apply"; exit 1; }
+	cp $(GEN)/st_im.h $(GEN)/st_types.h build/break_targets/
+	$(HOSTCC) -Ibuild/break_targets $(HOSTFLAGS) modules/scene_targets.c \
+	  -o build/scene_targets_break -lm
+	@if ./build/scene_targets_break >/dev/null 2>&1; then \
+	  echo "scene_targets_break: FAILED (a swapped lane was not caught)"; \
+	  exit 1; else echo "scene_targets_break: caught (ST-1 fails as expected)"; fi
+```
+
+**The test file's head.** `scene_mod_target_id_t` is a one-line `typedef` that the
+extractor cannot reach (verified: `--typedef` reports it not found), so the test declares
+it, as R2 allows:
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+#include "st_im.h"
+typedef uint16_t scene_mod_target_id_t;   /* SceneModTargets.h:7, not extractable */
+#include "st_types.h"
+#include "st_funcs.c"
+```
+
+**Laws:**
+- **ST-1:** `SCENE_MOD_TARGET_COUNT == 63`. For every track t 0..6 and lane l 0..3,
+  `sceneModTarget_genLaneId(t, l) == 419 + 4t + l`, and the row at index 35 + 4t + l has:
+  - kind `GEN_LANE`;
+  - `voice_slot` t and `param` l;
+  - `min_value` 0 and `max_value` 127;
+  - `use_flags == SCENE_MOD_TARGET_USE_AUTOMATION`.
+- **ST-2:** no row has kind `SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE`.
+- **ST-3:** `genLaneId(7, 0)` and `genLaneId(0, 4)` are `INSTRUMENT_PARAM_INVALID`.
+- **ST-4:** for every row i, `id == 384 + i`, so no earlier ID moved. Rows 0..34 keep
+  `param` 0.
 
 ---
 
@@ -1315,6 +1540,100 @@ After the `pat_setTrackAutoSmooth(...)` call inside `if (s) {`:
 Scene copy (`ccCopy_runScene()` / `ccCopy_runSceneSettings()`) reaches
 `scene_commitSettings()` and is covered by S-5.
 
+### S-19 — `Core/Hardware/SD/filesystem.c:1041`, `:1056` — **Modify** (the stage cache: forced growth, SD13)
+
+S-1 makes `scene_settings_t` 166 B. The stage-cache assert at `:1189–1195` then fails,
+because the cache must hold three 512-cell images, the Scene and Kit settings, six
+types and the 420 B Effect reserve. **2,136 is the smallest value both asserts
+(`:1189`, `:1197`) accept** (verified with the target flags: 2,135 fails, 2,136
+passes). Do not round it up.
+
+```c
+#define FS_STAGE_CACHE_BYTES          2136u   /* S106 P1: was 2048 (SD13) */
+```
+
+The first line of the comment block above it (`:1041`):
+
+```c
+ * What: 2,136 bytes of aligned SRAM for one Kit, one Instrument, or one
+ * Scene-with-Kit staging image (S106 P1: was 2,048; +88 B for the 91 B of
+ * Scene generator settings, the smallest size the asserts below accept).
+```
+
+RAM row FS in §0.3 (+88 B, needs sign-off).
+
+### S-20 — host test `autosave_scene` — **New file** `tools/dsp_test/modules/autosave_scene.c` and a Makefile rule
+
+The getter and the apply loop are extracted from the firmware (verified: every selector
+below is found). The test supplies stand-ins for what they call.
+
+```make
+# S106 P1: AutoSave v4 Scene cells 76..166 (the generator groups) round trip
+# through the real getter and apply loop. Break: a shifted lane base must fail
+# AS-2.
+autosave_scene: | $(GEN)
+	$(EX) --src $(ROOT)/Core/Bank/Scene/Pattern/PatternData.h \
+	  --macro NUM_TRACKS --out $(GEN)/as_pd.h
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/InstrumentManager.h \
+	  --macro INSTRUMENT_SLOT_COUNT --out $(GEN)/as_im.h
+	$(EX) --src $(ROOT)/Core/Bank/Scene/SceneData.h \
+	  --typedef scene_bus_comp_field_t --macro SCENE_CHAIN_SLOT_COUNT \
+	  --typedef scene_settings_t --out $(GEN)/as_sd.h
+	$(EX) --src $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.h \
+	  --macro GEN_TYPE_MASK --macro GEN_ATO_BIT --out $(GEN)/as_gen.h
+	$(EX) --src $(ROOT)/Core/Bank/Scene/Autosave.h \
+	  --typedef autosave_scene_parameter_t \
+	  --macro AUTOSAVE_SCENE_PARAMETERS_OFFSET --macro AUTOSAVE_SCENE_COUNT \
+	  --out $(GEN)/as_h.h
+	$(EX) --src $(ROOT)/Core/Bank/Scene/Autosave.c \
+	  --func autosave_getSceneParameter --func autosave_applyScenePayload \
+	  --out $(GEN)/as_funcs.c
+	$(HOSTCC) $(HOSTFLAGS) -I$(GEN) modules/autosave_scene.c -o build/autosave_scene -lm
+	./build/autosave_scene
+	mkdir -p build/break_autosave
+	sed 's/\*value = scene->settings.gen_lane\[k >> 2u\]\[k & 3u\];/*value = scene->settings.gen_lane[(k + 1u) % 28u >> 2u][((k + 1u) % 28u) \& 3u];/' \
+	  $(GEN)/as_funcs.c > build/break_autosave/as_funcs.c
+	@grep -q '(k + 1u) % 28u' build/break_autosave/as_funcs.c || \
+	  { echo "autosave_scene_break: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_autosave $(HOSTFLAGS) -I$(GEN) modules/autosave_scene.c \
+	  -o build/autosave_scene_break -lm
+	@if ./build/autosave_scene_break >/dev/null 2>&1; then \
+	  echo "autosave_scene_break: FAILED (a shifted lane base was not caught)"; \
+	  exit 1; else echo "autosave_scene_break: caught (AS-2 fails as expected)"; fi
+```
+
+The break seds only the getter's `GEN_LANE` read, `*value = scene->settings.gen_lane[k >> 2u][k & 3u];`
+(S-11's text), so the getter reads the next lane while the apply loop is unchanged. A sed
+on `…GEN_LANE_BASE);` would hit both functions, and the round trip would still pass. On
+the first run's text, the getter's lane read was the only line of that form.
+
+**Stand-ins (the test file):**
+- `typedef struct { scene_settings_t settings; } scene_t;` and `static scene_t host_scene[16];`.
+  The functions read and write only `settings`.
+- `scene_get()` and `scene_getConst()` return `&host_scene[i]`.
+- One stand-in for each setter the apply loop calls (the extracted text's callee list):
+  `scene_setMorphAmount`, `…VoiceMorphAmount`, `…VoiceAudioOut`, `…VoiceFxSendAmount`,
+  `…VoiceFxSendMorph`, `…VoiceFaderSetting`, `…TrackMidiChannel`, `…TrackMidiNote`,
+  `…TrackMorphLength`, `…TrackMorphScale`, `…TrackMorphShuffle`, `…EffectMorphAmount`,
+  `…BusCompSetting`, `…ChainCondition`, `…ChainNext`, `scene_setGenType`,
+  `scene_setGenAto`, `scene_setGenLane`, `scene_setGenLaneMorph`, `scene_setGenFixed`.
+- Each stand-in stores its value raw into the matching field. The two `gen_type` setters
+  keep each other's part of the byte (`GEN_TYPE_MASK` / `GEN_ATO_BIT`), as the firmware
+  setters do.
+
+**Laws:**
+- **AS-1:** `AUTOSAVE_SCENE_PARAM_GEN_TYPE_BASE` is 76, `…GEN_LANE_BASE` 83,
+  `…GEN_LANE_MORPH_BASE` 111, `…GEN_FIXED_BASE` 139, and `…COUNT` 167.
+- **AS-2:** build a payload where cell `76 + i` holds a distinct value for every i 0..90:
+  - the type cells hold `0x81` (`arp`, `ato` on) for odd tracks and `0x01` for even
+    tracks;
+  - the other cells hold `(i * 5 + 1) & 0x7F`.
+
+  Apply it to Scene 3. Then `autosave_getSceneParameter(&host_scene[3], 76 + i, &v)`
+  returns that cell's value for every i, and cells 0..75 return what they did before
+  (the earlier groups are unchanged).
+- **AS-3:** index 167 returns 0 (out of range).
+
 ---
 
 ## 4. GeneratorEngine: the store, the masks, the service, the hooks
@@ -1713,9 +2032,10 @@ void gen_effectiveLanes(uint8_t track, uint8_t scene, uint8_t out[GEN_LANES])
  * Refresh one track's TIM3 masks from its played Scene (S106 P1).
  *
  * What: active = the type is not off; atoOff = active and ato off. A track
- * that became off loses ready/pass/live. Called with TIM3 able to interrupt
- * (single byte read-modify-writes are made under PRIMASK by the callers that
- * need it; see gen_tracksSwitched()).
+ * that became off loses ready, pass and live (the live bit too, so a later
+ * type change back to arp never finds a stale hold; MidiNoteModes frees the
+ * held group at its next service, A-8). The masks are written under PRIMASK
+ * because TIM3 reads them.
  */
 static void gen_refreshMasks(uint8_t track)
 {
@@ -1736,6 +2056,7 @@ static void gen_refreshMasks(uint8_t track)
         gen_atoOffMask &= (uint8_t)~bit;
         gen_readyMask &= (uint8_t)~bit;
         gen_passMask &= (uint8_t)~bit;
+        gen_liveMask &= (uint8_t)~bit;
     }
     __set_PRIMASK(primask);
 }
@@ -1914,7 +2235,13 @@ void gen_clearAllStepOverrides(void)
  * One bounded foreground pass (S106 P1; plan §4.4).
  *
  * What, in order:
- *  1. Scenes whose Pattern changed request their generator tracks;
+ *  1. Scenes whose Pattern changed request every track that plays them,
+ *     whatever its type: a Scene Load replaces the settings directly
+ *     (filesystem.c filesystem_commitSceneStage(), no setter), so the
+ *     Pattern-dirty mark is the engine's only notice that a type may have
+ *     changed. The rebuild refreshes the masks first, so a track whose new
+ *     type is `off` costs one mask refresh, and one whose type became `arp`
+ *     becomes active (plan G9);
  *  2. one track (round robin) is tested: its effective lanes, or for a
  *     wrapping type its effective length, against what it was built from;
  *  3. at most one requested track is rebuilt.
@@ -1936,8 +2263,7 @@ void gen_service(void)
     __set_PRIMASK(primask);
     if (dirty != 0u)
         for (t = 0u; t < NUM_TRACKS; t++)
-            if ((gen_activeMask >> t) & 1u &&
-                ((dirty >> seq_getTrackPlayedScene(t)) & 1u))
+            if ((dirty >> seq_getTrackPlayedScene(t)) & 1u)
                 gen_requestMask |= (uint8_t)(1u << t);
 
     t = gen_checkCursor;
@@ -2238,6 +2564,103 @@ These paths do not do a switch-time build:
 
 The service rebuilds within one to seven passes (2–14 ms), and G10 keeps those tracks silent
 in between.
+
+### G-13 — host test `gen_engine` (part 1) — **New files** `tools/dsp_test/gen_host.h`, `tools/dsp_test/modules/gen_engine.c` and a Makefile rule
+
+**Harness.** The engine is compiled from its own text with `--body`, which strips the
+quoted includes (verified on the first run's files). `gen_host.h` supplies only what the
+text depends on (R2). Generated pieces:
+
+```make
+# S106 P1: GeneratorEngine (step 4: masks, fields, Morph, service; step 8 adds
+# the arp laws, A-10). Break: GE-4 must catch a lost split-field part.
+GEN_SRC := $(ROOT)/Core/Bank/Scene/Pattern
+gen_extract: | $(GEN)
+	$(EX) --src $(GEN_SRC)/PatternData.h \
+	  --macro NUM_TRACKS --macro NUM_STEPS --macro NUM_STEPS_PER_BAR \
+	  --macro PATTERN_TRACK_BYTES --typedef pat_step_specials_t \
+	  --typedef pat_automation_entry_t --out $(GEN)/gen_pd.h
+	$(EX) --src $(ROOT)/config.h --macro PAT_DEFAULT_NOTE \
+	  --macro PAT_DEFAULT_VELOCITY --out $(GEN)/gen_cfg.h
+	$(EX) --src $(ROOT)/Core/Menu/CopyClear/copyClearService.h \
+	  --typedef cc_job_t --out $(GEN)/gen_cc.h
+	$(EX) --src $(GEN_SRC)/GeneratorEngine.h --body --out $(GEN)/GeneratorEngine.host.h
+	$(EX) --src $(GEN_SRC)/GeneratorEngine.c --body --out $(GEN)/GeneratorEngine.host.c
+
+gen_engine: gen_extract
+	$(HOSTCC) $(HOSTFLAGS) -I. -I$(GEN) modules/gen_engine.c -o build/gen_engine -lm
+	./build/gen_engine
+	mkdir -p build/break_gen
+	sed 's/for (p = 0u; p < f->parts && p < 2u; p++) {/for (p = 0u; p < 1u; p++) {/' \
+	  $(GEN)/GeneratorEngine.host.c > build/break_gen/GeneratorEngine.host.c
+	@grep -q 'for (p = 0u; p < 1u; p++) {' build/break_gen/GeneratorEngine.host.c || \
+	  { echo "gen_engine_break: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_gen $(HOSTFLAGS) -I. -I$(GEN) modules/gen_engine.c \
+	  -o build/gen_engine_break -lm
+	@if ./build/gen_engine_break >/dev/null 2>&1; then \
+	  echo "gen_engine_break: FAILED (a lost split-field part was not caught)"; \
+	  exit 1; else echo "gen_engine_break: caught (GE-4 fails as expected)"; fi
+```
+
+Add `gen_engine` to `all:`. The `PAT_SPECIAL_*_BIT`, `PAT_RAW_*` and
+`PAT_BLOCK_AUTO_COUNT_MASK` macros, and `CC_JOB_GEN_COMMIT`/`CC_KIND_TRACK`, are added
+to the same `--macro` lists. The test's first compile names any that are missing.
+
+**`gen_host.h`** (dependency stand-ins only). The stand-ins are the external symbols the
+engine's object references. That list was verified with `arm-none-eabi-nm -u` on the
+first run's `GeneratorEngine.o`:
+- `ccSvc_enqueue`, `pat_isStepActive`, `pat_rawDecode`, `pat_rawEncode`,
+  `pat_rawReadBlock`;
+- `presetMorph_getResolvedVoiceAmount`;
+- `scene_getActiveIndex`, `scene_getGenType`, `scene_getGenAto`, `scene_getGenLane`,
+  `scene_getGenLaneMorph`, `scene_getGenFixed`, `scene_setGenType`;
+- `seq_getEffectiveTrackLength`, `seq_getTrackPlayedScene`;
+- from step 8: `arp_liveStep`, `gen_typeArp`;
+- plus `memset` and the intrinsics `__get_PRIMASK()`, `__disable_irq()` and
+  `__set_PRIMASK()` (no-ops on the host).
+
+They are backed by host arrays:
+- `host_type[17][7]` (bit 7 = `ato`), `host_lane[17][7][4]`, `host_morph[17][7][4]`,
+  `host_fixed[17][7][4]`;
+- `host_played[7]`, `host_active`, `host_len[7]`, `host_amount[17][6]`;
+- `host_trig[17][7][128]`, `host_spec[17][7][128]` (a `pat_step_specials_t`);
+- `host_jobs` (a count of enqueued jobs and the last `cc_job_t`).
+
+`scene_setGenType()` writes `host_type` and calls `gen_sceneSettingChanged()`, as the
+firmware setter does (S-3). The pattern stand-ins return `host_trig`/`host_spec`.
+
+**The test file** includes, in order:
+1. `gen_host.h`, `gen_pd.h`, `gen_cfg.h`, `gen_cc.h`;
+2. `GeneratorEngine.host.h`;
+3. `GeneratorEngine.host.c`.
+
+At step 4 the registry's arp slot is `0` (G-2), so `gen_typeDesc(GEN_TYPE_ARP)` falls
+back to `off`, and neither `gen_typeArp` nor `arp_liveStep` is referenced yet. A-1 and
+A-4 add those references at step 8, and A-10 then compiles the real arp into this test.
+
+**Laws (part 1, written at step 4):**
+- **GE-1 (off everywhere):** after `gen_init()` and seven `gen_service()` calls with
+  every type `off`:
+  - `gen_activeMask`, `gen_readyMask`, `gen_passMask` and `gen_atoOffMask` are all 0;
+  - `gen_readStep()` returns 0 with the default specials (63/100/0/0/0/0/100).
+- **GE-4 (packing):** with a test field descriptor holding two parts
+  `{ {1, 4, 3}, {0, 6, 1} }` (the `in3` shape of §6.3), `gen_fieldSet()` of every value
+  0..13 into lanes pre-filled with `0x7F`:
+  - `gen_fieldGet()` reads the value back;
+  - only bits 4..6 of lane 1 and bit 6 of lane 0 change;
+  - the return mask is `0x03`;
+  - value 15 is clamped to 13.
+- **GE-5 (Morph):** `gen_morphLanes()` is static in the included text, so the test calls
+  it directly. With an ordered field 0..15 from 2 to 10:
+  - amount 0 → 2, 255 → 10, 128 → 6 (rounding as §4.3);
+  - a `GEN_FIELD_ZERO_OFF` field 0 → 5 gives 0 at amount 127 and 5 at 128;
+  - an unordered field switches at 128.
+- **GE-8 (overrides):** `gen_setStepOverride(2, 1, 0x55)` sets request bit 2, and
+  `gen_effectiveLanes(2, s, out)` gives `out[1] == 0x55`. Then
+  `gen_clearAllStepOverrides()` sets request bit 2 again, and lane 1 returns to the
+  Normal value.
+
+Part 2 (GE-2, GE-3, GE-6, GE-7) needs a building type and is added at step 8 (A-10).
 
 ---
 
@@ -2566,7 +2989,55 @@ The rest of the function body is unchanged. Close the added `{` before
 	}
 ```
 
-Step 9 (L-8) changes this plain branch again for `leg`/`sus`.
+Step 7 (K-3) replaces the `seq_triggerVoice()` / `seq_lenStart()` pair with
+`seq_firePlainStep(track, sp.roll, seq_trackShuffleVel[track], seq_trackShuffleNote[track], sp.fill)`,
+and step 9 (L-3) changes that helper for `leg`/`sus`.
+
+### R-11 — host test `seq_routing` — **New file** `tools/dsp_test/modules/seq_routing.c` and a Makefile rule
+
+```make
+# S106 P1: the routed step read and the ato gate (R-1). Break: dropping the
+# pass-through test must fail RO-3.
+seq_routing: | $(GEN)
+	$(EX) --src $(ROOT)/Core/Bank/Scene/Pattern/PatternData.h \
+	  --macro NUM_TRACKS --typedef pat_step_specials_t --out $(GEN)/ro_pd.h
+	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.c \
+	  --func seq_trackRouted --func seq_stepRead \
+	  --func seq_trackReadsAutomation --func seq_stepAutomationCount \
+	  --out $(GEN)/seq_routing_funcs.c
+	$(HOSTCC) $(HOSTFLAGS) -I$(GEN) modules/seq_routing.c -o build/seq_routing -lm
+	./build/seq_routing
+	mkdir -p build/break_routing
+	sed 's/((gen_passMask & bit) == 0u ||/(1u ||/' \
+	  $(GEN)/seq_routing_funcs.c > build/break_routing/seq_routing_funcs.c
+	@grep -q '(1u ||' build/break_routing/seq_routing_funcs.c || \
+	  { echo "seq_routing_break: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_routing $(HOSTFLAGS) -I$(GEN) modules/seq_routing.c \
+	  -o build/seq_routing_break -lm
+	@if ./build/seq_routing_break >/dev/null 2>&1; then \
+	  echo "seq_routing_break: FAILED (pass-through was not caught)"; \
+	  exit 1; else echo "seq_routing_break: caught (RO-3 fails as expected)"; fi
+```
+
+The sed's pattern is R-1's `seq_trackRouted()` line `((gen_passMask & bit) == 0u ||`.
+
+**Stand-ins (the test file):**
+- the masks `gen_activeMask`, `gen_passMask`, `gen_liveMask`, `gen_atoOffMask`;
+- `seq_perTrackPattern[7]`;
+- `pat_readStepSpecials()`, `pat_isStepActive()` and `pat_stepAutomationCount()` over a
+  host Pattern image that marks each record "from Pattern";
+- `gen_readStep()`, which records `(track, step, advanceLive)` and returns a record
+  marked "from generator".
+
+**Laws:**
+- **RO-1:** an `off` track (no mask bit) returns the Pattern's trigger and specials, and
+  never calls `gen_readStep()`.
+- **RO-2:** an active, non-pass track calls `gen_readStep()` exactly once, with the
+  `advanceLive` it was given (0 and 1 both tested).
+- **RO-3:** an active pass-through track reads the Pattern.
+- **RO-4:** an active pass-through track with its live bit set calls `gen_readStep()`.
+- **RO-5:** with `gen_atoOffMask` bit t set, `seq_stepAutomationCount(t, s)` is 0 for a
+  step whose Pattern count is 3, pass-through included. With the bit clear it is 3.
 
 ---
 
@@ -2824,14 +3295,21 @@ void menuGenerator_onTrackChanged(void);
  * Field lanes and held-step edits (menu.c's gn_* overlay family).
  * menuGenerator_fieldLanes(): the Scene target IDs of a field's one or two
  *   lanes (ids[0] = part 0); returns the count (0 for non-field cells).
- * menuGenerator_heldEdit(): applies `delta` to the field in the seeded lane
- *   image `lanes` (the held step's stored lane bytes, or the retained lanes)
- *   and returns the mask of the lanes it changed.
+ * menuGenerator_heldValue(): the field's new value: its value in the seed
+ *   image `seed` (the newest held step's stored lanes, else the effective
+ *   lanes) plus `delta`, clamped to the field's range.
+ * menuGenerator_heldPut(): writes `value` into the field's bits of one held
+ *   step's own lane image `lanes` (that step's stored lanes, else the
+ *   effective lanes) and returns the mask of the lanes it touched. The caller
+ *   applies it to each held step separately, so a lane shared with another
+ *   field keeps that step's own bits of the other field (plan Q16).
  */
 uint8_t menuGenerator_fieldLanes(const menuGenerator_cell_t *cell,
                                  uint16_t ids[2]);
-uint8_t menuGenerator_heldEdit(const menuGenerator_cell_t *cell,
-                               uint8_t lanes[4], int16_t delta);
+uint8_t menuGenerator_heldValue(const menuGenerator_cell_t *cell,
+                                const uint8_t seed[4], int16_t delta);
+uint8_t menuGenerator_heldPut(const menuGenerator_cell_t *cell, uint8_t value,
+                              uint8_t lanes[4]);
 
 /*
  * MIDI Learn of a field (plan G33, FQ11; schedule SD6).
@@ -2874,9 +3352,11 @@ uint8_t menuGenerator_commitFieldFromMidi(uint8_t track, uint8_t type,
  * menuGenerator_typeEdit / _typeCandidate: the open `gen` browse (as the
  * Effect `typ`): the candidate is shown, and committed on click-out only
  * (plan G13). menuGenerator_showMorphView: SHIFT held (plan §5.3).
- * menuGenerator_commitState: 0 idle, 1 running ("..."), 2 refused ("--")
- * until the next cursor move. menuGenerator_lastType: the track's type at
- * the last paint (a type change elsewhere repairs the cursor).
+ * menuGenerator_commitState: 0 idle, 1 running ("..."), 2 refused ("--").
+ * A refusal at the click or at the job's start shows "--" until the cell is
+ * clicked again, the track changes or the page is entered (schedule SD15).
+ * menuGenerator_lastType: the track's type at the last paint (a type change
+ * elsewhere repairs the cursor).
  */
 static uint8_t menuGenerator_typeEdit;
 static uint8_t menuGenerator_typeCandidate;
@@ -3294,8 +3774,13 @@ uint8_t menuGenerator_service(void)
         menuGenerator_lastType = type;
         act |= (uint8_t)(MENU_GEN_ACT_REPAIR | MENU_GEN_ACT_REPAINT);
     }
+    /*
+     * A finished commit sets the type off (G42). If the type is still on
+     * when the job is gone, the job refused at its start (the Scene switched
+     * or the type changed while queued): show "--" (SD15).
+     */
     if (menuGenerator_commitState == 1u && !gen_commitRunning()) {
-        menuGenerator_commitState = 0u;
+        menuGenerator_commitState = (type == GEN_TYPE_OFF) ? 0u : 2u;
         act |= MENU_GEN_ACT_REPAINT;
     }
     return act;
@@ -3340,8 +3825,8 @@ uint8_t menuGenerator_fieldLanes(const menuGenerator_cell_t *cell,
     return f->parts;
 }
 
-uint8_t menuGenerator_heldEdit(const menuGenerator_cell_t *cell,
-                               uint8_t lanes[4], int16_t delta)
+uint8_t menuGenerator_heldValue(const menuGenerator_cell_t *cell,
+                                const uint8_t seed[4], int16_t delta)
 {
     const gen_field_desc_t *f;
     int16_t v;
@@ -3349,12 +3834,20 @@ uint8_t menuGenerator_heldEdit(const menuGenerator_cell_t *cell,
     if (!cell || cell->kind != MENU_GEN_CELL_FIELD)
         return 0u;
     f = &mg_desc()->fields[cell->index];
-    v = (int16_t)((int16_t)gen_fieldGet(f, lanes) + delta);
+    v = (int16_t)((int16_t)gen_fieldGet(f, seed) + delta);
     if (v < 0)
         v = 0;
     if (v >= (int16_t)f->count)
         v = (int16_t)(f->count - 1u);
-    return gen_fieldSet(f, (uint8_t)v, lanes);
+    return (uint8_t)v;
+}
+
+uint8_t menuGenerator_heldPut(const menuGenerator_cell_t *cell, uint8_t value,
+                              uint8_t lanes[4])
+{
+    if (!cell || cell->kind != MENU_GEN_CELL_FIELD)
+        return 0u;
+    return gen_fieldSet(&mg_desc()->fields[cell->index], value, lanes);
 }
 
 uint8_t menuGenerator_learnTag(const menuGenerator_cell_t *cell)
@@ -3807,12 +4300,17 @@ The definitions:
  *
  * What: the SEQ_PAGE sa_* contract for the Generator page's fields. A field
  * is one or two lanes (Scene targets 1g1..7g4 of the active track); a
- * held-step edit writes the field into each held step's lane bytes:
- *  - seed: each lane from the newest held step that stores it
- *    (va_resolveHeldValue()), else the active Scene's retained lane;
- *  - edit: menuGenerator_heldEdit() changes only the field's bits;
- *  - write: patSvc_writeStepAutomation() of each touched lane on every held
- *    step of the active track (menu_shownPattern).
+ * held-step edit writes the field into each held step's own lane bytes
+ * (plan Q16):
+ *  - value: the field's value in the seed image (each lane from the newest
+ *    held step that stores it, va_resolveHeldValue(), else the effective
+ *    lane, gen_effectiveLanes()) plus the knob delta, clamped
+ *    (menuGenerator_heldValue());
+ *  - per held step: that step's own lane image (each lane it stores,
+ *    pat_findStepAutomation(), else the effective lane), the field's bits
+ *    replaced (menuGenerator_heldPut()), and each touched lane written back
+ *    (patSvc_writeStepAutomation()). A lane shared with another field keeps
+ *    that step's own bits of the other field.
  * A split field (in3, vel) writes both lanes, so a panel edit is always
  * whole (plan §6.3). Clear removes the field's lane(s) from the held steps
  * and restarts the search. Markers: a field's name underlines when any of
@@ -3821,7 +4319,8 @@ The definitions:
  * held step stores it.
  * Inputs: the absolute cell position on the current sub-page (0..7), delta.
  * Context: foreground. Affiliates: menuGenerator_fieldLanes(),
- * menuGenerator_heldEdit(), va_resolveHeldValue(), va_queueMarkerTransaction().
+ * menuGenerator_heldValue(), menuGenerator_heldPut(), va_resolveHeldValue(),
+ * va_queueMarkerTransaction().
  */
 static uint8_t gn_cellAt(uint8_t cellPos, menu_cell_t *cell)
 {
@@ -3835,9 +4334,10 @@ static void gn_writeAutomationFromKnob(uint8_t cellPos, int8_t delta)
 {
     menu_cell_t cell;
     uint16_t ids[2];
-    uint8_t lanes[GEN_LANES];
+    uint8_t eff[GEN_LANES];
+    uint8_t seed[GEN_LANES];
     uint8_t n;
-    uint8_t touched;
+    uint8_t value;
     uint8_t l, p, i;
     uint8_t wrote = 0u;
 
@@ -3845,27 +4345,40 @@ static void gn_writeAutomationFromKnob(uint8_t cellPos, int8_t delta)
         !gn_cellAt(cellPos, &cell))
         return;
     n = menuGenerator_fieldLanes(&cell.gen, ids);
-    for (l = 0u; l < GEN_LANES; l++)
-        lanes[l] = scene_getGenLane(scene_getActiveIndex(), menu_activeVoice, l);
+    gen_effectiveLanes(menu_activeVoice, menu_shownPattern, eff);
+    memcpy(seed, eff, GEN_LANES);
     for (p = 0u; p < n; p++) {
         uint8_t v7;
         const scene_mod_target_descriptor_t *d = sceneModTarget_descriptor(ids[p]);
 
         if (d && va_resolveHeldValue((instrument_param_id_t)ids[p], &v7))
-            lanes[d->param & 3u] = v7;
+            seed[d->param & 3u] = v7;
     }
-    touched = menuGenerator_heldEdit(&cell.gen, lanes, delta);
-    for (l = 0u; l < GEN_LANES; l++) {
-        const uint16_t id = sceneModTarget_genLaneId(menu_activeVoice, l);
+    value = menuGenerator_heldValue(&cell.gen, seed, delta);
+    for (i = 0u; i < va_heldCount; i++) {
+        const uint8_t step = buttonHandler_visibleStep(va_heldOrder[i]);
+        uint8_t lanes[GEN_LANES];
+        uint8_t touched;
 
-        if (((touched >> l) & 1u) == 0u)
-            continue;
-        for (i = 0u; i < va_heldCount; i++)
+        memcpy(lanes, eff, GEN_LANES);
+        for (l = 0u; l < GEN_LANES; l++) {
+            uint8_t v7;
+
+            if (pat_findStepAutomation(menu_shownPattern, menu_activeVoice, step,
+                                       sceneModTarget_genLaneId(menu_activeVoice, l),
+                                       &v7))
+                lanes[l] = v7;
+        }
+        touched = menuGenerator_heldPut(&cell.gen, value, lanes);
+        for (l = 0u; l < GEN_LANES; l++) {
+            if (((touched >> l) & 1u) == 0u)
+                continue;
             if (patSvc_writeStepAutomation(
-                    menu_shownPattern, menu_activeVoice,
-                    buttonHandler_visibleStep(va_heldOrder[i]), id, lanes[l]))
+                    menu_shownPattern, menu_activeVoice, step,
+                    sceneModTarget_genLaneId(menu_activeVoice, l), lanes[l]))
                 wrote = 1u;
-        va_searchSceneMask |= (uint8_t)(1u << l);
+            va_searchSceneMask |= (uint8_t)(1u << l);
+        }
     }
     if (wrote) {
         va_lastEditTick = time_sysTick;
@@ -4342,16 +4855,62 @@ The deferral record and its carry stretch:
 						    seq_rollCarries(track, &sp)) {
 ```
 
-The trigger branch:
+The trigger branch moves into two small static helpers, so that the host test can extract
+the real branch (K-6, §0.7 R2). LTO inlines them back into TIM3, so the change in
+`TIM3_IRQHandler` falls at step 7, as §11.2 expects. Add them directly after
+`seq_rollBegin()` (its body ends before `seq_advanceTrackStep()`):
 
 ```c
-					} else if (SEQ_ROLL_IS_RATE(sp.roll)) {
-						seq_rollBegin(track, &sp);
-					} else {
+/*
+ * Fire one plain step (S106 P1; plan §7.1).
+ *
+ * What: the plain trigger and its length window. `roll` is the step's roll
+ * value: at step 7 it is unused, because a gate value (leg/sus/l+s) plays as
+ * a plain step; step 9 (L-3) adds the Colloid legato trigger and the sustain
+ * rule here, the single place both the step event and the deferred fire use.
+ * Context: TIM3. Affiliates: seq_fireStepTrigger(), seq_fireDeferred().
+ */
+static void seq_firePlainStep(uint8_t track, uint8_t roll, uint8_t vel,
+                              uint8_t note, uint8_t fill)
+{
+	(void)roll;
+	seq_triggerVoice(track, vel, note, 1);
+	seq_lenStart(track, fill);   /* S096 P3 */
+}
+
+/*
+ * Fire a step's own trigger (S106 P1).
+ *
+ * What: a roll rate (1..9) starts the roll engine; every other value, the gate
+ * values 10..12 included, fires a plain step. Why: a gate value reaching
+ * seq_rollBegin() would hit its ppq 0 return and silence the step.
+ * Context: TIM3 (the step event).
+ */
+static void seq_fireStepTrigger(uint8_t track, const pat_step_specials_t *sp)
+{
+	if (SEQ_ROLL_IS_RATE(sp->roll)) {
+		seq_rollBegin(track, sp);
+		return;
+	}
+	seq_firePlainStep(track, sp->roll, sp->velocity, sp->note, sp->fill);
+}
 ```
 
-Add one comment line above the trigger branch: "S106 P1: a gate value (leg/sus/l+s)
-fires a plain step; only a rate (1..9) starts a roll (SEQ_ROLL_IS_RATE())."
+The step event's branch (`sequencer.c:3963–3968`, anchor `} else if (sp.roll > 0u) {`)
+becomes:
+
+```c
+					} else {
+						/* S106 P1: only a rate (1..9) starts a roll; a gate
+						 * value plays a plain step (seq_fireStepTrigger()). */
+						seq_fireStepTrigger(track, &sp);
+					}
+```
+
+`seq_fireDeferred()`'s plain branch (`:6751–6760`) calls
+`seq_firePlainStep(track, sp.roll, seq_trackShuffleVel[track], seq_trackShuffleNote[track], sp.fill)`
+in place of its `seq_triggerVoice()` / `seq_lenStart()` pair, with `sp` read by
+`seq_stepRead()` (R-10).
 
 ### K-4 — `seq_rollBegin()` (`sequencer.c:3434`) — **No change**
 
@@ -4364,15 +4923,64 @@ guard.
 - `pat_recordStep()` stores any nonzero roll with the roll bit (`PatternData.c:886–904`).
 - Copy/paste copies the byte (`copyOps.c:588`).
 
-### K-6 — host test `seq_rolltypes` — **Add** (`tools/dsp_test/modules/seq_rolltypes.c`, Makefile rule)
+### K-6 — host test `seq_rolltypes` — **New file** `tools/dsp_test/modules/seq_rolltypes.c` and a Makefile rule
 
-Laws:
-- **RT-1:** 10..12 fire exactly one plain trigger at the step.
-- **RT-2:** they never call the roll engine.
-- **RT-3:** they cut a running roll like an empty-roll step does.
-- **RT-4:** 1..9 behave exactly as before (the S084 roll suite passes unchanged).
+The test compiles the firmware's macros and its two helpers. It never defines
+`SEQ_ROLL_*` itself; the first run's test did, and proved nothing (§0.7 R2). Every
+selector was verified on the first run's tree, except the two new helpers, which K-3
+introduces.
 
-Break proof: reverting the trigger branch to `sp.roll > 0u` fails RT-1 (a silent step).
+```make
+# S106 P1: roll values 0..12 through the real trigger helpers. Break: the old
+# `roll > 0` test (a gate value reaches the roll engine) must fail RT-1.
+seq_rolltypes: | $(GEN)
+	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.h \
+	  --macro SEQ_ROLL_RATE_MAX --macro SEQ_ROLL_LEG --macro SEQ_ROLL_SUS \
+	  --macro SEQ_ROLL_LSUS --macro SEQ_ROLL_VALUE_MAX --macro SEQ_ROLL_IS_RATE \
+	  --macro SEQ_ROLL_IS_GATE --macro SEQ_ROLL_HAS_LEG --macro SEQ_ROLL_HAS_SUS \
+	  --out $(GEN)/rt_macros.h
+	$(EX) --src $(ROOT)/Core/Bank/Scene/Pattern/PatternData.h \
+	  --typedef pat_step_specials_t --out $(GEN)/rt_pd.h
+	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.c \
+	  --func seq_firePlainStep --func seq_fireStepTrigger --out $(GEN)/rt_funcs.c
+	$(HOSTCC) $(HOSTFLAGS) -I$(GEN) modules/seq_rolltypes.c -o build/seq_rolltypes -lm
+	./build/seq_rolltypes
+	mkdir -p build/break_rolltypes
+	sed 's/#define SEQ_ROLL_IS_RATE(r) ((uint8_t)((r) >= 1u && (r) <= SEQ_ROLL_RATE_MAX))/#define SEQ_ROLL_IS_RATE(r) ((uint8_t)((r) > 0u))/' \
+	  $(GEN)/rt_macros.h > build/break_rolltypes/rt_macros.h
+	@grep -q 'SEQ_ROLL_IS_RATE(r) ((uint8_t)((r) > 0u))' build/break_rolltypes/rt_macros.h || \
+	  { echo "seq_rolltypes_break: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_rolltypes $(HOSTFLAGS) -I$(GEN) modules/seq_rolltypes.c \
+	  -o build/seq_rolltypes_break -lm
+	@if ./build/seq_rolltypes_break >/dev/null 2>&1; then \
+	  echo "seq_rolltypes_break: FAILED (a gate value reached the roll engine)"; \
+	  exit 1; else echo "seq_rolltypes_break: caught (RT-1 fails as expected)"; fi
+```
+
+The break seds the extracted `sequencer.h` macro, not the test (the sed was verified on
+macOS sed against the first run's `sequencer.h`).
+
+**The test file** includes `rt_macros.h` and `rt_pd.h`, then defines the callees as
+recorders, then includes `rt_funcs.c`:
+- `seq_triggerVoice(track, vel, note, reset)` records `{T, track, vel, note, reset}`;
+- `seq_lenStart(track, fill)` records `{W, track, fill}`;
+- `seq_rollBegin(track, sp)` records `{R, track, sp->roll}`.
+
+From step 9 the file adds `seq_triggerVoiceLegato()` (records `{L, …}`) and
+`instrumentManager_requestGateHold()` (records `{H, track}`); see L-14.
+
+**Laws (step 7):**
+- **RT-1:** for each roll value 10, 11 and 12, `seq_fireStepTrigger()` records exactly
+  `T` then `W` (one plain trigger with the step's velocity and note, then the window
+  with its fill), and never `R`.
+- **RT-2:** for each value 1..9, it records exactly one `R` with that value, and no `T`.
+- **RT-3:** for value 0, it records `T` then `W`.
+- **RT-4 (classification, real macros):** `SEQ_ROLL_IS_RATE` holds for exactly 1..9;
+  `SEQ_ROLL_IS_GATE` for exactly 10..12; `SEQ_ROLL_HAS_LEG` for exactly {10, 12};
+  `SEQ_ROLL_HAS_SUS` for exactly {11, 12}, over 0..255.
+
+The roll cut and the carry (K-3) use the same `SEQ_ROLL_IS_RATE()` that RT-4 checks.
+The S084 roll laws in the existing `sequencer` suite must still pass unchanged (§0.2).
 
 ---
 
@@ -4463,7 +5071,8 @@ static const char arpDirNames[4][4] = { "up ", "dn ", "u-d", "rnd" };
 static const char arpVelNames[16][4] = {
     "---", "1-2", "1-3", "2-3", "1-4", "2-4", "3-4", "1-5",
     "2-5", "3-5", "4-5", "rup", "rdn", "pk ", "rnd", "1st" };
-/* plan G27/G28 tables */
+/* plan G27/G28 tables. nln has 16 values and no `fil`: G28 gives it 4 bits;
+ * the plan's §6.1 row listing `fil` is the inconsistency (schedule §0.5). */
 static const uint8_t arpStepNumbers[16] = {
     1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 12u, 16u, 24u, 32u, 48u, 64u, 128u };
 static const uint8_t arpLenNumbers[16] = {
@@ -4842,18 +5451,27 @@ declares it `extern volatile`).
 
 ### A-4 — `GeneratorEngine.c` `gen_readStep()` — **Modify** (the live branch)
 
-After the default-specials block and the bounds test:
+Split G-2's combined bounds-and-ready test, and put the live branch between the two
+halves. It must come **before** the ready test: a hold plays from the track's next step
+(plan §6.6), even while the store is not ready after a switch (G10 applies to the store,
+not to the live arp).
 
 ```c
+    if (track >= NUM_TRACKS || step >= NUM_STEPS)
+        return 0u;
     /*
      * S106 P1 (plan §6.6): a MIDI hold drives the live arp, ahead of the
      * store and of the ready bit; Pattern input steps are ignored meanwhile.
      */
     if ((gen_liveMask & bit) != 0u)
         return arp_liveStep(track, advanceLive, sp);
+    if ((gen_readyMask & bit) == 0u)
+        return 0u;
 ```
 
 Remove the `(void)advanceLive;` line, and add `#include "GeneratorArp.h"`.
+`gen_commitStillValid()` (C-3) refuses a commit while the live bit is set, so the
+commit never reads the live branch's output.
 
 ### A-5 — `Core/MIDI/MidiNoteModes.h:31–37` — **Modify** (the mode)
 
@@ -5008,23 +5626,38 @@ At the top of the group loop, before `if (g->mode != MNM_PARA) continue;`:
          * S106 P1: an arp group whose track no longer resolves to MNM_ARP (the
          * type changed, all intervals went off, a Scene change) is freed and
          * its live arp ended; its keys then play nothing until pressed again.
+         * The group stores a slot, not a track: slot s < 5 is track s; slot 5
+         * is shared by tracks 5 and 6 (zero-based; panel tracks 6 and 7,
+         * SD11), so both are checked. Each track that no longer resolves to
+         * MNM_ARP has its live arp released. The group is freed when no track
+         * on the slot still resolves to MNM_ARP.
          */
         if (g->mode == MNM_ARP) {
-            uint8_t s, t = 0xFFu;
+            uint8_t s, slot = 0xFFu;
+            uint8_t keep = 0u;
+            uint8_t t;
 
             for (s = 0u; s < MIDI_NOTEMODE_GROUPS; s++)
-                if ((g->members & (uint8_t)(1u << s)) != 0u) { t = s; break; }
-            if (t == 0xFFu ||
-                midiNoteMode_trackMode(scene, t, g->channel) != MNM_ARP) {
-                if (t != 0xFFu)
-                    arp_liveRelease(t);
-                midiNoteMode_freeGroup(gi);
+                if ((g->members & (uint8_t)(1u << s)) != 0u) { slot = s; break; }
+            if (slot != 0xFFu) {
+                const uint8_t last = (slot >= 5u) ? 6u : slot;
+
+                for (t = slot; t <= last; t++) {
+                    if (midiNoteMode_trackMode(scene, t, g->channel) == MNM_ARP)
+                        keep = 1u;
+                    else
+                        arp_liveRelease(t);
+                }
             }
+            if (!keep)
+                midiNoteMode_freeGroup(gi);
             continue;
         }
 ```
 
-The group stores slots, so slot 5 revalidates track 5 (tracks 5/6 share it, SD11).
+The first schedule took the slot index as the track. When the arp ran on zero-based
+track 6, that released track 5, and track 6's live arp stayed latched
+(`S106_P1x_FAILED_IMPLEMENTATION.md` F-B3).
 
 ### A-9 — `Makefile:146` — **Add**
 
@@ -5032,6 +5665,127 @@ The group stores slots, so slot 5 revalidates track 5 (tracks 5/6 share it, SD11
   Core/Bank/Scene/Pattern/GeneratorEngine.c \
   Core/Bank/Scene/Pattern/GeneratorArp.c \
 ```
+
+### A-10 — host test `gen_engine` (part 2: the arp) — **Modify** `tools/dsp_test/modules/gen_engine.c`, `gen_host.h` and the rule
+
+**Harness change.** The rule also extracts:
+
+```make
+	$(EX) --src $(GEN_SRC)/GeneratorArp.h --body --out $(GEN)/GeneratorArp.host.h
+	$(EX) --src $(GEN_SRC)/GeneratorArp.c --body --out $(GEN)/GeneratorArp.host.c
+	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.h --macro SEQ_ROLL_RATE_MAX \
+	  --macro SEQ_ROLL_LEG --macro SEQ_ROLL_SUS --macro SEQ_ROLL_LSUS \
+	  --macro SEQ_ROLL_IS_RATE --macro SEQ_ROLL_IS_GATE --out $(GEN)/gen_roll.h
+	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.c \
+	  --func seq_rollRhythmVelocity --out $(GEN)/gen_rhythm.c
+```
+
+The registry now names `&gen_typeArp` (A-1). The test includes `GeneratorArp.host.h`
+and `gen_roll.h` after `GeneratorEngine.host.h`,
+then `gen_rhythm.c`, `GeneratorArp.host.c` and `GeneratorEngine.host.c`. The arp's extra
+externals, verified with `nm -u` on the first run's `GeneratorArp.o`, are
+`GetRngValue`, `pat_readStepSpecials` and `seq_rollRhythmVelocity`. `GetRngValue()` gets
+a deterministic stand-in: a 16-bit LCG reset by the test.
+
+A second break proves GE-7. It is added to the rule:
+
+```make
+	mkdir -p build/break_gen7
+	sed 's/            if ((dirty >> seq_getTrackPlayedScene(t)) \& 1u)/            if ((gen_activeMask >> t) \& 1u \&\& ((dirty >> seq_getTrackPlayedScene(t)) \& 1u))/' \
+	  $(GEN)/GeneratorEngine.host.c > build/break_gen7/GeneratorEngine.host.c
+	@grep -q 'gen_activeMask >> t) & 1u && ((dirty' build/break_gen7/GeneratorEngine.host.c || \
+	  { echo "gen_engine_break7: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_gen7 $(HOSTFLAGS) -I. -I$(GEN) modules/gen_engine.c \
+	  -o build/gen_engine_break7 -lm
+	@if ./build/gen_engine_break7 >/dev/null 2>&1; then \
+	  echo "gen_engine_break7: FAILED (an off-to-arp Scene Load was not caught)"; \
+	  exit 1; else echo "gen_engine_break7: caught (GE-7 fails as expected)"; fi
+```
+
+**Common set-up** (track 0, played Scene 0, effective length 16, Morph amount 0):
+- lanes written with `gen_fieldSet()` on `gen_typeArp.fields[]` (the real descriptors);
+- `stp` index 10 (16 steps) and `nln` index 15 (`100`), unless a law says otherwise;
+- one active input at step 0: note 60, velocity 100, condition 0, roll 0.
+
+**Engine laws (part 2):**
+- **GE-2 (switch, G10):** with `in1 = 0` (code 1), built and ready:
+  - `gen_tracksSwitched(0x01)` clears ready, and `gen_readStep(0, s, 0, &sp)` returns 0
+    for every s;
+  - `gen_buildNow(0x01)` sets ready, and step 0 fires again.
+- **GE-3 (Pattern edit, G11):** add an input at step 8 and call `gen_patternChanged(0)`:
+  - ready stays set before the service;
+  - after one `gen_service()`, step 8 fires with `seq[0]` (a plain input restarts the
+    position).
+- **GE-6 (`ato`, FQ5):** type `arp` with `ato` off sets `gen_atoOffMask` bit 0 with
+  intervals set, and also with all intervals `off` (pass-through). `ato` on clears it.
+- **GE-7 (Scene Load, F-B1):**
+  - start with track 0 `off` and settled (seven service passes; `gen_activeMask` 0);
+  - write `host_type[0][0] = GEN_TYPE_ARP` and `in1 = 0` directly into the host arrays,
+    with no setter (a Scene Load), and call `gen_patternChanged(0)`;
+  - within seven `gen_service()` calls, `gen_activeMask` bit 0 and `gen_readyMask`
+    bit 0 are set, and step 0 fires.
+
+**Arp laws (plan §6.4–§6.6):**
+- **GA-1 (sequences):** intervals `0, 4, 7` (codes 1, 5, 8). Steps 0..15 fire notes
+  `60 + seq[k mod n]`, with seq as follows (computed from §6.4, `u-d` turns not
+  repeated):
+
+  | R | `up` | `dn` | `u-d` |
+  |---|---|---|---|
+  | 0 | 0 4 7 | 0 4 7 | 0 4 7 |
+  | 1 | 0 4 7 12 16 19 | 12 16 19 0 4 7 | 0 4 7 12 16 19 |
+  | 2 | 0 4 7 12 16 19 24 28 31 | 24 28 31 12 16 19 0 4 7 | 0 4 7 12 16 19 24 28 31 12 16 19 |
+  | 3 | 0 4 7 … 36 40 43 (12) | 36 40 43 24 28 31 12 16 19 0 4 7 | up(12) then 24 28 31 12 16 19 (18) |
+
+  Each output step has velocity 100, fill 100 and condition 0. `rnd` gives only notes
+  from the `up` set, and two builds with the same LCG seed are identical.
+- **GA-1b (entered order, A8):** intervals `in1 = 7`, `in2 = 0` (codes 8, 1) with R 0
+  give `67 60 67 60 …`.
+- **GA-2 (windows):** inputs at steps 4 and 12.
+  - `stp` 4: steps 4..7 and 12..15 fire, all others are off, and each window starts at
+    `seq[0]`.
+  - `stp` 16 (`gap` 8): steps 4..11 and 12..15, 0..3 fire; the second window wraps.
+- **GA-3 (`leg` input, G27):** as GA-2 with `stp` 4, but the input at step 12 has roll 10
+  (`leg`). Step 12 then fires `seq[4 mod n]`, not `seq[0]`. Roll 11 and 12 behave the
+  same.
+- **GA-4 (conditions, G18):** the step-4 input has condition 5: step 4 carries 5, and
+  steps 5..7 carry 26 (`lst`). With condition 0, all carry 0.
+- **GA-5 (pass, G22):** all intervals `off` sets `gen_passMask` bit 0 and leaves
+  `gen_trig` row 0 unchanged.
+- **GA-6 (live folding, FQ10):** `arp_liveSet(0, 60, {13, 24, 36}, 3, 90, 1)` with lane
+  `oct` 0 gives intervals `1 12 12` and an octave range of 2 (13 → 1 at +1, 24 → 12 at
+  +1, 36 → 12 at +2). With `advance` 1, `arp_liveStep()` then yields notes
+  `61 72 72 73 84 84 85 96 96 61 …`. With `nDist` 4, only the first three are used.
+- **GA-7 (velocity bound):** for every pattern 0..15, every k < W (W 1..16) and v in
+  {1, 64, 127}, `1 <= velocity <= v`.
+
+### A-11 — `tools/midi_test/notemode_test.c` and `notemode_host.h` — **Modify** (the `MNM_ARP` laws)
+
+`notemode_host.h` gains stand-ins:
+- `scene_getGenType()` over `host_gen_type[16][7]`;
+- `gen_passMask` (a host byte);
+- `arp_liveSet()` and `arp_liveRelease()`, which record their arguments;
+- `GEN_TYPE_ARP` and `GEN_TYPE_OFF`.
+
+The existing `liveRec_triggerIn()` stand-in records the last `liveRec_trigger_t`,
+including the L-15 `silent` byte once step 9 adds it.
+
+Build and run it with `make -C tools/midi_test notemode_test && tools/midi_test/notemode_test`.
+That Makefile is separate from `tools/dsp_test`, so this is its own gate line in §0.2.
+
+**Laws:**
+- **NM-ARP1 (precedence):** a Colloid track on its own channel (normally `MNM_PARA`)
+  and a Tetrakt track (normally `MNM_LAYER4`) both resolve to `MNM_ARP` with type `arp`
+  and pass clear. With the pass bit set, they resolve as before.
+- **NM-ARP2:** a note-on on an `MNM_ARP` track triggers no voice (the trigger stand-in
+  records nothing). `arp_liveSet()` gets root = the lowest held key, the other keys'
+  distances in press order, and `newHold` 1 on the first key only.
+- **NM-ARP3:** each note-on reports exactly one hit to `liveRec_triggerIn()`, of kind
+  `LIVEREC_HIT_SINGLE`. From step 9 it has `silent == 1` (L-15).
+- **NM-ARP4:** the last release calls `arp_liveRelease(track)` and frees the group.
+- **NM-ARP5 (A-8, F-B3):** an arp group on slot 5 played from zero-based track 6, whose
+  type then turns `off`. The next `midiNoteMode_service()` calls `arp_liveRelease(6)`
+  and frees the group.
 
 ---
 
@@ -5097,24 +5851,31 @@ void seq_triggerVoiceLegato(uint8_t voiceNr, uint8_t vol, uint8_t note)
 }
 ```
 
-### L-3 — `sequencer.c:3963–3968` — **Modify** (the plain trigger: legato, sustain)
+### L-3 — `sequencer.c` `seq_firePlainStep()` (K-3) — **Modify** (the plain trigger: legato, sustain)
+
+The step event and the deferred fire both reach the plain trigger through this one
+helper (K-3), so this one body change covers both:
 
 ```c
-					} else {
-						/*
-						 * S106 P1 (plan §7.2): a `leg`/`l+s` step triggers
-						 * legato (a Colloid keeps its envelope stages); a
-						 * `sus`/`l+s` step opens no length window, so the
-						 * fill cannot release the note within the step (the
-						 * hold below does the rest; FQ7: sus wins).
-						 */
-						if (SEQ_ROLL_HAS_LEG(sp.roll))
-							seq_triggerVoiceLegato(track, sp.velocity, sp.note);
-						else
-							seq_triggerVoice(track, sp.velocity, sp.note, 1);
-						if (!SEQ_ROLL_HAS_SUS(sp.roll))
-							seq_lenStart(track, sp.fill);   /* S096 P3 */
-					}
+/*
+ * Fire one plain step (S106 P1; plan §7.1, §7.2).
+ *
+ * What: a `leg`/`l+s` step triggers legato (a Colloid keeps its envelope
+ * stages); a `sus`/`l+s` step opens no length window, so the fill cannot
+ * release the note within the step (the hold at the step event, L-4, does the
+ * rest; FQ7: sus wins). Every other value is today's plain trigger and window.
+ * Context: TIM3. Affiliates: seq_fireStepTrigger(), seq_fireDeferred().
+ */
+static void seq_firePlainStep(uint8_t track, uint8_t roll, uint8_t vel,
+                              uint8_t note, uint8_t fill)
+{
+	if (SEQ_ROLL_HAS_LEG(roll))
+		seq_triggerVoiceLegato(track, vel, note);
+	else
+		seq_triggerVoice(track, vel, note, 1);
+	if (!SEQ_ROLL_HAS_SUS(roll))
+		seq_lenStart(track, fill);   /* S096 P3 */
+}
 ```
 
 ### L-4 — `sequencer.c` after R-4's block (the step event) — **Add** (the sustain hold)
@@ -5134,28 +5895,29 @@ After `const uint8_t step_fires = ...;`:
 		 * request. With `col_sustain` on the note holds anyway.
 		 * Context: TIM3. Affiliates: instrumentManager_requestGateHold().
 		 */
-		if (step_allowed && SEQ_ROLL_HAS_SUS(sp.roll)) {
-			seq_lenWindow[track] = 0u;
-			instrumentManager_requestGateHold(track);
-		}
+		if (step_allowed)
+			seq_sustainHold(track, sp.roll);
 ```
 
-### L-5 — `sequencer.c:6751–6760` — **Modify** (`seq_fireDeferred()`: the plain branch)
+The body is a static helper beside `seq_firePlainStep()` (K-3), so the host test can
+extract it (L-14):
 
 ```c
-		pat_step_specials_t sp;
-
-		(void)seq_stepRead(track, step, 0u, &sp);
-		/* S106 P1: legato and sustain as at the step event. */
-		if (SEQ_ROLL_HAS_LEG(sp.roll))
-			seq_triggerVoiceLegato(track, seq_trackShuffleVel[track],
-			                       seq_trackShuffleNote[track]);
-		else
-			seq_triggerVoice(track, seq_trackShuffleVel[track],
-			                 seq_trackShuffleNote[track], 1);
-		if (!SEQ_ROLL_HAS_SUS(sp.roll))
-			seq_lenStart(track, sp.fill);
+/* S106 P1 (plan G36): the sustain hold of one passing step; see the step
+ * event's comment. Context: TIM3. */
+static void seq_sustainHold(uint8_t track, uint8_t roll)
+{
+	if (!SEQ_ROLL_HAS_SUS(roll))
+		return;
+	seq_lenWindow[track] = 0u;
+	instrumentManager_requestGateHold(track);
+}
 ```
+
+### L-5 — `seq_fireDeferred()` — **No change** beyond K-3
+
+Its plain branch already calls `seq_firePlainStep(track, sp.roll, …)` (K-3), with `sp`
+from `seq_stepRead()` (R-10), so L-3 covers it.
 
 ### L-6 — `Core/DSP/Instruments/Colloid/ColloidVoice.c:1258–1303` and `ColloidVoice.h:620` — **Modify / Add** (the legato twin)
 
@@ -5341,7 +6103,7 @@ After `static uint8_t midiNoteMode_epoch;`:
 ```c
 /*
  * Normal-mode held keys and the legato candidate (S106 P1; plan G40;
- * RAM +14 B SRAM1, row L).
+ * RAM +21 B SRAM1, row L).
  *
  * midiNoteMode_held[t]: keys held on track t in MNM_NORMAL (MIDI and the
  * chromatic keyboard's single keys both arrive here). midiNoteMode_legPend[t]:
@@ -5353,9 +6115,19 @@ After `static uint8_t midiNoteMode_epoch;`:
  */
 static uint8_t midiNoteMode_held[7];
 static uint8_t midiNoteMode_legPend[7];
+/*
+ * midiNoteMode_legNote[t]: the candidate's own key (the internal note of the
+ * note-on that set legPend). Only the release of a *different* key marks
+ * `leg`: G40 asks for a release of one of the keys held when the new note
+ * arrived. Any key pressed later is itself a note-on and replaces the
+ * candidate, so "not the candidate's key" is exactly "a key held before it".
+ * The first schedule counted releases only; tapping a second key over a held
+ * one then marked `leg` on its own release (F-B4).
+ */
+static uint8_t midiNoteMode_legNote[7];
 ```
 
-`midiNoteMode_init()` clears `held[]` to 0 and `legPend[]` to `0xFF`.
+`midiNoteMode_init()` clears `held[]` to 0, `legPend[]` to `0xFF` and `legNote[]` to `0xFF`.
 
 The NORMAL branch of `midiNoteMode_noteOn()` (`:643–651`):
 
@@ -5375,6 +6147,7 @@ The NORMAL branch of `midiNoteMode_noteOn()` (`:643–651`):
             instrumentManager_colloidNoteHeld(slot)) {
             seq_captureTrackTime(track, &snap);
             midiNoteMode_legPend[track] = (uint8_t)snap.stepIndex;
+            midiNoteMode_legNote[track] = internal;
         }
         if (midiNoteMode_held[track] < 0xFFu)
             midiNoteMode_held[track]++;
@@ -5389,8 +6162,10 @@ The NORMAL tail of `midiNoteMode_noteOff()`:
     /*
      * NORMAL and LAYER4: a note-off still ends an overlay roll (handled by
      * MidiNotes before this call); a single trigger ignores it.
-     * S106 P1 (G40): a release on the step of a legato candidate marks the
-     * recorded hit `leg`.
+     * S106 P1 (G40): on the step of a legato candidate, the release of a key
+     * held before it (any key but the candidate's own) marks the recorded hit
+     * `leg`. The candidate's own release, or any release on a later step,
+     * only ends the candidate.
      */
     if (track < 7u) {
         seq_track_time_t snap;
@@ -5398,9 +6173,11 @@ The NORMAL tail of `midiNoteMode_noteOff()`:
         if (midiNoteMode_held[track] > 0u)
             midiNoteMode_held[track]--;
         if (midiNoteMode_legPend[track] != 0xFFu) {
-            seq_captureTrackTime(track, &snap);
-            if ((uint8_t)snap.stepIndex == midiNoteMode_legPend[track])
-                liveRec_markLegato(track);
+            if (internal != midiNoteMode_legNote[track]) {
+                seq_captureTrackTime(track, &snap);
+                if ((uint8_t)snap.stepIndex == midiNoteMode_legPend[track])
+                    liveRec_markLegato(track);
+            }
             midiNoteMode_legPend[track] = 0xFFu;
         }
     }
@@ -5473,21 +6250,130 @@ void    liveRec_markLegato(uint8_t track);
 (`MidiNoteModes.c:288`, `midiNoteMode_queueSus()`) are unchanged. Nothing in this schedule
 writes `sus` from any recording.
 
-### L-14 — host tests — **Modify / Add**
+### L-14 — host tests — **Modify** `colloid`, `seq_rolltypes`, `notemode_test`
 
-- `tools/dsp_test/modules/colloid.c`: three new laws on `Colloid_triggerVoiceLegato()`.
-  - **CL-LEG1:** the stages are unchanged in A/D/S.
-  - **CL-LEG2:** the stages are unchanged in release.
-  - **CL-LEG3:** note, gate and velocity are set as for a first hit.
-  - **Break proof:** forcing the stage writes fails CL-LEG1.
-- `tools/midi_test/notemode_test.c`: three new laws.
-  - **NM-LEG1:** a press while another key is held and the voice is sounding, then a
-    release on the same step, marks `leg`.
-  - **NM-LEG2:** the release on a later step marks nothing.
-  - **NM-LEG3:** a voice in release marks nothing.
-- `seq_rolltypes` (K-6) adds two laws.
-  - **RT-SUS:** a `sus` step opens no length window and requests a hold.
-  - **RT-LEG:** a `leg` step enqueues a trigger with `VC_TRIGGER_LEGATO`.
+**`tools/dsp_test/modules/colloid.c`** compiles the extracted `ColloidVoice.c` text
+(`build/gen/ColloidVoice.host.c`, the existing rule), so the new laws run the firmware's
+`Colloid_triggerVoiceLegato()`:
+- **CL-LEG1:** for each starting amp/filter/pitch stage in {ATTACK, DECAY, SUSTAIN},
+  `Colloid_triggerVoiceLegato(v, 0, 90, 70, 4410)` leaves all three stages unchanged.
+- **CL-LEG2:** the same in RELEASE: the stages stay RELEASE.
+- **CL-LEG3:** after the call, `v->note == 70` and `v->gateLeft == 4410`, and
+  `susBreak` and `changeArm` are 0, exactly as `Colloid_triggerVoice(…, 1)` sets them.
+- **CL-LEG4 (control):** `Colloid_triggerVoice(v, 0, 90, 70, 4410, 1)` from DECAY sets
+  all three stages to ATTACK.
+- **Break:** add a rule in the existing `break_col_*` style. It seds
+  `if (!legato) {` to `if (1) {` in the extracted text, guarded by a grep, and CL-LEG1
+  must fail.
+
+**`seq_rolltypes` (K-6)** extracts `seq_sustainHold` as well, and the test owns
+`seq_lenWindow[7]`. It adds recorders `seq_triggerVoiceLegato()` → `{L, track, vel,
+note}` and `instrumentManager_requestGateHold()` → `{H, track}`. The laws replace RT-1
+and RT-3's plain expectation for the gate values:
+- **RT-LEG:** roll 10 records `L` then `W`; roll 12 records only `L` (no window).
+- **RT-SUS:** roll 11 records `T` and no `W`.
+- **RT-HOLD:** `seq_sustainHold(t, r)` with `seq_lenWindow[t] = 9`:
+  - for r in {11, 12}: records `H t` and leaves the window 0;
+  - for every other r 0..12: records nothing and leaves the window 9.
+- **RT-1 (revised):** 10..12 still record exactly one trigger (`T` or `L`) and never `R`.
+- **Break 2:** sed `if (SEQ_ROLL_HAS_LEG(roll))` to `if (0)` in `rt_funcs.c`, and
+  RT-LEG must fail.
+
+**`tools/midi_test/notemode_test.c`** (stand-ins in `notemode_host.h`:
+`instrumentManager_colloidNoteHeld()` over a host byte, `seq_captureTrackTime()` over a
+host step, and `liveRec_markLegato()`, which counts calls):
+- **NM-LEG1:** hold 60, then press 64 with the voice sounding, then release 60 on the
+  same step: one `liveRec_markLegato()` call.
+- **NM-LEG2:** as NM-LEG1, but 60 is released on the next step: no call.
+- **NM-LEG3:** as NM-LEG1 with the voice in release (`colloidNoteHeld` 0): no call.
+- **NM-LEG4 (F-B4):** hold 60, then press and release 64 on the same step: no call (the
+  candidate's own key). Releasing 60 afterwards on that step also marks nothing,
+  because the candidate already ended.
+- **NM-LEG5:** a non-Colloid slot (`colloidNoteHeld` 0 by type) never calls it.
+
+### L-15 — `LiveRecord.h:85–99`, `LiveRecord.c:1218–1221`, `MidiNoteModes.c` `midiNoteMode_arpOn()` — **Modify** (a hit that did not sound places no echo mark; SD14, plan R6)
+
+**Why.** For every recorded hit, `liveRec_commitHit()` either places an echo mark
+(`seq_suppressStepOnce()`, when the hit is quantised to a later step) or cancels a
+pending trigger (`seq_cancelPendingTrigger()`, when it lands on the current step). Both
+exist so that a live note that already sounded does not play twice. An `MNM_ARP` key
+never sounds (SD4). On an arp track the marked step's trigger is the arp's own, so the
+first run silenced the first live-arp note, or the store's note, on that step. The plan
+lists echo marks under R6; the first schedule had no entry for them.
+
+`LiveRecord.h`, `liveRec_trigger_t`, after `uint8_t autoValue[4];`:
+
+```c
+    /*
+     * S106 P1 (schedule SD14): 1 when the hit did not trigger the voice (an
+     * MNM_ARP key: the arp plays the step). liveRec_commitHit() then places
+     * no echo mark and cancels no pending trigger, because there is no live
+     * note to de-duplicate. 0 for every other source (memset by every
+     * builder). Stack-only struct: no static RAM.
+     */
+    uint8_t silent;
+```
+
+The base tree has three builders of a `liveRec_trigger_t` (verified with
+`grep -rn "liveRec_trigger_t [a-z]*;" Core`):
+- `midiNoteMode_report()` (`MidiNoteModes.c:321`) and the NORMAL note-on
+  (`MidiNoteModes.c:607`) memset the record, so `silent` is 0 with no edit;
+- the button handler's builder (`buttonHandler.c:1025`) sets each field by hand with
+  **no memset**. Add, after `t.autoCount = 0u;` (`:1040`):
+
+  ```c
+      t.silent = 0u;              /* S106 P1 (SD14): a panel/overlay hit sounds */
+  ```
+
+  Without this line, `silent` is uninitialised stack and can suppress echo marks at
+  random.
+
+`liveRec_commitHit()`, replacing the four lines after `liveRec_writeHitAutomation(...)`:
+
+```c
+    if (!t || !t->silent) {          /* S106 P1 (SD14): a silent hit has no echo */
+        if (pl->rel > 0)
+            seq_suppressStepOnce(track, pl->step, pl->ahead);
+        else if (pl->rel == 0)
+            seq_cancelPendingTrigger(track, pl->step);
+    }
+```
+
+`midiNoteMode_arpOn()` (A-7): replace
+`midiNoteMode_report(track, internal, vel, LIVEREC_HIT_SINGLE, ageUs, 0, 0, 0u);` with
+the same record, marked silent:
+
+```c
+    {
+        liveRec_trigger_t lr;
+
+        memset(&lr, 0, sizeof(lr));
+        lr.track = track;
+        lr.note = internal;
+        lr.velocity = vel;
+        lr.kind = LIVEREC_HIT_SINGLE;
+        lr.source = LIVEREC_SRC_MIDI;
+        lr.note_is_default = (uint8_t)(internal == MIDI_NOTEMAP_ROOT_INTERNAL);
+        lr.age_us = ageUs;
+        lr.silent = 1u;               /* S106 P1 (SD14): the arp plays the step */
+        liveRec_triggerIn(&lr);
+    }
+```
+
+**Host law** (`tools/dsp_test/modules/liverec_echo.c`, new). It extracts
+`liveRec_commitHit` from `LiveRecord.c` (verified extractable) and the
+`liveRec_trigger_t` typedef from `LiveRecord.h`. Stand-ins:
+- `liveRec_writeStep()` returns 1;
+- `liveRec_writeHitAutomation()` is a no-op;
+- `seq_suppressStepOnce()` and `seq_cancelPendingTrigger()` count their calls;
+- `liveRec_lastHitStep[7]` is owned by the test;
+- `seq_place_t` is extracted from `sequencer.h` with `--typedef`.
+
+The laws:
+- **LE-1:** a non-silent hit with `rel` 1 calls `seq_suppressStepOnce()` once, and one
+  with `rel` 0 calls `seq_cancelPendingTrigger()` once.
+- **LE-2:** a silent hit calls neither, for `rel` −1, 0 and 1.
+- **Break:** sed `if (!t || !t->silent) {` to `if (1) {`, and LE-2 must fail.
 
 ---
 
@@ -5515,17 +6401,40 @@ uint8_t ccSvc_runGeneratorCommit(const cc_job_t *job);
 
 ### C-2 — `copyClearService.c` after `ccSvc_runPatternClear()` (ends `:1086`), and `:1683–1684` — **Add / Modify**
 
-Dispatch in `ccSvc_tick()`:
+Dispatch in `ccSvc_tick()` (`:1683–1684`). Keep the existing ternary exactly, and put
+one `if` in front of it. Do **not** convert it to a `switch`: in the first run the
+`switch` let LTO merge `ccCopy_runJob()` (4,488 B) and `ccClear_runJob()` (3,496 B) into
+a 9,012 B `ccSvc_tick()`, and it shuffled their inlined children (`S106_P1x` F-F1, §0.7
+R6).
 
 ```c
-            switch (job->op & CC_JOB_CLASS_MASK) {
-            case CC_JOB_PASTE:      r = ccCopy_runJob(job); break;
+        } else if ((job->op & CC_JOB_CLASS_MASK) == CC_JOB_GEN_COMMIT) {
             /* S106 P1: the generator commit runs in the same service, holding
              * the raw block API exclusively like every Pattern job. */
-            case CC_JOB_GEN_COMMIT: r = ccSvc_runGeneratorCommit(job); break;
-            default:                r = ccClear_runJob(job); break;
-            }
+            r = ccSvc_runGeneratorCommit(job);
+        } else {
+            r = ((job->op & CC_JOB_CLASS_MASK) == CC_JOB_PASTE)
+                    ? ccCopy_runJob(job) : ccClear_runJob(job);
+        }
 ```
+
+(The first `if` of that chain is the existing `ccSvc_jobLoadPending()` drop, unchanged.)
+Define the executor `__attribute__((noinline))`, so it stays one out-of-line function
+and does not change how the existing runners inline:
+
+```c
+__attribute__((noinline)) uint8_t ccSvc_runGeneratorCommit(const cc_job_t *job)
+```
+
+**Check after step 10:** `arm-none-eabi-nm -S build/lxr02.elf | grep -E
+"ccCopy_runJob|ccClear_runJob|ccSvc_tick|ccSvc_runGeneratorCommit"` must show:
+- `ccCopy_runJob` and `ccClear_runJob` as separate symbols, as at B-1 (4,488 B and
+  3,496 B, measured at `1d2e42ca`);
+- `ccSvc_runGeneratorCommit` as its own symbol;
+- no `ccSvc_tick` symbol larger than 2,000 B. At B-1 it has no symbol of its own (it is
+  inlined into its caller); the first run's merged one was 9,012 B.
+
+Otherwise stop and report (R6).
 
 In the same function's DROP handling, and in `ccSvc_dropQueued()` for every dropped
 queue entry, **Add**:
@@ -5822,48 +6731,127 @@ The freeze test is already in G-2 (`if ((gen_freezeMask & bit) != 0u) return;`).
 that header, so `GeneratorEngine.c` needs only `#include "copyClearService.h"` (drop the
 separate `copyClearSession.h` include named in C-3).
 
-### C-6 — host test `gen_commit` — **Add** (`tools/dsp_test/modules/gen_commit.c`)
+### C-6 — host test `gen_commit` — **New file** `tools/dsp_test/modules/gen_commit.c` and a Makefile rule
 
-Built over the host PatternData/PatternStackService fakes the copy/clear tests use.
+**Harness** (each selector verified extractable on the first run's tree). It reuses
+`gen_extract` and the A-10 pieces (engine + arp from their `--body` text), and adds:
 
-Laws:
-- **GC-1:** after a commit, `pat_isStepActive()` and `pat_readStepSpecials()` on every step
-  equal what `gen_readStep()` played before the commit.
-- **GC-2:** with `ato` on, every step's automation entries are kept.
-- **GC-3:** with `ato` off, none remain.
-- **GC-4:** roll, timing and rhythm are cleared (the arp passes none).
-- **GC-5:** the type is off afterwards.
-- **GC-6:** a pool with too little room drops the job with the Pattern unchanged.
-- **GC-7:** a commit requested with the active Scene not the played Scene is refused.
+```make
+gen_commit: gen_extract
+	$(EX) --src $(ROOT)/Core/Bank/Scene/Pattern/PatternData.c \
+	  --func pat_blockChunks --func pat_rawBlockBytes \
+	  --func pat_rawEncode --func pat_rawDecode --out $(GEN)/gc_raw.c
+	$(EX) --src $(ROOT)/Core/Menu/CopyClear/copyClearService.h \
+	  --typedef cc_job_t --typedef cc_run_t --out $(GEN)/gc_cc.h
+	$(EX) --src $(ROOT)/Core/Menu/CopyClear/copyClearService.c \
+	  --func ccSvc_runGeneratorCommit --out $(GEN)/gc_exec.c
+	$(HOSTCC) $(HOSTFLAGS) -I. -I$(GEN) modules/gen_commit.c -o build/gen_commit -lm
+	./build/gen_commit
+	mkdir -p build/break_commit
+	sed 's/                if (run->aux < new_c) {/                if (0) {/' \
+	  $(GEN)/gc_exec.c > build/break_commit/gc_exec.c
+	@grep -q '                if (0) {' build/break_commit/gc_exec.c || \
+	  { echo "gen_commit_break: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_commit $(HOSTFLAGS) -I. -I$(GEN) modules/gen_commit.c \
+	  -o build/gen_commit_break -lm
+	@if ./build/gen_commit_break >/dev/null 2>&1; then \
+	  echo "gen_commit_break: FAILED (a partial rewrite was not caught)"; \
+	  exit 1; else echo "gen_commit_break: caught (GC-6 fails as expected)"; fi
+```
 
-Break proof: skipping the CHECK phase fails GC-6 (a partial rewrite).
+All four codec functions are in `PatternData.c` (`pat_blockChunks()` is static at
+`:369`); the extraction above was verified. Add the macros `pat_rawEncode()` reads
+(`PAT_SPECIAL_*_BIT`, `PAT_SPECIAL_FLAGS_MASK`, `PAT_BLOCK_AUTO_COUNT_MASK`,
+`PAT_RAW_BLOCK_MAX`) to `gen_extract`'s `PatternData.h` list.
+
+**Stand-ins:**
+- `ccSvc_runState`, the `cc_run_t` the executor uses, owned by the test;
+- a host Pattern pool for track 0 of Scene 0: one block per step, a free-chunk count
+  `host_free`, and `pat_rawReadBlock()` / `pat_rawPlace()` / `ccSvc_rewriteShrink()` /
+  `pat_rawFreeChunks()` over it. Placing a block subtracts its chunks and fails when
+  `host_free` is short;
+- `ccSvc_claimAndEvacuate()` returns `CC_RUN_DONE`;
+- `ccSvc_release()`, `ccSvc_traceDropReason()`, `ccTrace_anomaly()` and
+  `ccSvc_patternChangedUi()` record calls;
+- `patSvc_exclusiveCompactStep()` returns 0;
+- `ccSvc_swapReturnPending()` returns `CC_RUN_DONE`.
+
+The test drives a job by calling `ccSvc_runGeneratorCommit()` until it returns
+`CC_RUN_DONE` or `CC_RUN_DROP`, with `run->sub` set to 0 first.
+
+**Set-up:**
+- track 0 `arp`, `ato` per law, `in1 = 0` and `in2 = 4`, `stp` 4;
+- Pattern inputs at steps 0 and 8, with a roll of 3 and a timing of 20 on step 0, and
+  automation entries on steps 0 and 5;
+- built and ready.
+
+**Laws:**
+- **GC-1 (equal to what played):** before the commit, record
+  `gen_readStep(0, s, 0, &sp)` and its trigger for every s. After the job is `DONE`,
+  the Pattern block of each step decodes (`pat_rawDecode()`) to the same trigger mode
+  and the same note, velocity, fill and condition (absent = the default).
+- **GC-2:** with `ato` on, every step's automation entries are as before.
+- **GC-3:** with `ato` off, no step has an automation entry.
+- **GC-4:** no committed block carries the roll, timing or rhythm flag (the arp passes
+  none, G43), including step 0, which had both.
+- **GC-5:** after `DONE`, `host_type[0][0] & GEN_TYPE_MASK == GEN_TYPE_OFF`. The `ato`
+  bit and the lanes are unchanged, and `gen_freezeMask` is 0.
+- **GC-6 (all or nothing):** with `host_free` one chunk short of the rewrite's growth,
+  the job returns `DROP`, every Pattern block is byte-identical to before, the type is
+  still `arp`, and `gen_freezeMask` is 0.
+- **GC-7:** `gen_requestCommit(0, 0)` returns 0 and enqueues nothing:
+  - when `scene_getActiveIndex()` is 1 while the played Scene is 0;
+  - when the track passes through;
+  - when its live bit is set.
+
+  With all preconditions met, it returns 1 and freezes bit 0.
 
 ---
 
 ## 11. Gates and host tests
 
-### 11.1 Host tests (each step's own laws; all added to `tools/dsp_test/Makefile` `all`)
+### 11.1 Host tests (written in their own step; each a gate under §0.7 R1)
 
-| Test | Step | Laws |
-|---|---|---|
-| `seq_scenemask` (new) | 1 | **SM-1:** dirty bit set and restored for index 41 and 62. **SM-2:** `seq_clearSceneAutomationBit(41)` clears it. **Break:** the 32-bit mask fails SM-1. |
-| `scene_targets` (new) | 2 | **ST-1:** 63 rows, lanes at 35..62, `sceneModTarget_genLaneId(t, l) == 419 + 4t + l`. **ST-2:** no SHUFFLE row. **ST-3:** `menu_seqCellToTrackTarget(2, t)` is invalid. |
-| `autosave_layout` (existing suite + new laws) | 3 | **AS-1:** the static asserts compile. **AS-2:** a getter/apply round trip of cells 76..166. **AS-3:** a version-3 record is rejected. |
-| `gen_engine` (new) | 4 | **GE-1:** off everywhere = no routed read. **GE-2:** a switch clears ready and the step does not fire until `gen_buildNow()` (G10). **GE-3:** a Pattern edit keeps ready and rebuilds within one service pass (G11). **GE-4:** field get/set round trip, including the split fields. **GE-5:** field-wise Morph (ordered step, zero-off switch at 50 %). **GE-6:** `ato` off zeroes the automation count, pass-through included (FQ5). |
-| `gen_arp` (new) | 8 | **GA-1:** every direction × octave 0..3 × interval set matches a reference sequence (the plan's §6.4 rules; u-d turns not repeated). **GA-2:** window cut by the next input and wrapped at length. **GA-3:** `leg`/`sus` inputs keep the position. **GA-4:** condition = input's at k = 0, `lst` after. **GA-5:** all intervals off → pass. **GA-6:** live folding (d 13..36) and press-order limit 3. **GA-7:** velocity patterns never exceed the input. |
-| `notemode_test` (extend; `tools/midi_test/`) | 8, 9 | **NM-ARP1:** MNM_ARP precedence. **NM-ARP2:** no direct trigger. **NM-ARP3:** the input hit is reported. **NM-LEG1..3** (L-14). `notemode_host.h` gains stubs for `scene_getGenType()`, `gen_passMask`, `arp_liveSet()`, `arp_liveRelease()`, `instrumentManager_colloidNoteHeld()`, `seq_captureTrackTime()` and `liveRec_markLegato()`. |
-| `seq_rolltypes` (new) | 7, 9 | K-6, L-14 |
-| `colloid` (extend) | 9 | CL-LEG1..3 |
-| `gen_commit` (new) | 10 | C-6 |
+Every rule below goes in `tools/dsp_test/Makefile` and its `all:` list, except
+`notemode_test`, which is `tools/midi_test` (run with
+`make -C tools/midi_test notemode_test && tools/midi_test/notemode_test`). Each test
+compiles firmware text, and each has a break proof that must be caught (R2).
+
+| Test | Entry | Step | Laws | Break proof (fails) |
+|---|---|---|---|---|
+| `seq_scenemask` | F-7 | 1 | SM-1..SM-4 | 32-bit shift (SM-1) |
+| `scene_targets` | T-13 | 2 | ST-1..ST-4 | a swapped lane row (ST-1) |
+| `autosave_scene` | S-20 | 3 | AS-1..AS-3 | the getter reads the next lane (AS-2) |
+| `gen_engine` part 1 | G-13 | 4 | GE-1, GE-4, GE-5, GE-8 | split field loses its second part (GE-4) |
+| `seq_routing` | R-11 | 5 | RO-1..RO-5 | pass-through ignored (RO-3) |
+| `seq_rolltypes` | K-6 | 7 | RT-1..RT-4 | the old `roll > 0` rate test (RT-1) |
+| `gen_engine` part 2 | A-10 | 8 | GE-2, GE-3, GE-6, GE-7, GA-1..GA-7 | GE-4 as above; the active-only dirty loop (GE-7) |
+| `notemode_test` | A-11 | 8 | NM-ARP1..NM-ARP5 | the existing hold break stays caught |
+| `colloid` | L-14 | 9 | CL-LEG1..CL-LEG4 | stage writes forced (CL-LEG1) |
+| `seq_rolltypes` | L-14 | 9 | RT-LEG, RT-SUS, RT-HOLD, RT-1 revised | legato branch removed (RT-LEG) |
+| `notemode_test` | L-14 | 9 | NM-LEG1..NM-LEG5, NM-ARP3 `silent` | — (the laws themselves fail on the first run's L-10) |
+| `liverec_echo` | L-15 | 9 | LE-1, LE-2 | the silent test removed (LE-2) |
+| `gen_commit` | C-6 | 10 | GC-1..GC-7 | the CHECK pool refusal removed (GC-6) |
+
+All extractor selectors, `--body` extractions and sed patterns were run against the
+first run's tree, which holds the same functions. The exceptions are the four helpers
+this revision introduces (`seq_markSceneAutomationBit`, `seq_firePlainStep`,
+`seq_fireStepTrigger`, `seq_sustainHold`), which do not exist until their entries are
+applied.
+
+Step 6 (the menu) has no host test: `menu.c` does not build on the host. Its gate is the
+build, the §11.2 gates, and the Generator-page items of §11.3, which you check on the
+device before step 7.
 
 ### 11.2 ELF gates (after every step; B-1 baselines)
 
 | Gate | Expectation |
 |---|---|
-| `elf_p4_check P4BASE=baselines/s106p1/p4base` | Every oscillator and mixer loop exact at every step |
-| `elf_s099_check S099BASE=baselines/s106p1/engines` | Engine loops exact. Step 9 changes `Colloid_triggerVoice` (now a wrapper), which is not in the S099 list; `Colloid_calcVoiceAsync` must stay exact. |
-| `elf_symdump.py --compare` (`isr.txt`) | `TIM3_IRQHandler`: changes at steps 1, 5, 7, 9 only (the routed reads, the rate tests, the hold). `audio_check_and_render`, `voiceControl_processPending`: changes at step 9 only (the legato strip); otherwise exact. `mixer_calcNextSampleBlock`: exact at every step. |
-| `link_budget.py` | SRAM1 within §0.3; flash Est. +10..14 KB against 42,884 B headroom; ITCM unchanged (no ITCM code) |
+| `elf_p4_check P4BASE=baselines/s106p1/p4base` | Every oscillator and mixer hot loop exact at every step (the first run: 37 equal, 0 shrank, 0 grew) |
+| `elf_s099_check S099BASE=baselines/s106p1/engines` | Engine loops exact (the first run: 16 of 16). Step 9 changes `Colloid_triggerVoice` (now a wrapper), which is not in the S099 list; `Colloid_calcVoiceAsync` must stay exact |
+| `elf_symdump.py --compare` (`isr.txt`) | `TIM3_IRQHandler`: changes at steps 1, 5, 7 and 9 only. `audio_check_and_render`: step 9 only (the legato strip). `voiceControl_processPending` has no symbol of its own at B-1 (inlined); if it appears, report it. **`mixer_calcNextSampleBlock`: exact through step 8; it changes at step 9 by the sustain-hold consumption, ≈ +25 instructions in the first run (SD12). Any other change, or a change at another step, stops the work.** |
+| `link_budget.py` | ITCM unchanged (no ITCM code). SRAM1 within §0.3 (R4). Flash: record each step's delta (R5); stop above a cumulative +14,000 B |
+| `nm` symbol check | After step 10: `ccCopy_runJob` and `ccClear_runJob` remain separate symbols (C-2, R6) |
 
 ### 11.3 Device checks (for you, after step 10)
 
@@ -5881,6 +6869,20 @@ Break proof: skipping the CHECK phase fails GC-6 (a partial rewrite).
 - On a Colloid track, `leg` and `sus` steps sound as specified, and legato playing
   records `leg`.
 - `cmt` → `ok` rewrites the track and sets the generator off; playback is identical.
+- **Scene Load (F-B1):** with track 1 `off` in Scene 2 and Scene 2 playing, Scene-Load
+  a Scene whose track 1 is `arp` with intervals set into Scene 2. Track 1 arps within a
+  bar, with no Scene switch.
+- **Recording on an arp track (F-B2):** in OVERDUB, hold a chord on an arp track. The
+  first arp note plays at the next step (no gap), and the Pattern gains the input hits.
+- **Track 7 arp (F-B3):** an arp on track 7 held from MIDI, then its type set to `off`
+  while held. The live arp stops at once and track 7 plays its Pattern.
+- **Legato record (F-B4):** on a Colloid track, hold C and tap E (press and release)
+  within one step: no `leg` is recorded. Hold C, press E, then release C within the
+  step: `leg` is recorded on E's step.
+- **Held edit (F-B5):** automate `in1` differently on two steps, hold both and turn `oct`.
+  Each step keeps its own `in1`.
+- **Commit refusal (SD15):** press `cmt`, then switch Scene before the job runs (or
+  press it with a pass-through track). The cell shows `--`.
 
 ---
 
@@ -5902,5 +6904,532 @@ The plan's §11 list stands. In addition:
 - `COLLOID_MODULE_REFERENCE.md`:
   - `Colloid_triggerVoiceLegato()`;
   - the sustain hold (`instrumentManager_gateHold[]`, +64 samples, SD8).
-- `STORAGE_SRAM_MANIFEST.md`: the §0.3 rows, including the five new objects.
+- `STORAGE_SRAM_MANIFEST.md`: the §0.3 rows, including the new and enlarged objects
+  (the stage cache at 2,136 B, SD13; `midiNoteMode_legNote[7]`).
+- `PERFORMANCE_RECORD_SPEC.md` §8.6 (echo marks): a silent hit (`liveRec_trigger_t.silent`,
+  every `MNM_ARP` key) places no echo mark and cancels no pending trigger (SD14).
+- `PATTERN_DYNAMIC_STACK.md` §6.1: the trigger branch is `seq_fireStepTrigger()` /
+  `seq_firePlainStep()`, and the sustain hold is `seq_sustainHold()`.
+- `FILESYSTEM_SPEC.md`: `FS_STAGE_CACHE_BYTES` 2,136 (SD13).
 - `MEMORY.md` §Sequencer/Timing: the F1 fix (the Scene restore bitmap is 64-bit).
+
+
+---
+
+## 13. Implementation notes (re-run, 2026-11-29)
+
+These notes are kept here at the user's instruction for this session (it replaces §0.7 R7's
+`S106_P1_NOTES.md`). The schedule above is not edited; only this section grows.
+
+**Before step 0.** The first run's untracked leftovers (`GeneratorEngine.c/.h`,
+`GeneratorArp.c/.h`, `menuGenerator.c/.h`, `tools/dsp_test/modules/seq_rolltypes.c`, the old
+`tools/dsp_test/baselines/s106p1/` and the `seq_rolltypes` build outputs) were moved out of
+the tree (to the session scratchpad, not deleted). Tracked source was clean at `adfdb720`.
+
+### Step 0 — B-1 baseline
+
+- `make all && make img`: flash 710,780 / 753,664 B (headroom 42,884), ITCM 15,424 B,
+  `.bss` 289,052, `.data` 460. All four match the schedule's expected base.
+- Recorded into `tools/dsp_test/baselines/s106p1/`: `link_budget.txt`, `sections.txt`,
+  `symbols.txt`, `p4base/` (49 loops, mixer), `engines/` (16 loops in 18 symbols), `isr.txt`
+  (3 symbols: `voiceControl_processPending` has no symbol of its own, as expected),
+  `host_suite.txt`.
+- Host suite: exactly 15 failures: `voice_control` 14 (laws 1, 4, 7, 8) and `alkaline`
+  AL-OD0 (golden file missing). `make` exits 2 on `alkaline` only.
+
+### Step 1 — F-1 .. F-7 (64-bit Scene automation mask)
+
+- F-1 .. F-6 applied as written in `sequencer.c` (declaration + comment, both 64-bit loops,
+  `seq_clearSceneAutomationDirtyFor()` drop, `seq_clearSceneAutomationBit()` guard 64,
+  `seq_markSceneAutomationBit()` added directly after it, the drain's set replaced by the
+  call). No forward declaration was needed.
+- F-7: `tools/dsp_test/modules/seq_scenemask.c` and its rule (added to `all:` and `.PHONY`).
+  SM-1..SM-4 pass. Break (32-bit shift) caught: SM-1, SM-2 and SM-4 fail.
+- Gates: host suite 15 failures (the B-1 set); every existing break still caught.
+  `elf_p4_check`: osc 84/84 exact, mixer 37 hot loops equal, 0 shrank, 0 grew.
+  `elf_s099_check`: 16/16 exact. `elf_symdump --compare`: `TIM3_IRQHandler` exact,
+  `mixer_calcNextSampleBlock` exact, **`audio_check_and_render.part.0` CHANGED**
+  (1,479 → 1,525 lines, 4,304 → 4,436 B).
+- **Deviation D1 (gate expectation, reported):** §11.2 expects `audio_check_and_render` to
+  change at step 9 only, and `TIM3_IRQHandler` at step 1. Measured: the opposite. The Scene
+  automation drain (`voiceControl_processPending()` → `seq_drainPendingAutomationTo()` →
+  `seq_applySceneAutomation()`) is fully inlined into `audio_check_and_render` (none of
+  these has a symbol at B-1), so F-6's 64-bit set lands there. The normalised diff shows
+  the 64-bit variable-shift idiom (`sub #32`/`rsb #32`, `lsl`/`lsr` pairs, two `orrs`,
+  the `it cs` of the `>= 64` guard) plus spills and literal loads from the extra register
+  pressure. Step 1 changes nothing else, so the whole change is F-6's. Foreground control
+  code, once per drained automation entry; no render loop moved (all loop gates exact).
+  Work continued with this recorded; it is in the exit report.
+- Flash 711,060 B (+280 from B-1). ITCM 15,424 (0). `.bss` 289,060 (+8: the symbol grows
+  +4, the 8-byte alignment of `uint64_t` adds 4 of padding). `.data` 460 (0).
+
+### Step 2 — T-1 .. T-13 (Scene targets: shuffle out, 28 lanes in)
+
+- T-1 .. T-5, T-7, T-9 (a)–(e), T-12 applied as written. T-6 (shuffle out of the timing
+  case), T-8 (the switch labels), T-10 (the `targetOnChannel` label and the LENGTH/SCALE
+  reader) and T-11 (shuffle out of `liveRec_targetValue7()`) applied in part.
+- **Deviation D2 (ordering, so each step builds):** four T-entry lines call functions that
+  only exist later. They are applied with their callee instead:
+  - T-6's `case SCENE_MOD_TARGET_KIND_GEN_LANE:` (`gen_setStepOverride()`) and the
+    `#include "GeneratorEngine.h"` → step 4 (G-1);
+  - T-8's `gen_clearAllStepOverrides()` call and comment → step 4;
+  - T-10's `midiControl_targetValue7()` GEN_LANE case and T-11's `liveRec_targetValue7()`
+    GEN_LANE case (`scene_getGenLane()`) → step 3 (S-2/S-3).
+  Until then a GEN_LANE automation entry falls to `default: return 0u` in the drain (no
+  effect), which is the intended `off` behaviour anyway.
+- T-13: `tools/dsp_test/modules/scene_targets.c` and its rule (in `all:` and `.PHONY`).
+  ST-1..ST-4 pass. Break (row 36 lane 1 → 2) caught: ST-1 fails (genLaneId(0,1),
+  genLaneId(0,2), row 36 param).
+- **Note D3 (warnings):** T-2 appends `param` and relies on zero-fill for the 35 existing
+  positional rows. That is correct C, but `-Wmissing-field-initializers` now warns once per
+  existing row (35 new warnings in `SceneModTargets.c`). Not changed (R3: the rows are not
+  listed); a `0u` per row, or a pragma around the table, would silence it if wanted.
+- Gates: host 15 failures (B-1 set); SM and ST breaks caught. Loops: osc 84/84, mixer 37
+  equal / 0 / 0, engines 16/16. Bodies vs B-1: TIM3 exact, mixer exact,
+  `audio_check_and_render` changed (D1; this step it shrank 36 B with the shuffle case gone).
+- Flash 711,996 B (+936 from step 1; +1,216 from B-1). Of it `scene_mod_targets` +756
+  (42 × 24 B → 63 × 28 B: `param` pads the row to 28). ITCM 15,424 (0). `.bss` 289,060
+  (0). `.data` 460 (0).
+
+**Correction to step 2 (found in step 3).** My step-2 edit of the host Makefile put
+`scene_targets` into `.PHONY` twice and not into `all:`, so step 2's suite run did not
+include it (it had been run on its own: ST-1..ST-4 pass, break caught). Fixed in step 3;
+the step-3 suite run below includes `seq_scenemask`, `scene_targets` and
+`autosave_scene`.
+
+### Step 3 — S-1 .. S-20 (Scene settings, AutoSave v4, sceneset, identity, copy)
+
+- **Deviation D4 (ordering):** S-3, S-12, S-15 and S-20 need `GEN_TYPE_MASK`,
+  `GEN_ATO_BIT`, `GEN_TYPE_COUNT` and `GEN_TYPE_OFF`, which G-1 defines. **G-1
+  (`GeneratorEngine.h`) is therefore written in this step**, verbatim from the schedule
+  (declarations and constants only; nothing links against it yet). The five
+  `gen_sceneSettingChanged(scene_index, track);` lines of S-3's setters call G-2 and are
+  added in step 4 with it.
+- S-1 .. S-19 applied as written. `#include "GeneratorEngine.h"` added to `SceneData.c`,
+  `Autosave.c` and `storageTypes.c` (S-3, S-12, S-15). The S-6 and S-7 comment blocks are
+  placed directly above their `#define` (the version-3 comment above S-6 stays as history).
+  S-19's new first comment lines replace the old first sentence; the rest of the block is
+  unchanged.
+- The D2 lines whose callee now exists landed here: T-10's `midiControl_targetValue7()`
+  and T-11's `liveRec_targetValue7()` GEN_LANE cases (`scene_getGenLane()`).
+- Sizes: `sizeof(scene_settings_t)` = 166 (S-16 assert holds); `scene_t` stride
+  1,662 → 1,752 (+90, as §0.3 row C). The stage-cache asserts hold at 2,136.
+- S-20: `tools/dsp_test/modules/autosave_scene.c` and its rule (in `all:` and `.PHONY`).
+  The test needs `<stddef.h>` for `offsetof` (it pre-fills the pre-generator fields with
+  a pattern so AS-2's "cells 0..75 unchanged" compares real values). AS-1..AS-3 pass.
+  Break (the getter reads the next lane) caught: AS-2 fails from cell 83.
+- Gates: host 15 failures (B-1 set); SM, ST and AS breaks caught. Loops: osc 84/84,
+  mixer 37 equal / 0 / 0, engines 16/16. Bodies vs B-1: TIM3 exact;
+  `audio_check_and_render` changed (D1); **`mixer_calcNextSampleBlock` changed**.
+- **Deviation D5 (gate expectation, reported):** the mixer differs from B-1 in exactly two
+  instructions, `movw r2, #1662` → `mov.w r2, #1752` (lines 433 and 468): the `scene_t`
+  stride of an inlined `scenes[index]` access, grown by S-1. Instruction count unchanged
+  (3,462 both); no loop moved. §11.2 expects the mixer exact through step 8; any growth of
+  `scene_t` changes this immediate, so the expectation could not hold once S-1 landed.
+  Recorded and continued.
+- **R4 RAM after step 3** (symbols vs B-1): `scenes` +1,440 (16 × 90), `scene_background`
+  +90, `fs_stage_workspace` +88, `seq_scene_automation_dirty` +4 = +1,622, exactly §0.3
+  rows C (1,530), FS (+88) and F1 (+4). Sections: `.bss` 290,676 (+1,624 from B-1; +1,616
+  from step 2), `.data` 460 (0).
+- Flash 713,756 B (+1,760 from step 2; +2,976 cumulative). ITCM 15,424 (0).
+
+### Step 4 — G-1 .. G-13 (GeneratorEngine: store, masks, service, hooks)
+
+- G-1 was written in step 3 (D4). G-2 (`GeneratorEngine.c`) written verbatim from the
+  schedule. G-3 .. G-12 applied as written: Makefile source, `gen_init()` after
+  `euklid_init()`, `seq_getEffectiveTrackLength()`, `gen_service()` after `ccSvc_tick()`,
+  `pat_markSceneDirty()` hook (+ Affiliates line), `gen_tracksSwitched(change)` inside
+  `seq_selectActivePattern()`'s PRIMASK section, `gen_buildNow(~keep & 0x7F)` after it in
+  `menu_perfSceneChangeExecute()`, the `seq_setTrackPlayedScene()` mark (placed at the very
+  end of the function, after `seq_recomputePerTrackActive()`), `gen_buildNow(trackMask)` in
+  `seq_assignTracksToScene()`, and the four G-12 marks (`seq_alignActivePatternToScene()`
+  0x7F, `seq_clearPerTrackOverrides()` `changed`, `seq_switchToBackgroundScene()` 0x7F
+  inside its PRIMASK section, `seq_moveTracksToBackgroundScene()` `track_mask` inside its
+  PRIMASK section). `#include "GeneratorEngine.h"` added to `main.c`, `timebase.c`,
+  `PatternData.c`, `sequencer.c` and `menu.c`.
+- The deferred lines landed: T-6's GEN_LANE case in `seq_applySceneAutomation()`, T-8's
+  `gen_clearAllStepOverrides()` in `seq_restoreAllSceneAutomation()` (D2), and the five
+  `gen_sceneSettingChanged()` calls in S-3's setters (D4). `SceneData.c`'s setter block now
+  equals the schedule's S-3 text exactly (checked by string comparison).
+- G-13: `tools/dsp_test/gen_host.h`, `tools/dsp_test/modules/gen_engine.c`, rules
+  `gen_extract` / `gen_engine` (`gen_engine` in `all:`; both in `.PHONY`). The seven
+  `PAT_SPECIAL_*_BIT` macros were added to the `gen_pd.h` extraction (the schedule says
+  to add them as the compile names them; `PAT_RAW_*`, `PAT_BLOCK_AUTO_COUNT_MASK`,
+  `CC_JOB_GEN_COMMIT` and `CC_KIND_TRACK` are not referenced by the step-4 text and join
+  when their users do). Harness detail: the generated headers carry no include guards,
+  so the test includes `gen_pd.h`, `gen_cfg.h`, `gen_cc.h` first and then `gen_host.h`
+  (the schedule lists `gen_host.h` first). `scene_getGenType()` (the `GEN_TYPE_COUNT`
+  clamp) and `scene_setGenType()` (which calls `gen_sceneSettingChanged()`) are defined in
+  the test after the engine header, because they need its constants; they are stand-ins
+  only. GE-1, GE-4, GE-5, GE-8 pass. Break (a split field loses its second part) caught:
+  GE-4 fails (touched mask 0x02, values ≥ 2 do not read back).
+- Gates: host 15 failures (B-1 set); SM, ST, AS, GE breaks caught. Loops: osc 84/84,
+  mixer 37 equal / 0 / 0, engines 16/16. Bodies vs B-1: TIM3 exact; mixer differs by D5
+  only (re-checked: the same two immediates); `audio_check_and_render` changed (D1 and the
+  stride).
+- **R4 RAM after step 4** (symbols vs B-1, total +5,405): step-3 rows +1,622, then
+  `gen_spec` 3,584, `gen_trig` 112, `gen_builtLane` 28, `gen_stepOverride` 28,
+  `gen_builtType` 7, `gen_builtLen` 7, `gen_patSceneDirty` 4, `gen_overrideMask` 4, and
+  9 one-byte objects (`gen_activeMask`, `gen_readyMask`, `gen_passMask`,
+  `gen_atoOffMask`, `gen_liveMask`, `gen_requestMask`, `gen_freezeMask`, `gen_uiChanged`,
+  `gen_checkCursor`). GeneratorEngine.c objects = 3,783 B,
+  exactly §0.3 rows S (3,696) + the engine's share of R (85) + A (`gen_freezeMask`,
+  `gen_uiChanged`, 2). The other symbol moves are LTO renames (`.lto_priv`), net 0.
+  Sections: `.bss` 294,484 (+5,432 from B-1), `.data` 460 (0).
+- Flash 716,764 B (+3,008 from step 3; **+5,984 cumulative**). ITCM 15,424 (0).
+- **Finding N1 (R6, reported; to be resolved at step 10):** in this step LTO made
+  `ccSvc_tick` a standalone 8,852 B symbol and folded `ccCopy_runJob` (4,492) and
+  `ccClear_runJob` (3,496) into it, splitting out `ccCopy_runInstrument` (872) and
+  `ccCopy_runMorphTrack` (588) — the shape F-F1 describes. No copy/clear dispatch was
+  touched. Cause: at B-1 `ccSvc_tick` was inlined into `main` (via the front-panel
+  service); this step's inlining into `main` (the G-6 service call and its neighbours)
+  pushed `ccSvc_tick` out of line, and once standalone its two single-call executors were
+  inlined into it. So F-F1's attribution to C-2's `switch` was at best partial.
+  Experiments (each reverted, rebuilt and re-measured to 716,764 B):
+  - `noinline` on `gen_service()`: no effect (still merged, 716,660 B);
+  - `noinline` on the definitions of `ccCopy_runJob()` and `ccClear_runJob()`: both
+    separate again, `ccSvc_tick` 1,552 B, flash **715,972 B (−792 B)**.
+  Not applied (R3: not a listed change). R6's check is after step 10; C-2 touches this
+  dispatch and already makes the commit executor `noinline`, so the decision is taken
+  there.
+- Process note: one experiment's revert build silently did not recompile, because the
+  restored sources and their objects carried the same one-second timestamp. Every
+  measurement above was re-taken after `touch` + rebuild.
+
+### Step 5 — R-1 .. R-11 (routed step read, the `ato` gate)
+
+- R-1 .. R-10 applied as written. R-7 keeps the existing "Live erase (full)" comment
+  block in place of the schedule's placeholder line. R-10: the `{` opened before
+  `seq_rampConditionPredict()` closes before `ctx->endQ4`; the shuffle/timing block is
+  re-indented one level inside it (text unchanged); the unused `scene` local is removed.
+  R-8's prototype sits after `seq_queueStepAutomations()`'s. Firmware builds with no new
+  warnings.
+- R-11: `tools/dsp_test/modules/seq_routing.c` and its rule (in `all:` and `.PHONY`).
+  RO-1..RO-5 pass. Break (pass-through test dropped) caught: RO-3 fails.
+- Gates: host suite this run **16** failures: the B-1 15 plus `colloid` CO-PWG
+  ("full-slew width clicks"). **CO-PWG is a pre-existing intermittent failure, not a
+  regression:** the test is seeded deterministically but its result varies run to run
+  (an uninitialised read somewhere in the Colloid test or code); no `Core/DSP` file is
+  changed by this session. Measured: 1 of 10 runs fail on this tree, **2 of 10 on a
+  clean worktree of `adfdb720`**. B-1's single run happened to pass. Every break caught.
+  Loops: osc 84/84, mixer 37 equal / 0 / 0, engines 16/16. Bodies vs B-1:
+  `TIM3_IRQHandler` **exact** (670 lines both: the step event is in
+  `seq_processSchedulerTick()`, which TIM3 calls, not inlined into it — §11.2's "changes at
+  step 5" does not occur, benign); mixer differs by D5 only (2 lines);
+  `audio_check_and_render` D1.
+- Symbols: `seq_stepRead.isra.0` 384 B became its own function;
+  `seq_processSchedulerTick.part.0` −432 B; `seq_queueStepAutomations` +16. No RAM change.
+- Flash 716,732 B (−32 from step 4; +5,952 cumulative). ITCM 15,424 (0). `.bss` 294,484
+  (0). `.data` 460 (0).
+
+### Step 6 — M-1 .. M-30 (the Generator page) — applied; **work stopped at its gates**
+
+- M-1 .. M-30 applied as written: mode 0x06 (`SELECT_MODE_GEN`), the S097 early return
+  removed, the mode case, SHIFT+SELECT (bar) and SELECT (halves), SEQ press/release, the
+  hold threshold, SHIFT press/release (Morph view), MODE3 blink and the chase,
+  `GENERATOR_PAGE` replacing `SOM_PAGE` (the only code use), the hook prototypes,
+  `menuGenerator.h/.c` (verbatim), the two commit stubs in `GeneratorEngine.c/.h`,
+  `MENU_CELL_GENERATOR` and `cell.gen`, the resolver branch, the five dispatchers, the edit
+  view / names / markers in `menu_repaintGeneric()`, the cross-sub-page step, the four
+  encoder intercepts, the click, the pot intercepts, `menu_switchPage()` (overlay boundary,
+  leave, the new case, LEDs), `menu_setActiveVoice()`, the seven-track presence search,
+  the page service and the held-state LED branch, the `gn_*` family (prototypes beside
+  `sa_*`, definitions after `menu_enterStepTrackAutomationOverlay()`), `menu_learnName()`,
+  the MidiLearn field byte / selection / capture / match / apply / file I/O, the
+  `menuPages.h` comment, and `menuGenerator.c` in SRCS and COLD_LAST.
+- Placement details: M-14's commit branch sits directly before the Effect branch; M-17's
+  overlay intercept sits after the STEP overlay block (before the Learn comment), its Learn
+  test first inside the Learn branch; the M-27 tag line is added in both capture functions
+  (in `midiLearn_capturePressure()` it is unreachable, because that function refuses
+  Scene rows before it). In M-28's parser the schedule's line `return 0u;   /* T-12: never
+  a raw lane */` cites a schedule ID, which §0.1 forbids in comments; it is written
+  `/* S106 P1 (plan FQ11): never a raw lane */`.
+- Firmware builds with no new warnings. No host test for this step (§11.1). The §11.3
+  Generator-page device items are yours, before step 7.
+- Gates: host 15 failures (B-1 set; CO-PWG passed this run); all 14 breaks caught. Loops:
+  osc 84/84, **mixer 37 hot loops equal / 0 / 0**, engines 16/16. Bodies vs B-1:
+  - **`mixer_calcNextSampleBlock` CHANGED beyond D5:** 3,463 → 3,488 lines (+25
+    instructions; vs step 5 519 normalised lines differ). Its call set is unchanged except
+    that `mixer_addVoice*ToOutput*` and `mixer_probeBegin/End` are now `.lto_priv` copies:
+    **the LTO partition boundaries moved**. That is the S097 hazard `COLD_LAST` exists
+    for. Step 6 grew sources still linked before the DSP objects (`buttonHandler.c`,
+    `ledHandler.c`, `MidiLearn.c`, `menuPages.h` users), not DSP or slot code. The +25 is
+    the same size the first run measured at step 9 and blamed on L-8 (SD12); SD12's
+    attribution is therefore doubtful too.
+  - `TIM3_IRQHandler` CHANGED (670 → 658 lines, −12; literal-pool and branch offsets).
+    §11.2 expects TIM3 changes at steps 1, 5, 7, 9 only.
+  - `audio_check_and_render` D1.
+- RAM: `menuGenerator.c` 6 B (row M, as approved), `midiLearn_targetField` 1 B (`.data`,
+  initialised 0xFF; row M +1), the rest LTO renames. `.bss` 294,480 (−4 from step 5:
+  section alignment), `.data` 464 (+4: the 1 B plus padding).
+- Flash **726,664 B (+9,932 from step 5; +15,884 cumulative from B-1)**. ITCM 15,424 (0).
+
+### STOP (§0.7 R5 and §11.2) — reported, waiting for your decision
+
+Two binding stop conditions hold after step 6:
+1. **R5:** cumulative flash +15,884 B passes the +14,000 B line.
+2. **§11.2:** the mixer body changed at a step other than 9, beyond the forced `scene_t`
+   stride (D5).
+
+The per-symbol report (base vs step 6, LTO suffixes folded) is
+`tools/dsp_test/baselines/s106p1/r5_step6_symbols.txt`; net +15,501 B over 278 symbols.
+The largest moves are LTO reshaping, not new code:
+- `ccSvc_tick` +8,852 / `ccCopy_runJob` −4,488 / `ccClear_runJob` −3,496 /
+  `ccCopy_runInstrument` +872 / `ccCopy_runMorphTrack` +588 (finding N1, step 4): net
+  +2,328 B for a merge no entry asked for. The step-4 experiment shows `noinline` on the
+  two executors removes it (−792 B at step 4, and both symbols back);
+- `menu_repaintStepAutomation` 0 → 3,024 with `sa_applyTrackMarkers` −784 (an inlining
+  move, also seen in the first run);
+- `menu_parseEncoder` +1,368, `menu_switchPage` +348, `menu_parseKnobDelta` +336.
+New code proper: `menuGenerator.c` (≈ 3.4 KB: `mg_commitField` 852, `cellValue` 532,
+`formatValue3` 508, …), the `gn_*` family (≈ 1.3 KB), GeneratorEngine (≈ 1.6 KB), the
+Scene target table +756.
+
+Options for you to choose from (none applied):
+- **A.** `noinline` on `ccCopy_runJob()` / `ccClear_runJob()` (N1; also restores R6),
+  and re-measure;
+- **B.** move the step-6 UI sources that are still linked before the DSP objects
+  (`buttonHandler.c`, `ledHandler.c`, `MidiLearn.c`) into `COLD_LAST`, which should put
+  the mixer's partition back (S097 P2's rule: "Keep new cold UI/storage sources in this
+  list"); re-measure the mixer and TIM3 bodies;
+- **C.** raise the R5 line (the first run reached +22,332 B for all ten steps; this run is
+  at +15,884 B after six, before the arp, the Colloid work and the commit job).
+
+---
+
+## 14. Assessment of the re-run (2026-11-29)
+
+**Scope:** the working tree on 2026-11-29, checked against this schedule (revision 2), the
+plan (revision 5) and every item of `S106_P1x_FAILED_IMPLEMENTATION.md`. All figures below
+were re-measured in this assessment unless marked "implementer's". The base for the
+per-file measurement was a clean scratch worktree of `1d2e42ca` (removed afterwards).
+
+**Verdict:** steps 0–6 are implemented as scheduled and every step-1–6 gate the tests
+cover passes. Steps 7–10 are **not implemented**: the implementer stopped after step 6,
+correctly, on two binding stop conditions (R5 flash and the §11.2 mixer body), and
+reported them with measurements. Nothing in steps 1–6 needs to be redone. Before step 7
+you have five decisions to make (§14.5). Three of the problems found are defects in this
+schedule's revision 2, not in the implementation (§14.4).
+
+### 14.1 Status by step
+
+| Step | Entries | State | Gate result (re-measured) |
+|---|---|---|---|
+| 0 | B-1 | done | the baselines are in `tools/dsp_test/baselines/s106p1/`, and the base figures match the expected 710,780 / 15,424 / 289,052 / 460 (implementer's) |
+| 1 | F-1..F-7 | done | `seq_scenemask` SM-1..4 pass; break caught |
+| 2 | T-1..T-13 | done | `scene_targets` ST-1..4 pass; break caught |
+| 3 | S-1..S-20 | done | `autosave_scene` AS-1..3 pass; break caught; `FS_STAGE_CACHE_BYTES` 2136 with its comment (S-19) |
+| 4 | G-1..G-13 | done | `gen_engine` GE-1, GE-4, GE-5, GE-8 pass; break caught |
+| 5 | R-1..R-11 | done | `seq_routing` RO-1..5 pass; break caught |
+| 6 | M-1..M-30 | done, **stopped at its gates** | no host test (as scheduled); device checks not possible yet (§14.4 S1) |
+| 7–10 | K, A, L, C | **not started** | — |
+
+**Measured on this tree:**
+- **Build:** `make all` exits 0. Flash 726,664 / 753,664 B (headroom 27,000), ITCM 15,424,
+  `.bss` 294,480, `.data` 464. All four equal the implementer's step-6 figures.
+- **Host suite:** the 15 B-1 failures and no others (`voice_control` 14, `alkaline`
+  AL-OD0). 120 break proofs caught, none failed.
+- **Loop gates:** `elf_p4_check` 84/84 oscillator loops exact, mixer 37 hot loops
+  equal / 0 shrank / 0 grew. `elf_s099_check` 16/16 exact.
+- **Body comparison:** `TIM3_IRQHandler` 669 → 657, `audio_check_and_render` 1,478 →
+  1,545, `mixer_calcNextSampleBlock` 3,462 → 3,487.
+
+### 14.2 What was checked, and how
+
+- **New files are verbatim.** Each new file was compared mechanically with its schedule
+  code block:
+  - `GeneratorEngine.h` vs G-1 and `GeneratorEngine.c` vs G-2: the only differences are
+    the two step-6 commit stubs and their prototypes, which M-14/M-11 require until C-3;
+  - `menuGenerator.h` vs M-10 and `menuGenerator.c` vs M-11: identical.
+- **Revision-2 corrections due by step 6 are present:**
+  - G-2's dirty loop requests every track on a dirty Scene (F-B1);
+  - `gen_refreshMasks()` clears `gen_liveMask` (F-M2);
+  - `menuGenerator_heldValue()`/`heldPut()` and the per-step `gn_writeAutomationFromKnob()`
+    (F-B5);
+  - the commit-state refusal (F-M3, SD15);
+  - S-19 at 2,136 (F-R1).
+- **Shuffle and lane users:** no `TRACK_SHUFFLE` row user remains. The `GEN_LANE` users
+  are the same eleven sites as the first run's verified set.
+- **Tests are real (R2).** Each of the five tests includes only extracted firmware text
+  (`--func`, `--object`, `--typedef`, `--macro`, `--body`) plus dependency stand-ins: the
+  test's `scene_t` wrapper and `gen_host.h`. The one hand-declared type is the one-line
+  `scene_mod_target_id_t`, which the schedule allows. All five break proofs sed a file
+  under `build/gen`, never a test file. All five tests are in `all:`.
+- **Notes (R8):** the implementer's §13 states every gate line with its numbers, names
+  each deviation, and reports the stop with options instead of continuing. This is the
+  behaviour §0.7 asked for.
+
+### 14.3 Against the first run's failures
+
+| Item | Re-run |
+|---|---|
+| F-B1 Scene Load not seen | fixed (G-2). GE-7 covers it, but GE-7 is a step-8 law (A-10), so it is **not yet tested** |
+| F-B2 echo marks | step 9 (L-15), not reached |
+| F-B3 slot-5 latch | step 8 (A-8), not reached |
+| F-B4 `leg` on a tap | step 9 (L-10), not reached |
+| F-B5 held edit | fixed (M-24); device check pending |
+| F-M1 live arp behind ready | step 8 (A-4), not reached; G-2's combined test is in place as scheduled |
+| F-M2 live mask | fixed |
+| F-M3 commit refusal | fixed (M-11); reachable only after C-3 |
+| F-M4 `nln` | step 8, not reached |
+| F-R1 RAM | `fs_stage_workspace` +88 (not 128), reported. §14.6 has the RAM to date |
+| F-F1 flash | **the stop**: see §14.4 S2/S3, which also correct F-F1's cause |
+| F-G1 mixer | **the stop**: see §14.4 S2, which corrects SD12 |
+| F-T1 tests missing | the tests for steps 1–5 exist and run (G-13 part 1 included) |
+| F-T2 test copied its subject | not repeated: all five tests compile firmware text |
+| F-P1 notes and records | per-step records complete (§13). The location deviates; see §14.5 D4 |
+
+### 14.4 Findings
+
+**S1 — Schedule defect (revision 2): the step-6 device checks cannot be done before step
+8, and type 1 silences a track meanwhile.**
+- At steps 4–7 the registry's arp slot is `0` (G-2), but `GEN_TYPE_COUNT` is already 2
+  (G-1), and the `gen` browse offers both types (`menuGenerator.c:418`).
+- Choosing type 1 shows `Off` (the fallback descriptor) and commits it. The track then
+  becomes active, but `gen_rebuildTrack()` returns at `!d->build`, so ready is never set.
+  The track is routed and not ready, so it **plays nothing** until `gen` is set back to
+  `off`.
+- §11.1 tells you to run the Generator-page checks "before step 7"; they cannot work
+  before step 8.
+- **Recommendation:** move those device checks to after step 8 (a schedule edit only, no
+  code), and do not select type 1 on the device before then. There is no persistent harm:
+  the type is a Scene setting and `off` restores the track.
+
+**S2 — The mixer change is code layout, and SD12's attribution was wrong.**
+- `mixer_calcNextSampleBlock` is +25 instructions against B-1 (3,462 → 3,487), on top of
+  D5's forced `scene_t` stride immediate (the implementer's D5, confirmed).
+- Re-measured breakdown:
+  - the call set is identical (same callees, same counts);
+  - the instruction-mix delta is `.word` +10 (literal-pool entries), `nop`/`nop.w` +4
+    (alignment), and `ldr` +23 against `ldr.w` −13 (about ten more PC-relative literal
+    loads), with small `mov`/`str`/`add` changes;
+  - every hot loop is exact (`elf_hotloops` 37/37 equal).
+- So the compiler now addresses about ten objects through literal-pool loads instead of
+  a shared base register. That is what happens when LTO partitions move, as the
+  implementer concluded. The cost is on the per-block control path: Est. ≤ 10 loads per
+  block, under 0.5 instruction per sample (basis: ten literal loads per 32-sample block,
+  outside every loop).
+- **It is not L-8.** The same +25 appears here with no step-9 code. SD12 and the failed
+  record's F-G1 attributed the first run's identical +25 to the sustain-hold consumption.
+  That attribution, made in this session, was wrong, and both entries should read
+  "layout change from step 6".
+- Under `MEMORY.md`'s S093 rule (per-block work counts), even this small increase is a
+  cost to accept or remove (§14.5 D1).
+
+**S3 — N1 is confirmed, and it corrects F-F1.**
+- `copyClearService.c` differs from base by S-18's 27 lines only; the ternary dispatch is
+  untouched (`:1711`).
+- Yet `nm` shows `ccSvc_tick` as an 8,852 B symbol, with no `ccCopy_runJob` or
+  `ccClear_runJob` symbol, and `ccCopy_runInstrument` (872) and `ccCopy_runMorphTrack`
+  (588) split out.
+- The merge therefore happens without C-2's `switch`. F-F1's statement that the `switch`
+  caused it is wrong; the cause is LTO's inlining decision once `ccSvc_tick` became
+  standalone (the implementer traced this to step 4).
+- The implementer measured that `noinline` on the two runners restores them and saves
+  792 B at step 4. I did not re-run that experiment.
+
+**S4 — Flash per source file (new measurement).**
+
+| File (no LTO, `.text` + `.rodata`, `-O2` both sides) | Δ bytes |
+|---|---:|
+| `menuGenerator.c` (new) | +3,671 |
+| `menu.c` | +2,649 |
+| `GeneratorEngine.c` (new) | +2,609 |
+| `SceneData.c` (setters, commit carry) | +1,112 |
+| `SceneModTargets.c` (28 rows + names + lookup) | +1,080 |
+| `MidiLearn.c` (field Learn) | +584 |
+| `sequencer.c` | +344 |
+| `Autosave.c` | +252 |
+| `storageTypes.c` (4 parser keys) | +204 |
+| `copyClearService.c` (paste carry) | +160 |
+| `filesystem.c` (4 `sceneset` lines + S-19) | +135 |
+| 8 other files | +408 |
+| **Total** | **+13,208** |
+
+- The linked LTO build is +15,884 B, so LTO adds ≈ 2.7 KB beyond the code itself. Most
+  of that is S3's merge.
+- The Generator page is ≈ 6.3 KB (`menuGenerator.c` + the `menu.c` hooks), the engine
+  ≈ 2.6 KB, and persistence ≈ 1.9 KB (`SceneData.c`, `Autosave.c`, `storageTypes.c`,
+  `filesystem.c`).
+- The filesystem's share is +135 B, consistent with the four `sceneset` writer lines.
+- The OS-list files build at `-Os` in the real link, so their figures here are upper
+  bounds.
+- **Projection:** Est. +6..7 KB for steps 7–10, giving ≈ +22 KB at the end. Basis: the
+  first run reached +22,332 B for all ten steps with the same design; this run is at
+  +15,884 B after six. That would leave ≈ 20.5 KB of headroom, above the 16 KiB warning.
+  R5's +14,000 B line was therefore below what the design costs. It was a stop for
+  review, not a budget the design could meet.
+
+**S5 — D1, D5 and the TIM3 expectation: §11.2 was wrong, and the implementer recorded
+each case correctly.**
+- `audio_check_and_render` changes from step 1: the Scene-automation drain is inlined
+  into it, and F-6's 64-bit set lands there. That is render-loop control work, per
+  drained automation entry, not per sample.
+- The mixer's `scene_t` stride immediate (D5) must change once S-1 lands.
+- `TIM3_IRQHandler` did not change at step 5 (the step event is in
+  `seq_processSchedulerTick()`), and it changed by −12 lines at step 6 (literal-pool and
+  offset shifts).
+- None of these moved a loop. §11.2 should be revised to say that hot loops must stay
+  exact, that body changes are measured and explained, and that a change in the call set
+  or in a loop stops the work.
+
+**S6 — D2/D4: schedule ordering defects, handled correctly.**
+- T-6, T-8, T-10, T-11 and S-3 contain lines that call functions defined only in G-1/G-2
+  or S-2/S-3.
+- The implementer applied each line in its callee's step, so every step built, and wrote
+  G-1 at step 3 because S-3/S-12/S-15 need its constants.
+- The end state equals the schedule: the new files compared verbatim, and the implementer
+  checked `SceneData.c`'s setter block by string comparison.
+
+**S7 — D3: 35 new warnings, caused by T-2.** T-2 appends `param` to the descriptor and
+leaves the 35 positional rows to zero-fill. That is valid C, but it raises
+`-Wmissing-field-initializers` once per row (re-measured: 0 at base, 35 now, all in
+`SceneModTargets.c`). The implementer reported it and did not change rows the schedule
+did not list (R3), which was correct (§14.5 D3).
+
+**S8 — CO-PWG (implementer's report, not re-verified).** The implementer saw `colloid`
+CO-PWG fail in one suite run and measured it as intermittent on a clean `adfdb720`
+worktree (2 of 10 runs). It passed in this assessment's run. If confirmed, it is a
+pre-existing nondeterminism in the Colloid test or code, outside S106. It should be
+logged for its own fix, and B-1's "15 failures" read as "15, plus CO-PWG when it trips".
+
+### 14.5 Decisions for you before step 7
+
+- **D1 — The mixer layout change (S2).** Either accept the per-block literal loads, with
+  the S093 sign-off, or have option B tried first. Option B moves `buttonHandler.c`,
+  `ledHandler.c` and `MidiLearn.c` into `COLD_LAST`, re-measures the mixer and TIM3
+  bodies, and keeps the change only if the mixer returns to D5-only at no flash cost.
+  **Recommendation: try B** (a link-order change, measured, reversible); accept the
+  change if B does not restore the body.
+- **D2 — Flash (S3, S4).**
+  - **Recommendation: apply option A** (`noinline` on `ccCopy_runJob()` and
+    `ccClear_runJob()`): measured −792 B, and it restores R6's symbols, which C-2's check
+    requires anyway.
+  - Then replace R5's +14,000 B line with a budget you choose for the whole feature,
+    knowing the Est. final cost is ≈ +21..22 KB with A.
+  - If that is too much, the largest single item is the Generator page (≈ 6.3 KB). It
+    can only be reduced by changing the design: fewer cells, or sharing the Effect
+    page's machinery.
+- **D3 — The 35 warnings (S7).** Either add an explicit `0u` to each of the 35 existing
+  rows (mechanical, no code change; a schedule edit to T-2), or accept them.
+  **Recommendation: add the `0u`s**, so the build stays warning-free.
+- **D4 — Notes location.** §13 says the notes are in this schedule "at the user's
+  instruction for this session", which overrides §0.7 R7. That instruction is not in
+  the tree; please confirm it. If it stands, §0.7 R7 should be amended so the next run
+  is not told two things.
+- **D5 — Device-check staging (S1).** Move the Generator-page device checks to after
+  step 8 (recommended), or accept that type 1 is a silent placeholder until then.
+
+### 14.6 RAM to date (measured)
+
+- `.bss` +5,428 (289,052 → 294,480) and `.data` +4 (460 → 464), against B-1.
+- By object (implementer's R4 tally, consistent with the sections):
+  - `scenes` +1,440, `scene_background` +90 (row C 1,530);
+  - `fs_stage_workspace` +88 (FS);
+  - `seq_scene_automation_dirty` +4 (F1);
+  - the `GeneratorEngine.c` objects 3,783 (rows S, the engine's share of R, A);
+  - `menuGenerator.c` 6 (M);
+  - `midiLearn_targetField` 1 (M).
+- Every object is in §0.3, and none is over its row. Still to come (steps 8–9, per
+  §0.3): `arp_live` and `arp_rng` 81, `instrumentManager_gateHold` 6, `midiNoteMode_*`
+  21, `liveRec_lastHitStep` 7.
