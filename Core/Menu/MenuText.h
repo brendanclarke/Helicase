@@ -550,18 +550,21 @@ static const char conditionNames[][4] = {
 };
 
 /*
- * Step-roll rate display names, aligned with the §5.4 table (S081 R17).
+ * Step-roll display names: the rlt special (S081 R17; S106 P4).
  *
- * What: 10 entries plus the count byte. Drop " 48" (was between 32T and 64).
- * Add "64t" and "128". Why: the table indices and names must match the new
- * 10-entry seq_rollPpq table. Stored bytes shift with no migration. Inputs:
- * roll index 0..9. Affiliates: seq_rollPpq, menu_getRollRateName, STEP roll
- * clamp, perfBtnTypeNames (overlay roll types 6..14 = these indices 1..9,
- * S084 P3).
+ * What: 14 entries plus the count byte: off, the nine rates (S081: " 48"
+ * dropped, "64t" and "128" added), then the S106 P4 values sus, leg, s-l, rel
+ * (SEQ_ROLL_SUS .. SEQ_ROLL_REL, sequencer.h). Why: the index is the stored
+ * rlt byte; the order follows the user's listing (S106 P4 Q1). Settable on
+ * every track; only a Colloid acts on the four new values. Inputs: rlt 0..13.
+ * Affiliates: seq_rollPpq, menu_getRollRateName (and the count assert beside
+ * it), the STEP rlt clamp, perfBtnTypeNames (overlay roll types 6..14 =
+ * indices 1..9 only; the overlay list has no sus/leg/s-l/rel).
  */
 static const char stepRollRateNames[][4] = {
-    {10},
+    {14},
     {"off"},{"1/8"},{"8tr"},{" 16"},{"16t"},{" 32"},{"32t"},{" 64"},{"64t"},{"128"},
+    {"sus"},{"leg"},{"s-l"},{"rel"},
 };
 
 /*

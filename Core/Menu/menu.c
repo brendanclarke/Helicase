@@ -1359,6 +1359,8 @@ const enum Datatypes parameter_dtypes[NUM_PARAMS] = {
     /* S104 P1: the BPM's hundredths; no cell shows it (DJ mode writes it,
      * clamped to 0..99 there and on settings load). */
     [PAR_BPM_FINE] = DTYPE_0B127,
+    /* S106 P4: the STEP track page's sus cell (off/on). */
+    [PAR_TRACK_SUSTAIN] = DTYPE_ON_OFF,
 };
 
 /* -----------------------------------------------------------------------
@@ -1475,7 +1477,8 @@ static const Name valueNames[NUM_NAMES] = {
     /* S078 per-track run mode: run / Track / RunMode (S078 P4 relabel). */
     {SHORT_PLAY_MODE,CAT_TRACK,LONG_PLAY_MODE},
     /* S079 step specials: cdn/tim/rol/rtm/rfl on the STEP page (S099 P3: rfl
-     * shows as fil, Step Fill, on the first step screen). */
+     * shows as fil, Step Fill, on the first step screen). S106 P4: they show
+     * as rlt "Step" "Roll/Trg" and len "Step" "% Length". */
     {SHORT_CONDITION,CAT_STEP,LONG_CONDITION},
     {SHORT_MICROTIMING,CAT_STEP,LONG_MICROTIMING},
     {SHORT_ROLL_RATE,CAT_STEP,LONG_ROLL_RATE},
@@ -1507,6 +1510,9 @@ static const Name valueNames[NUM_NAMES] = {
     {SHORT_PERF_VEL_RT,CAT_PERFORMANCE,LONG_PERF_VEL_RT},
     /* S104 P1: TEXT_MIDI_CHAN_OMNI. */
     {SHORT_OMN,CAT_MIDI,LONG_OMNI_CH},
+    /* S106 P4: TEXT_TRACK_SUSTAIN, `sus` / Track / Sustain (the Colloid
+     * descriptor pool's sus and Sustain strings, plan §4.6). */
+    {SHORT_SUS,CAT_TRACK,LONG_SUSTAIN},
 };
 
 /* -----------------------------------------------------------------------
@@ -5867,6 +5873,34 @@ static uint8_t menu_cellCommitValueEx(const menu_cell_t *cell, uint16_t value,
         return 1u;
     }
     /*
+     * S106 P4: STEP-page sus cell (sub-page 3).
+     *
+     * What: commits off/on to the viewed Scene's active track via PatternData
+     * and refreshes the mirror. Why: PAR_TRACK_SUSTAIN sits in the appended id
+     * range that menu_sendAllGlobals() replays on every settings load, so it
+     * must not commit through menu_parseGlobalParam() (the lop/rmp precedent).
+     * Inputs: clamped 0/1. Outputs: pat_setTrackSustain(). Affiliates:
+     * pat_applyTrackSettingsToMenu(), LiveRecord (liveRec_holdEligible()),
+     * seq_keyHoldFlags(). S106 P4 SD4: an on -> off change releases the
+     * track's held note (seq_keyHoldEnd()).
+     */
+    if (cell->kind == MENU_CELL_STATIC &&
+        cell->static_param == PAR_TRACK_SUSTAIN) {
+        const uint8_t was = pat_trackSustain(menu_getViewedPattern(),
+                                             menu_getActiveVoice());
+
+        pat_setTrackSustain(menu_getViewedPattern(), menu_getActiveVoice(),
+                            (uint8_t)(value != 0u));
+        parameter_values[PAR_TRACK_SUSTAIN] = (uint8_t)(value != 0u);
+        /* S106 P4 SD4: switching the mode off releases the track's held note
+         * now; a key still down would no longer see sustain mode at its
+         * key-up (seq_keyHoldFlags()), and stop does not end key holds.
+         * S106 P5 revisions F1: only a note a key hold still owns. */
+        if (was != 0u && value == 0u)
+            seq_keyHoldEnd(menu_getActiveVoice());
+        return 1u;
+    }
+    /*
      * S074 bus compressor cells are Scene-owned, not Global-owned mirrors.
      * Fan out the clamped value through Preset and refresh from the active
      * Scene; this prevents settings.cfg bulk apply from writing SceneData.
@@ -7075,13 +7109,14 @@ static void menu_clampCellValue(const menu_cell_t *cell, uint16_t *value)
     if (cell->kind == MENU_CELL_STATIC &&
         cell->static_param == PAR_STEP_ROLL) {
         /*
-         * STEP roll clamp extended for 64T and 128 (S081 §5.4).
-         * What: the upper bound changes from 8 to 9 to allow the two new roll
-         * rates. Inputs: value from encoder. Outputs: clamped to 0..9.
-         * Affiliates: seq_rollPpq table, stepRollRateNames.
+         * STEP rlt clamp (S081 §5.4; S106 P4).
+         * What: 0 off, 1..9 the roll rates, 10..13 sus / leg / s-l / rel
+         * (SEQ_ROLL_VALUE_MAX, sequencer.h). Inputs: value from the encoder
+         * or a pot. Outputs: clamped to 0..13. Affiliates: seq_rollPpq table,
+         * stepRollRateNames, SEQ_ROLL_* classes.
          */
-        if (*value > 9u)
-            *value = 9u;
+        if (*value > SEQ_ROLL_VALUE_MAX)
+            *value = SEQ_ROLL_VALUE_MAX;
         return;
     }
     if (cell->kind == MENU_CELL_STATIC &&
@@ -13224,9 +13259,10 @@ static uint8_t menu_getS080StaticName(const menu_cell_t *cell,
 /*
  * Format one per-step roll rate into a three-character field (S079 §4.1).
  *
- * What: writes the off/1/8/8tr/16/16t/32/32t/48/64 label for values 0..8 and
- * clamps larger values to 0 (off). Inputs: raw stored rate and a
- * three-character output. Outputs: exactly three characters, no terminator.
+ * What: writes the rlt label (off, the nine rates, sus, leg, s-l, rel)
+ * for values 0..13 (S106 P4) and clamps larger values to 0 (off). Inputs:
+ * raw stored rate and a three-character output. Outputs: exactly three
+ * characters, no terminator.
  * Affiliates: stepRollRateNames[] (MenuText.h), va_formatValue3(),
  * menu_formatCellValue3(), the edit-view painter.
  */
@@ -13234,14 +13270,19 @@ static void menu_getRollRateName(uint16_t value, char *buf)
 {
     const char *p;
 
-    /* S081 §5.4: 10 roll rates (0..9) after 64T/128 were added. */
-    if (value > 9u)
+    /* S081 §5.4: off and nine rates; S106 P4: and sus/leg/s-l/rel (0..13). */
+    if (value > SEQ_ROLL_VALUE_MAX)
         value = 0u;
     p = stepRollRateNames[value + 1u];
     buf[0] = p[0];
     buf[1] = p[1] ? p[1] : ' ';
     buf[2] = p[2] ? p[2] : ' ';
 }
+
+/* S106 P4: one name per rlt value 0..SEQ_ROLL_VALUE_MAX, after the count. */
+_Static_assert(sizeof(stepRollRateNames) / sizeof(stepRollRateNames[0]) ==
+               SEQ_ROLL_VALUE_MAX + 2u,
+               "stepRollRateNames must hold the count byte and one name per rlt value");
 
 /*
  * Format one roll rhythm byte as the N-M/N+M cycle label (S079 §5.1; S079 P2
@@ -13649,6 +13690,16 @@ static uint8_t checkScrollSign(uint8_t activePage, uint8_t activeParameter)
             }
         }
     }
+
+    /*
+     * STEP track settings (S106 P4): the second half of sub-page 0 leads both
+     * ways ('*': the first half to the left, the sus screen to the right); the
+     * sus screen leads back left ('<').
+     */
+    if (menu_activePage == SEQ_PAGE && activePage == 0u && is2ndPage)
+        return '*';
+    if (menu_activePage == SEQ_PAGE && activePage == MENU_SEQ_TRACK_SUS_SUBPAGE)
+        return '<';
 
     /*
      * STEP specials lead to the live automation pages on the right. The
@@ -16289,6 +16340,27 @@ static void menu_moveToMenuItem(int8_t inc)
     if (menu_activePage == SEQ_PAGE && activePage == 2 &&
         !menu_stepAutoActive && activeParameter == 0 && inc < 0) {
         menuIndex = (uint8_t)((1u << PAGE_SHIFT) | 3u);
+        return;
+    }
+
+    /*
+     * STEP track-settings chain (S106 P4; plan §4.6, Q3).
+     *
+     * What: scrolling right from the last cell of sub-page 0 (rmp, cell 7)
+     * enters the third screen (sub-page 3, cell 0: sus); scrolling left from it
+     * returns to rmp. Why: the generic path stops at column 8 and only the MIDI
+     * page crosses sub-pages; the S079 chain above is the idiom. Sub-page 3's
+     * empty cells stay unreachable (the generic path returns at an empty cell).
+     */
+    if (menu_activePage == SEQ_PAGE && activePage == 0 &&
+        activeParameter == 7 && inc > 0) {
+        menuIndex = (uint8_t)(MENU_SEQ_TRACK_SUS_SUBPAGE << PAGE_SHIFT);
+        return;
+    }
+    if (menu_activePage == SEQ_PAGE &&
+        activePage == (int8_t)MENU_SEQ_TRACK_SUS_SUBPAGE &&
+        activeParameter == 0 && inc < 0) {
+        menuIndex = 7u;
         return;
     }
 
@@ -20528,12 +20600,13 @@ void menu_parseGlobalParam(uint16_t paramNr, uint8_t value)
 
     case PAR_TRACK_LOOPABLE:
     case PAR_TRACK_AUTO_SMOOTH:
+    case PAR_TRACK_SUSTAIN:
     case PAR_CHAIN_COND1:
     case PAR_CHAIN_NEXT1:
     case PAR_CHAIN_COND2:
     case PAR_CHAIN_NEXT2:
         /*
-         * S080 P2 (lop, chain; S081 P2 rmp): display mirrors only.
+         * S080 P2 (lop, chain; S081 P2 rmp; S106 P4 sus): display mirrors only.
          * menu_sendAllGlobals() replays every
          * id from PAR_BEGINNING_OF_GLOBALS on settings load; these mirrors
          * must never write PatternData or SceneData from that bulk path.
@@ -21207,16 +21280,27 @@ void menu_toggleStepEditSubpage(void)
 void menu_toggleStepTrackSettingsHalf(void)
 {
     /*
-     * Toggle STEP's track-settings front page between first and second halves.
+     * Cycle STEP's track-settings front page through its screens (S106 P4
+     * adds the third).
      *
      * Why: repeated VOICE presses in STEP mode should act like a compact page
      * toggle without entering the per-step editor. Inputs: current menuIndex.
-     * Output: activeParameter moves between 0 and 4 on SEQ_PAGE subpage 0, and
-     * endless-pot mappings are refreshed for the newly visible half.
+     * Output: sub-page 0 first half (cells 0..3: len scl shf run) -> second
+     * half (cells 4..7: ch nte lop rmp) -> sub-page 3 (sus, S106 P4 plan
+     * §4.6) -> first half. From the step editor (sub-pages 1/2, cells 0..3)
+     * a re-press goes to the second half, as before. Endless-pot mappings are
+     * refreshed for the newly visible screen.
      */
-    uint8_t activeParameter = menuIndex & MASK_PARAMETER;
+    const uint8_t sub = (uint8_t)((menuIndex & MASK_PAGE) >> PAGE_SHIFT);
+    const uint8_t activeParameter = (uint8_t)(menuIndex & MASK_PARAMETER);
+
     menu_stepAutomationReset();
-    menuIndex = (activeParameter < 4u) ? 4u : 0u;
+    if (sub == MENU_SEQ_TRACK_SUS_SUBPAGE)
+        menuIndex = 0u;
+    else if (activeParameter < 4u)
+        menuIndex = 4u;
+    else
+        menuIndex = (uint8_t)(MENU_SEQ_TRACK_SUS_SUBPAGE << PAGE_SHIFT);
     menu_endlessPotMappingChanged();
 }
 void    menu_setShownPattern(uint8_t p)

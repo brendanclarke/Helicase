@@ -148,13 +148,13 @@ int16_t GetRngValue(void)
 #define BLK OUTPUT_DMA_SIZE
 enum { G_OSC, G_POS, G_W, G_MOT, G_INT, G_SLEW, G_EG, G_AMP, G_SVF, G_SER, G_RTE, G_POST,
        G_PWM, G_WTB, G_MX, G_RND, G_JOIN, G_PWG, G_GATE, G_RETRIG, G_ROLLGATE,
-       G_CHANGE, G_PENV, G_NOISE, G_SCAN, G_CHP, G_E1, G_MONO, G_N };
+       G_CHANGE, G_PENV, G_NOISE, G_SCAN, G_CHP, G_E1, G_MONO, G_LEG, G_HOLD, G_N };
 static const char *g_name[G_N] = { "CO-OSC", "CO-POS", "CO-W", "CO-MOT", "CO-INT", "CO-SLEW",
                                    "CO-EG", "CO-AMP", "CO-SVF", "CO-SER", "CO-RTE", "CO-POST",
                                    "CO-PWM", "CO-WTB", "MX-ST", "CO-RND", "CO-JOIN",
                                    "CO-PWG", "CO-GATE", "CO-RETRIG", "CO-ROLLGATE",
                                    "CO-CHANGE", "CO-PENV", "CO-NOISE", "CO-SCAN",
-                                   "CO-CHP", "MX-E1", "CO-MONO" };
+                                   "CO-CHP", "MX-E1", "CO-MONO", "CO-LEG", "CO-HOLD" };
 static unsigned g_fail[G_N];
 
 static void fail(int g, const char *what, double a, double b)
@@ -613,6 +613,102 @@ static void test_gate(void)
 		fail(G_GATE, "filter did not release with the gate", V.fltEg.stage, 2);
 	if (V.pitchEg.stage != COL_EG_RELEASE)
 		fail(G_GATE, "pitch did not release with the gate", V.pitchEg.stage, 2);
+}
+
+/* CO-HOLD (S106 P4, plan §5.3): the open gate holds; a release with the row
+ * off releases; with the row on and the transport running it holds (D3);
+ * a plain trigger after an open gate gives the note a normal gate (Q5). */
+static void test_hold(void)
+{
+	unsigned b;
+
+	voice_init(); host_running = 1u; V.sustain = 0u;
+	V.attack = 0u; V.decay = 0u; V.sustainLevel = 0.5f; V.release = 40u;
+	Colloid_triggerVoice(&V, 0u, 100u, 63u, 0x7FFFFFFFu, COL_TRIG_FIRST);
+	for (b = 0u; b < 4000u; b++)
+		block();
+	if (V.ampEg.stage == COL_EG_RELEASE || V.ampEg.stage == COL_EG_IDLE)
+		fail(G_HOLD, "the open gate did not hold", V.ampEg.stage, b);
+	Colloid_gateRelease(&V, 0u);
+	block();
+	if (V.ampEg.stage != COL_EG_RELEASE)
+		fail(G_HOLD, "a release did not end the open gate", V.ampEg.stage, 0);
+
+	voice_init(); host_running = 1u; V.sustain = 1u;
+	V.attack = 0u; V.decay = 0u; V.sustainLevel = 0.5f;
+	Colloid_triggerVoice(&V, 0u, 100u, 63u, 0x7FFFFFFFu, COL_TRIG_FIRST);
+	for (b = 0u; b < 100u; b++)
+		block();
+	Colloid_gateRelease(&V, 0u);
+	block();
+	if (V.ampEg.stage == COL_EG_RELEASE || V.ampEg.stage == COL_EG_IDLE)
+		fail(G_HOLD, "col_sustain on did not hold past the release (D3)", V.ampEg.stage, 0);
+	host_running = 0u;
+	block();
+	if (V.ampEg.stage != COL_EG_RELEASE)
+		fail(G_HOLD, "stopped, col_sustain alone did not hold", V.ampEg.stage, 0);
+
+	voice_init(); host_running = 1u; V.sustain = 0u;
+	V.attack = 0u; V.decay = 0u; V.sustainLevel = 0.5f;
+	Colloid_triggerVoice(&V, 0u, 100u, 63u, 0x7FFFFFFFu, COL_TRIG_FIRST);
+	for (b = 0u; b < 50u; b++)
+		block();
+	Colloid_triggerVoice(&V, 0u, 100u, 63u, 64u, COL_TRIG_FIRST);
+	block();
+	block();
+	if (V.ampEg.stage == COL_EG_RELEASE)
+		fail(G_HOLD, "a plain trigger's two-block gate ended early", V.ampEg.stage, 2);
+	block();
+	if (V.ampEg.stage != COL_EG_RELEASE)
+		fail(G_HOLD, "a plain trigger after an open gate kept holding", V.ampEg.stage, 3);
+}
+
+/* CO-LEG (S106 P4, plan §5.3, Q25, SD3): a legato trigger over a sounding
+ * note keeps the stages, the draws and the pwm widths, changes the note and
+ * sets the gate; over a silent or releasing voice it restarts; without
+ * COL_TRIG_FIRST it keeps the gate. */
+static void test_leg(void)
+{
+	int16_t rnd[COL_OSC_MAX];
+	uint8_t pw[COL_OSC_MAX];
+	uint8_t a, f, p;
+	unsigned b;
+
+	voice_init(); host_running = 1u; V.sustain = 0u;
+	Colloid_setOscType(&V, 2u);                       /* pwm */
+	V.attack = 0u; V.decay = 0u; V.sustainLevel = 0.5f;
+	Colloid_triggerVoice(&V, 0u, 100u, 63u, 200000u, COL_TRIG_FIRST);
+	(void)run_until_stage(&V.ampEg, COL_EG_SUSTAIN, 5000u);
+	memcpy(rnd, V.rnd, sizeof(rnd));
+	memcpy(pw, V.pwPos, sizeof(pw));
+	a = V.ampEg.stage; f = V.fltEg.stage; p = V.pitchEg.stage;
+	Colloid_triggerVoice(&V, 0u, 90u, 70u, 5514u, COL_TRIG_FIRST | COL_TRIG_LEGATO);
+	if (V.ampEg.stage != a || V.fltEg.stage != f || V.pitchEg.stage != p)
+		fail(G_LEG, "a legato note restarted an envelope", V.ampEg.stage, a);
+	if (memcmp(rnd, V.rnd, sizeof(rnd)) != 0)
+		fail(G_LEG, "a legato note re-drew the oscillators", 0, 0);
+	if (memcmp(pw, V.pwPos, sizeof(pw)) != 0)
+		fail(G_LEG, "a legato note moved the pwm widths", 0, 0);
+	if (V.note != 70u || V.gateLeft != 5514)
+		fail(G_LEG, "a legato note did not take its note and gate", V.note, V.gateLeft);
+	Colloid_triggerVoice(&V, 0u, 90u, 72u, 9999u, COL_TRIG_LEGATO);
+	if (V.gateLeft != 5514)
+		fail(G_LEG, "a legato trigger without COL_TRIG_FIRST changed the gate", V.gateLeft, 5514);
+
+	voice_init(); host_running = 1u;                  /* amp idle */
+	Colloid_triggerVoice(&V, 0u, 90u, 70u, 5514u, COL_TRIG_FIRST | COL_TRIG_LEGATO);
+	if (V.ampEg.stage != COL_EG_ATTACK)
+		fail(G_LEG, "a legato trigger on a silent voice did not start (SD3)", V.ampEg.stage, 1);
+
+	voice_init(); host_running = 1u; V.sustain = 0u; V.release = 60u;
+	Colloid_triggerVoice(&V, 0u, 100u, 63u, 64u, COL_TRIG_FIRST);
+	for (b = 0u; b < 3u; b++)
+		block();
+	if (V.ampEg.stage != COL_EG_RELEASE)
+		fail(G_LEG, "setup: the note did not release", V.ampEg.stage, 4);
+	Colloid_triggerVoice(&V, 0u, 90u, 70u, 5514u, COL_TRIG_FIRST | COL_TRIG_LEGATO);
+	if (V.ampEg.stage != COL_EG_ATTACK)
+		fail(G_LEG, "a legato trigger on a releasing voice did not restart", V.ampEg.stage, 1);
 }
 
 /* CO-RETRIG (S096 P3 C1): a retrigger in release restarts the attack from
@@ -2249,6 +2345,8 @@ int main(int argc, char **argv)
 	test_chop();
 	/* S103 P6: after the chop, so every earlier law keeps its RNG stream */
 	test_mono();
+	test_hold();   /* S106 P4: after the existing laws (host RNG order) */
+	test_leg();
 	for (g = 0u; g < G_N; g++) {
 		printf("colloid %-7s failures: %u\n", g_name[g], g_fail[g]);
 		total += g_fail[g];

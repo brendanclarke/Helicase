@@ -1,0 +1,13 @@
+cc -std=c11 -Wall -Wextra -O2 -DMIDI_NOTEMODE_HOST_TEST -I. -I../.. -I../../Core/MIDI \
+	    -o notemode_test notemode_test.c ../../Core/MIDI/MidiNoteModes.c
+mkdir -p break_hold
+sed 's/#define MNM_RELEASE_HOLD_US 50000u/#define MNM_RELEASE_HOLD_US 0u/' \
+	    ../../Core/MIDI/MidiNoteModes.c > break_hold/MidiNoteModes.c
+cc -std=c11 -Wall -Wextra -O2 -DMIDI_NOTEMODE_HOST_TEST -I. -I../.. -I../../Core/MIDI \
+	    -o notemode_break_hold notemode_test.c break_hold/MidiNoteModes.c
+./notemap_test
+PASS (0 failures)
+./notemode_test
+PASS (0 failures)
+notemap_break_omni: caught (NM-OMNI fails as expected)
+notemode_break_hold: caught (NM-HOLD fails as expected)

@@ -3348,6 +3348,10 @@ void instrumentManager_triggerTrack(uint8_t trigger_track, uint8_t note,
      * Inputs: zero-based visible trigger track 0..6, note, velocity, reset
      * (the trigger's reset flag) and layers (a Tetrakt layer mask; 0 = the
      * `lon` row, S096 P3).
+     * S106 P4: layers bits 6/7 are the trigger flags SEQ_TRIG_HOLD and
+     * SEQ_TRIG_LEGATO (sequencer.h). Only the Colloid reads them (the open
+     * gate and COL_TRIG_LEGATO); the Tetrakt and its MIDI TX get bits 0..3
+     * (SEQ_TRIG_LAYER_MASK); every other engine never sees layers.
      * Output: tracks 0..5 trigger matching storage slots; track 6 triggers
      * slot 6 as the choke/alternate path. Choke instruments receive the
      * alternate selector, while non-Choke slot-6 instruments borrow the hidden
@@ -3412,10 +3416,22 @@ void instrumentManager_triggerTrack(uint8_t trigger_track, uint8_t note,
          * platform part (LFO retrigger, velocity nodes) runs inside
          * Colloid_triggerVoice() for `slot`; track 7 plays slot 5 with
          * track 7's own step length.
+         *
+         * S106 P4 (plan §5.2, §5.3): SEQ_TRIG_HOLD (a sus/s-l step, or a key
+         * hold) passes the open gate 0x7FFFFFFF as the step length, so the
+         * note holds until a release request (13.5 hours of samples at
+         * most). SEQ_TRIG_LEGATO adds COL_TRIG_LEGATO to `first`; bit 0
+         * (COL_TRIG_FIRST) stays the reset flag. Track 7 on slot 5 carries its
+         * own flags; the step length is still the triggering track's.
          */
         Colloid_triggerVoice(instrumentManager_colloidRuntime(slot), slot,
-                             velocity, note, seq_trackStepSamples(trigger_track),
-                             reset);
+                             velocity, note,
+                             ((layers & SEQ_TRIG_HOLD) != 0u)
+                                 ? 0x7FFFFFFFu
+                                 : seq_trackStepSamples(trigger_track),
+                             (uint8_t)((reset ? COL_TRIG_FIRST : 0u) |
+                                       (((layers & SEQ_TRIG_LEGATO) != 0u)
+                                            ? COL_TRIG_LEGATO : 0u)));
         break;
     case INSTRUMENT_TYPE_TKT:
         /*
@@ -3442,13 +3458,18 @@ void instrumentManager_triggerTrack(uint8_t trigger_track, uint8_t note,
 
             if (alternate_slot6)
                 instrumentManager_track7LayerDecays(altDecay);
+            /* S106 P4: only the layer bits reach the Tetrakt; a sus/s-l/leg
+             * step's flags (bits 6/7) would otherwise read as "no layer". */
             Tetrakt_triggerVoice(instrumentManager_tetraktRuntime(slot), slot,
-                                 velocity, note, layers,
+                                 velocity, note,
+                                 (uint8_t)(layers & SEQ_TRIG_LAYER_MASK),
                                  alternate_slot6 ? altDecay : NULL);
         }
         midiOut_trackLayers(trigger_track, seq_getTrackPlayedScene(trigger_track),
                             note, velocity,
-                            layers ? layers : instrumentManager_tetraktRuntime(slot)->layerOn);
+                            ((layers & SEQ_TRIG_LAYER_MASK) != 0u)
+                                ? (uint8_t)(layers & SEQ_TRIG_LAYER_MASK)
+                                : instrumentManager_tetraktRuntime(slot)->layerOn);
         break;
     case INSTRUMENT_TYPE_KAT:
         /*
@@ -3596,6 +3617,84 @@ void instrumentManager_setMidiHold(uint8_t slot, uint8_t on)
     if (instrumentManager_typeEngine(instrumentManager_slotType(slot)) == INSTRUMENT_TYPE_COL)
         Colloid_setMidiHold(instrumentManager_colloidRuntime(slot),
                             (uint8_t)(on != 0u));
+}
+
+/*
+ * Does the track's slot hold a Colloid whose note sounds? (S106 P4; plan §4.7
+ * R2, §4.8, SD11.)
+ *
+ * What:       1 when the slot (track 6 -> slot 5) runs the Colloid engine
+ *             (col or clx) and its amp envelope is in attack, decay or sustain
+ *             (Colloid_isSounding()); 0 for every other type, or a silent or
+ *             releasing Colloid.
+ * Why:        sustain-mode recording writes s-l for a note-on inside an open
+ *             hold only if the previous note still sounds (R2), and a key
+ *             hold's overlapping note is legato under the same test. Read
+ *             before the new trigger is enqueued, it is the previous note's
+ *             stage: the trigger fires only in the next render pass.
+ * Context:    main loop (MIDI dispatch, the chromatic keyboard); one byte the
+ *             render context writes, read in the same loop.
+ * Affiliates: Colloid_isSounding(), midiNoteMode_noteOn().
+ */
+uint8_t instrumentManager_colloidAmpSounding(uint8_t trigger_track)
+{
+    uint8_t slot;
+
+    if (trigger_track > INSTRUMENT_SLOT_COUNT)
+        return 0u;
+    slot = (trigger_track >= INSTRUMENT_SLOT_COUNT)
+        ? (uint8_t)(INSTRUMENT_SLOT_COUNT - 1u)
+        : trigger_track;
+    if (instrumentManager_typeEngine(instrumentManager_slotType(slot)) != INSTRUMENT_TYPE_COL)
+        return 0u;
+    return Colloid_isSounding(instrumentManager_colloidRuntime(slot));
+}
+
+/*
+ * Apply a slot's pending release now (S106 P4; plan §5.9 rule 2, C1).
+ *
+ * What:       a release request still waiting for the slot's async
+ *             (instrumentManager_gateRelease[]) is taken and, on a Colloid,
+ *             applied at once (Colloid_gateRelease(), brk for a forced
+ *             request 2); on any other type it is dropped, as the async would.
+ * Why:        a key hold's key-up and the next key-down can both be
+ *             dispatched before one render pass (midi_service() handles every
+ *             buffered message at once; main.c:292). The pass fires the new
+ *             trigger first and consumes the release after it
+ *             (voiceControl_processPending() step 4, then the slot async), so
+ *             the new note's open gate would close in its first block.
+ *             Applying the old release before the new trigger is queued keeps
+ *             the order the keys had. Clearing it at the trigger instead would
+ *             make a zero-length note stick.
+ * Race:       TIM3 may store 1 (a window end) between the read and the clear;
+ *             that request belonged to the note this key hold replaces, which
+ *             is released here anyway. Only the foreground stores 2 (mute). No
+ *             PRIMASK is needed, so InstrumentManager.c needs no CMSIS.
+ * Context:    main loop only (MIDI dispatch, the overlay, the menu): the
+ *             render runs in the same loop and never concurrently, and
+ *             Colloid_gateRelease() is a main-loop / render-context entry point
+ *             (ColloidVoice.c:2271).
+ * Inputs:     visible track 0..6 (track 6 -> slot 5).
+ * Affiliates: seq_keyHoldBegin(), instrumentManager_calcSlotAsync() (the
+ *             normal consumer), instrumentManager_requestGateRelease().
+ */
+void instrumentManager_applyPendingRelease(uint8_t trigger_track)
+{
+    uint8_t slot;
+    uint8_t req;
+
+    if (trigger_track > INSTRUMENT_SLOT_COUNT)
+        return;
+    slot = (trigger_track >= INSTRUMENT_SLOT_COUNT)
+        ? (uint8_t)(INSTRUMENT_SLOT_COUNT - 1u)
+        : trigger_track;
+    req = instrumentManager_gateRelease[slot];
+    if (req == 0u)
+        return;
+    instrumentManager_gateRelease[slot] = 0u;
+    if (instrumentManager_typeEngine(instrumentManager_slotType(slot)) == INSTRUMENT_TYPE_COL)
+        Colloid_gateRelease(instrumentManager_colloidRuntime(slot),
+                            (uint8_t)(req == 2u));
 }
 
 void instrumentManager_automationWritten(uint8_t slot,
@@ -4207,6 +4306,29 @@ static uint8_t instrumentManager_resolveModulationTarget(
     local = instrumentParam_local(id);
     slot = scene_instrumentSlotConst(scene_index, target_slot);
     if (!slot)
+        return 0u;
+    /*
+     * The Scene's type must be the runtime's type (S106 P5 revisions, the
+     * Scene-change crash).
+     *
+     * What:       no target is resolved while the target slot's live runtime
+     *             (runtime_slot_type) holds a different instrument type from
+     *             the active Scene's image for that slot.
+     * Why:        the descriptor below comes from the Scene's type, but the
+     *             pointer is built on the live runtime instance. Between a
+     *             Scene switch and the slot's deferred reset (which waits for
+     *             the old voice to go quiet), or for a track that plays
+     *             another Scene's instrument, the two differ: the pointer
+     *             then names a field of the wrong struct (a Colloid fAmount or
+     *             Katran bFbK offset is a Tetrakt's delay-line pointer), and a
+     *             velocity node stores it raw and writes through it on every
+     *             update and restore. The LFO adapters already refuse a
+     *             mismatched descriptor at every write
+     *             (instrumentManager_lfoAdapterDescriptor()); this closes the
+     *             same hole at resolution, for every caller. A refused target
+     *             is installed by the rebind that follows the slot's commit.
+     */
+    if (instrumentManager_slotType(target_slot) != slot->type)
         return 0u;
     descriptor = instrumentManager_descriptor(slot->type, local);
     instance = instrumentManager_runtimeInstance(target_slot);
@@ -5934,6 +6056,38 @@ static uint8_t instrumentManager_writeRuntimeInternal(
      */
     if (!descriptor)
         return 0u;
+    /*
+     * The descriptor must belong to the slot's live runtime type (S106 P5
+     * revisions, the Scene-change crash).
+     *
+     * What:       a write is refused unless the descriptor lies in the
+     *             registry table of the type that owns the slot's runtime now
+     *             (runtime_slot_type). An Advanced type shares its Basic
+     *             type's table with a longer count, so a Basic row written to
+     *             an Advanced runtime still passes.
+     * Why:        during a deferred Scene switch the active Scene's image for
+     *             a slot can be of another type than the runtime that still
+     *             plays until the old voice goes quiet. The Morph worker
+     *             (presetMorph_tick()) and every other image writer take their
+     *             descriptor from the Scene's type, so before this guard they
+     *             wrote that type's offsets into the old runtime: measured on
+     *             the device (S106 P4 watch capture), a Colloid `fAmount` 1.0
+     *             at offset 1052 of a Tetrakt slot, which is the Tetrakt's
+     *             delay-line pointer; the next tkt_spaceOut() bus-faulted. A
+     *             refused value is not lost: morph_interpolation[] keeps it,
+     *             and the slot's reset applies the whole image to the new
+     *             runtime (preset_resetAndApplyKitVoiceImage()).
+     * Cost:       one registry lookup and two pointer compares per write
+     *             (control rate; no render loop).
+     */
+    if (slot < INSTRUMENT_SLOT_COUNT) {
+        const instrument_registry_entry_t *own =
+            instrumentManager_registryEntry(instrumentManager_slotType(slot));
+
+        if (!own || descriptor < own->descriptors ||
+            descriptor >= own->descriptors + own->descriptor_count)
+            return 0u;
+    }
 
     /*
      * S096 P3 C4: the delta overlay rides on every write of this slot's row.

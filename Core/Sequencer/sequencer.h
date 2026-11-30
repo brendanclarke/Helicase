@@ -218,6 +218,71 @@ void seq_refreshTrackEffectiveParams(void);
  * definition in sequencer.c for the full description.
  */
 void seq_triggerVoice(uint8_t voiceNr, uint8_t vol, uint8_t note, uint8_t reset);
+/*
+ * Trigger flags in the voice trigger's layers byte (S106 P4; plan §5.2).
+ *
+ * What:       a queued trigger's `layers` byte (MidiVoiceControl.c
+ *             VoiceTriggerEvent) carries, besides the Tetrakt layer mask in
+ *             bits 0..3 (SEQ_TRIG_LAYER_MASK; 0 = the lon row):
+ *               SEQ_TRIG_HOLD    bit 6: the note holds (a sus/s-l step, or a
+ *                                key hold, Q12): a Colloid gets the open gate
+ *                                0x7FFFFFFF as its step length;
+ *               SEQ_TRIG_LEGATO  bit 7: a legato note (a leg/s-l step, or a key
+ *                                hold's overlapping note): a sounding Colloid
+ *                                keeps its envelopes, draws and oscillator
+ *                                starts (COL_TRIG_LEGATO).
+ *               SEQ_TRIG_KEY     bit 5 (S106 P5 revisions F1): a trigger that
+ *                                a live key gesture started (a key hold's
+ *                                note, or an overlay roll's first hit in
+ *                                sustain mode). seq_triggerVoiceEx() records
+ *                                it in seq_keyOwnMask at the enqueue; no
+ *                                engine reads it.
+ *             instrumentManager_triggerTrack() strips bits 4..7 before the
+ *             Tetrakt and its MIDI TX; every engine but the Colloid ignores
+ *             them, and the Colloid reads bits 6/7 only. Bit 4 is unused.
+ * Why:        one flags argument through the existing enqueue
+ *             (voiceControl_noteOnLayers()), not one twin function per flag
+ *             (run 1's legato twins were not repeated). Defined here, not in
+ *             MidiVoiceControl.h, because InstrumentManager.c, buttonHandler.c,
+ *             MidiNoteModes.c and MidiVoiceControl.c all include sequencer.h.
+ * Affiliates: seq_triggerVoiceEx(), seq_firePlainStep(),
+ *             instrumentManager_triggerTrack(), voiceControl_stripHold(),
+ *             seq_liveFlamArm() (a key hold's flam main).
+ */
+#define SEQ_TRIG_LAYER_MASK 0x0Fu
+#define SEQ_TRIG_HOLD       0x40u
+#define SEQ_TRIG_LEGATO     0x80u
+#define SEQ_TRIG_KEY        0x20u
+/*
+ * seq_triggerVoice() with trigger flags (S106 P4): the same drop of the
+ * voice's queued triggers, hardware trigger and track MIDI TX; flags != 0
+ * enqueue through voiceControl_noteOnLayers() with the flags in the layers
+ * byte, and imply a first trigger (reset 1). Every first trigger (reset 1)
+ * ends the track's step hold (seq_susHoldMask, plan §4.3). Context: TIM3 or
+ * foreground. The definition in sequencer.c carries the full description.
+ */
+void seq_triggerVoiceEx(uint8_t voiceNr, uint8_t vol, uint8_t note,
+                        uint8_t reset, uint8_t flags);
+/*
+ * The key hold (S106 P4; plan §4.8, §5.9, Q12). Foreground only.
+ *
+ * seq_keyHoldFlags(track): SEQ_TRIG_HOLD | SEQ_TRIG_KEY when a live single on
+ *   the track holds to its key-up: the track's slot runs the Colloid engine
+ *   and its sustain mode is on in the Scene it plays; else 0.
+ * seq_keyHoldBegin(track): before a key hold's trigger is queued: the track's
+ *   running length/rel window is cancelled and a release still pending for
+ *   the slot is applied (plan §5.9 rule 2).
+ * seq_keyHoldEnd(track): at the key hold's key-up, and only while the key
+ *   gesture still owns the track's note (seq_keyOwnMask; S106 P5 revisions
+ *   F1): a still-queued trigger of the track loses its hold bit and no release
+ *   is requested; otherwise the track gets
+ *   instrumentManager_requestGateRelease(track, 0) (rule 1). A note that any
+ *   other first trigger has replaced since the key-down is left alone.
+ * The definitions in sequencer.c carry the full description.
+ */
+uint8_t seq_keyHoldFlags(uint8_t track);
+void    seq_keyHoldBegin(uint8_t track);
+void    seq_keyHoldEnd(uint8_t track);
 /* Trigger one Tetrakt layer set (S096 P3 T1): a resetting trigger with a
 ** layer mask, without dropping queued triggers of the voice and without the
 ** TIM3 MIDI TX (a wide track transmits at its fire). layers 1..15. */
@@ -237,6 +302,52 @@ void seq_triggerVoiceLayers(uint8_t voiceNr, uint8_t vol, uint8_t note,
  */
 uint8_t seq_rollRhythmVelocity(uint8_t rhythm, uint8_t vel, uint8_t pos);
 /*
+ * Step roll values: the rlt special (S106 P4; plan §4.1).
+ *
+ * What:       the step special shown as `rlt` ("Step" "Roll/Trg"; stored in
+ *             pat_step_specials_t.roll under PAT_SPECIAL_ROLL_BIT) holds:
+ *               0       off: a plain step;
+ *               1..9    a roll rate (seq_rollPpq(): 1/8, 8tr, 16, 16t, 32,
+ *                       32t, 64, 64t, 128);
+ *               10 sus  a held note: the trigger opens the Colloid gate and no
+ *                       length window runs (`len` is ignored); the note holds
+ *                       until a `rel`, another first trigger of the track,
+ *                       mute, transport stop, once-stop, or a Scene/track
+ *                       change (S106 P4 plan §4.3);
+ *               11 leg  a legato note: the envelopes, the per-note draws and
+ *                       the oscillator starts do not restart while the note
+ *                       sounds; the gate is normal (one step, or `len`);
+ *               12 s-l  legato and held;
+ *               13 rel  the held note releases at this step's `len` point
+ *                       (len 100 = the step's end), on a step with or without
+ *                       a trigger; with a trigger the step also plays a plain
+ *                       note first.
+ *             Values 14..255 are never written by the menu (clamp 13); a
+ *             corrupt byte plays a plain step.
+ * Why:        one classification for every reader (the roll engine, the carry
+ *             test, the deferral, the trigger dispatch, live record), so a
+ *             value 10..13 can never reach seq_rollBegin(), whose ppq 0 return
+ *             would silence the step. Only a Colloid acts on sus, leg, s-l and
+ *             rel; every other engine plays them as plain steps and ignores the
+ *             release request, because only a Colloid has a note gate (plan
+ *             §4.5). The values are recorded on every instrument, because the
+ *             S106 P5 arpeggiator uses them as its gate on any track.
+ * Affiliates: seq_fireStepTrigger(), seq_firePlainStep(), seq_stepNoTrigger(),
+ *             seq_rollCarries(), stepRollRateNames (MenuText.h), the STEP
+ *             rlt clamp and name lookup (menu.c), LiveRecord's sustain-mode
+ *             recording (liveRec_holdDecide()).
+ */
+#define SEQ_ROLL_RATE_MAX   9u
+#define SEQ_ROLL_SUS       10u
+#define SEQ_ROLL_LEG       11u
+#define SEQ_ROLL_SL        12u
+#define SEQ_ROLL_REL       13u
+#define SEQ_ROLL_VALUE_MAX 13u
+#define SEQ_ROLL_IS_RATE(r) ((uint8_t)((r) >= 1u && (r) <= SEQ_ROLL_RATE_MAX))
+#define SEQ_ROLL_HOLDS(r)   ((uint8_t)((r) == SEQ_ROLL_SUS || (r) == SEQ_ROLL_SL))
+#define SEQ_ROLL_LEGATO(r)  ((uint8_t)((r) == SEQ_ROLL_LEG || (r) == SEQ_ROLL_SL))
+#define SEQ_ROLL_IS_REL(r)  ((uint8_t)((r) == SEQ_ROLL_REL))
+/*
  * Live overlay roll/flam engine (S084 P2). Contracts; the definitions in
  * sequencer.c carry the full description.
  *
@@ -252,6 +363,12 @@ uint8_t seq_rollRhythmVelocity(uint8_t rhythm, uint8_t vel, uint8_t pos);
  * master ticks after the press (12 = 1/32), fired with reset = 1. Clears
  * the mailbox. S096 P3: `layers` is a Tetrakt layer mask repeated on every
  * hit (0 = the lon row), decided Q16.
+ * S106 P4: `layers` may also carry SEQ_TRIG_HOLD, the key hold of a Colloid
+ * flam main; the flam fire masks it from the layer bits. S106 P5 revisions
+ * F1: and SEQ_TRIG_KEY, which the fire passes on with the hold bit.
+ * seq_liveFlamClearHold(track): S106 P5 revisions F3: a flam main still armed
+ * loses SEQ_TRIG_HOLD and SEQ_TRIG_KEY (its MIDI key came up before it fired),
+ * so it fires with a normal gate; no effect unless a flam is armed.
  * seq_liveStop(track): disarm the track; the mailbox keeps unreported hits
  * for a final seq_liveTakeHits().
  * seq_liveSetRhythm(rhythm): the packed rhythm byte applied to every live
@@ -267,6 +384,7 @@ void    seq_liveRollStart(uint8_t track, uint8_t rate, uint8_t note,
 void    seq_liveRollSetRate(uint8_t track, uint8_t rate);
 void    seq_liveFlamArm(uint8_t track, uint8_t note, uint8_t vel,
                         uint8_t ticks, uint8_t layers);
+void    seq_liveFlamClearHold(uint8_t track);
 void    seq_liveStop(uint8_t track);
 void    seq_liveSetRhythm(uint8_t rhythm);
 uint8_t seq_liveTakeHits(uint8_t track, uint32_t *stampUs,

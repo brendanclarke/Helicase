@@ -110,6 +110,26 @@ static uint8_t midiNoteMode_age;
  * every group, so one byte is enough (inside the pool's rounding allowance). */
 static uint8_t midiNoteMode_epoch;
 
+/*
+ * Keys held per track in the normal and layer modes (S106 P4; plan §4.7,
+ * §5.7, RAM row N).
+ *
+ * What:       midiNoteMode_held[t] counts the track's note-mode keys down: +1
+ *             at a MNM_NORMAL or MNM_LAYER4 note-on (a MIDI note, or a
+ *             chromatic single), -1 at a note-off of a non-paraphonic track,
+ *             clamped at 0 and 255. The 1 -> 0 step is the track's last
+ *             key-up: it ends a sustain-mode hold (liveRec_gestureRelease())
+ *             and, from S106 P4's key hold, a Colloid's held note. A key held
+ *             while the track was muted, or taken by the overlay, is not
+ *             counted but its note-off is; the clamp keeps the count from
+ *             wrapping (plan R14).
+ * Why:        normal mode kept no held state before S106 P4 (its note-off was
+ *             ignored). Paraphonic mode keeps its own groups.
+ * RAM:        7 B SRAM1 .bss.
+ * Context:    main loop (MIDI dispatch, the chromatic keyboard).
+ */
+static uint8_t midiNoteMode_held[7];
+
 _Static_assert(sizeof(midiNoteMode_key_t) == 3u, "a held key is three bytes");
 _Static_assert(sizeof(midiNoteMode_group_t) == 388u, "a group is 388 bytes");
 _Static_assert(sizeof(midiNoteMode_voice_t) == 8u, "a voice is eight bytes");
@@ -144,6 +164,7 @@ void midiNoteMode_init(void)
         midiNoteMode_voice[i].group = 0xFFu;
     midiNoteMode_age = 0u;
     midiNoteMode_epoch = 0u;
+    memset(midiNoteMode_held, 0, sizeof(midiNoteMode_held));   /* S106 P4 */
 }
 
 midiNoteMode_t midiNoteMode_trackMode(uint8_t scene_index, uint8_t track,
@@ -634,6 +655,10 @@ uint8_t midiNoteMode_noteOn(uint8_t track, uint8_t channel, uint8_t internal,
          */
         const uint8_t mask = (uint8_t)(1u << sub);
 
+        /* S106 P4: a held note-mode key (a Tetrakt never sounds legato). */
+        if (track < 7u && midiNoteMode_held[track] < 0xFFu)
+            midiNoteMode_held[track]++;
+        lr.keyFlags = LIVEREC_KEY_NOTE;
         seq_triggerVoiceLayers(track, vel, internal, mask);
         lr.layers = mask;
         liveRec_triggerIn(&lr);
@@ -644,22 +669,55 @@ uint8_t midiNoteMode_noteOn(uint8_t track, uint8_t channel, uint8_t internal,
      * NORMAL (S096 P3: the S083 single trigger, moved here unchanged).
      * One resetting trigger at the note's velocity and resolved pitch,
      * reported to LiveRecord (note_is_default records no note special).
+     * S106 P4: the key is counted (midiNoteMode_held[]) and reported as a
+     * sustain-mode key; SOUNDING tells LiveRecord the track's Colloid note
+     * still sounded (read before this trigger is queued), so a note inside an
+     * open hold records s-l (plan §4.7 R2).
      */
-    seq_triggerVoice(track, vel, internal, 1u);
+    {
+        /* S106 P4: the held key, the R2 stage read (plan §4.7) and the key
+         * hold (plan §4.8): on a Colloid in sustain mode the single holds to
+         * its key-up; a note pressed while another key of the track is down
+         * and its note still sounds is legato (s-l, as R2 records it). A
+         * release still pending for the slot is applied first (plan §5.9). */
+        const uint8_t sounding = instrumentManager_colloidAmpSounding(track);
+        const uint8_t heldBefore = (track < 7u) ? midiNoteMode_held[track] : 0u;
+        uint8_t flags = seq_keyHoldFlags(track);
+
+        if (track < 7u && heldBefore < 0xFFu)
+            midiNoteMode_held[track] = (uint8_t)(heldBefore + 1u);
+        lr.keyFlags = (uint8_t)(LIVEREC_KEY_NOTE |
+                                (sounding ? LIVEREC_KEY_SOUNDING : 0u));
+        if (flags != 0u) {
+            if (heldBefore != 0u && sounding)
+                flags |= SEQ_TRIG_LEGATO;
+            seq_keyHoldBegin(track);
+        }
+        seq_triggerVoiceEx(track, vel, internal, 1u, flags);
+    }
     liveRec_triggerIn(&lr);
     (void)midiNote;
     return 1u;
 }
 
 uint8_t midiNoteMode_noteOff(uint8_t track, uint8_t channel,
-                             uint8_t internal, uint8_t sub)
+                             uint8_t internal, uint8_t sub, uint16_t ageUs)
 {
     (void)sub;
     if (track < 7u &&
         midiNoteMode_trackMode(scene_getActiveIndex(), track, channel) == MNM_PARA)
         return midiNoteMode_paraOff(track, internal);
     /* NORMAL and LAYER4: a note-off still ends an overlay roll (handled by
-     * MidiNotes before this call); a single trigger ignores it. */
+     * MidiNotes before this call); a single trigger ignores it. S106 P4: the
+     * track's held-key count falls; its last key-up ends a sustain-mode hold
+     * (plan §4.7 R3), placed with the note-off's arrival age (Q8). */
+    if (track < 7u && midiNoteMode_held[track] != 0u &&
+        --midiNoteMode_held[track] == 0u) {
+        /* S106 P4: the last key-up ends the key hold (plan §4.8, §5.9) */
+        if (seq_keyHoldFlags(track) != 0u)
+            seq_keyHoldEnd(track);
+        liveRec_gestureRelease(track, LIVEREC_KEY_NOTE, ageUs);
+    }
     return 1u;
 }
 

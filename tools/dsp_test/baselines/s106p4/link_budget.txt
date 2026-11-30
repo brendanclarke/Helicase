@@ -1,0 +1,5 @@
+Flash : 710,780 / 753,664 B used, headroom 42,884 B
+ITCM  : 15,424 / 16,384 B
+DTCM  : statics 4,392 B
+FXBUF : 126,656 B
+.bss 289,052  .data 460

@@ -43,8 +43,8 @@ _Static_assert(PAT_STACK_SIZE > 0u && PAT_STACK_SIZE <= 512u,
                "PAT_STACK_SIZE must fit the 14-bit pool bitmap");
 _Static_assert(sizeof(pat_scene_region_t) ==
                (PAT_STEPS_PER_SCENE * 2u) + (PAT_STACK_SIZE * 32u) +
-               512u + 32u,
-               "pat_scene_region_t size must match the Pattern budget (S081 P2: +1 B auto smooth)");
+               512u + 33u,
+               "pat_scene_region_t size must match the Pattern budget (S106 P4: +1 B sustain mode)");
 
 /*
  * Static lifetime owner for all resident Scene Pattern storage.
@@ -1038,6 +1038,8 @@ static void pat_initRegion(pat_scene_region_t *region)
     region->track_loop_exclude = 0u;
     /* S081 P2: every track starts with automation ramps off. */
     region->track_auto_smooth = 0u;
+    /* S106 P4: every track starts with sustain mode off. */
+    region->track_sustain_mode = 0u;
 }
 
 void pat_initScene(uint8_t scene_index)
@@ -1379,6 +1381,9 @@ void pat_applyTrackSettingsToMenu(uint8_t scene_index, uint8_t track)
     /* S081 P2: rmp mirror (1 = automation ramps on). */
     parameter_values[PAR_TRACK_AUTO_SMOOTH] =
         (uint8_t)((region->track_auto_smooth >> track) & 1u);
+    /* S106 P4: sus mirror (1 = sustain mode on). */
+    parameter_values[PAR_TRACK_SUSTAIN] =
+        (uint8_t)((region->track_sustain_mode >> track) & 1u);
 }
 
 /* Persist one track-length menu edit in the resident Scene region. */
@@ -1507,6 +1512,46 @@ uint8_t pat_trackAutoSmooth(uint8_t scene_index, uint8_t track)
     if (!region || !pat_trackValid(track))
         return 0u;
     return (uint8_t)((region->track_auto_smooth >> track) & 1u);
+}
+
+/*
+ * Per-track sustain mode setter/getter (S106 P4, `sus`; plan §4.6).
+ *
+ * What: pat_setTrackSustain() sets (on = 1) or clears the track's bit in the
+ * resident region and marks the Scene's Pattern dirty only on change;
+ * pat_trackSustain() reports the bit (0 for invalid coordinates, so an
+ * unknown Scene is "off"). Why: the flag is Pattern data persisted in the PAT4
+ * track header and travelling with Pattern copy/clear, exactly like lop and
+ * rmp. Inputs: Scene, track, flag. Outputs: region byte, Pattern AutoSave
+ * dirty. Accessors: menu_cellCommitValue() (the sus cell), copyClearService.c,
+ * LiveRecord (liveRec_holdEligible()), seq_keyHoldFlags(); the S106 P5
+ * arpeggiator's auto-on (D4). Context: foreground. Affiliates:
+ * pat_scene_region_t.track_sustain_mode.
+ */
+void pat_setTrackSustain(uint8_t scene_index, uint8_t track, uint8_t on)
+{
+    pat_scene_region_t *region = pat_sceneRegionMut(scene_index);
+    uint8_t bit;
+    uint8_t next;
+
+    if (!region || !pat_trackValid(track))
+        return;
+    bit = (uint8_t)(1u << track);
+    next = on ? (uint8_t)(region->track_sustain_mode | bit)
+              : (uint8_t)(region->track_sustain_mode & (uint8_t)~bit);
+    if (next == region->track_sustain_mode)
+        return;
+    region->track_sustain_mode = next;
+    pat_markSceneDirty(scene_index);
+}
+
+uint8_t pat_trackSustain(uint8_t scene_index, uint8_t track)
+{
+    const pat_scene_region_t *region = pat_sceneRegion(scene_index);
+
+    if (!region || !pat_trackValid(track))
+        return 0u;
+    return (uint8_t)((region->track_sustain_mode >> track) & 1u);
 }
 
 /*
@@ -2360,6 +2405,8 @@ void pat_rawRegionCopyBody(uint8_t src_scene, uint8_t dst_scene)
     dst->track_loop_exclude = src->track_loop_exclude;
     /* S081 P2: the automation ramp mode travels with a Scene copy. */
     dst->track_auto_smooth = src->track_auto_smooth;
+    /* S106 P4: the sustain mode travels with a Scene copy. */
+    dst->track_sustain_mode = src->track_sustain_mode;
     dst->pattern_change_bar = src->pattern_change_bar;
     dst->pattern_next = src->pattern_next;
 }

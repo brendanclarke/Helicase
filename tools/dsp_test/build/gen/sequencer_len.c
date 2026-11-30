@@ -29,9 +29,13 @@ static void seq_processRollTicks(void)
 	uint8_t track;
 
 	for (track = 0u; track < NUM_TRACKS; track++) {
-		/* S096 P3 C1: the length special's plain-step window. */
-		if (seq_lenWindow[track] != 0u && --seq_lenWindow[track] == 0u)
+		/* S096 P3 C1: the length special's plain-step window. S106 P4: also
+		 * a rel step's release window (seq_relStart()); either end clears the
+		 * track's step-hold bit, because the held note is now released. */
+		if (seq_lenWindow[track] != 0u && --seq_lenWindow[track] == 0u) {
 			instrumentManager_requestGateRelease(track, 0u);
+			seq_susHoldMask &= (uint8_t)~(1u << track);
+		}
 
 		uint8_t st = seq_rollActive[track];
 		uint8_t ppq;

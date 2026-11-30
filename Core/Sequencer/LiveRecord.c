@@ -141,6 +141,41 @@ static uint8_t liveRec_morphValue[LIVEREC_MORPH_TARGETS];
 #define LIVEREC_ROLL_HELD      0x01u
 #define LIVEREC_ROLL_SPAN      0x02u
 #define LIVEREC_ROLL_NOTE_DEF  0x04u
+/*
+ * The sustain-mode hold view of the same slot (S106 P4; plan §4.7, §5.7;
+ * Q22: row L 0 B).
+ *
+ * What: a track's slot holds either a held roll (LIVEREC_ROLL_HELD) or a hold
+ * (LIVEREC_HOLD), never both: an overlay gesture that starts on a track with an
+ * open hold ends the hold first (R5), and a hold opens only from a hit that is
+ * not a roll on a slot with no roll. For a hold the eight bytes are:
+ *   flags       LIVEREC_HOLD, plus LIVEREC_HOLD_OVERLAY (opened by an overlay
+ *               single or flam main; else by a note-mode key),
+ *               LIVEREC_HOLD_SUS (the first note's step has been written sus,
+ *               R1), LIVEREC_HOLD_SL (the latest note was written s-l, else
+ *               sus), LIVEREC_HOLD_MULTI (more than one note);
+ *   step        the first note's placed step;
+ *   startDelay  its placed micro-timing (0..99);
+ *   index       the latest note's placed step (the first note's while there is
+ *               one note);
+ *   rhythm      the latest note's placed micro-timing;
+ *   vel, hits   the first note's placed master tick, low and high byte
+ *               (liveRec_holdTick()): R1's time test and the release's Q7
+ *               duration are 16-bit tick differences, as liveRec_layerTick[]
+ *               (SD6);
+ *   note        unused (0).
+ * Every roll reader tests LIVEREC_ROLL_HELD first (the span writer, the end
+ * write, the rate change, the ROLL_HIT count), so none reads a hold's bytes.
+ * Why: a held gesture of either kind is the track's one key; one slot keeps the
+ * RAM at the approved +25 B. Lifetime: opened by liveRec_holdStart(), ended by
+ * liveRec_gestureRelease() (with R1/R3 writes), by R5, and by every take
+ * boundary or playhead break (liveRec_endAllRolls(): R4, no write).
+ */
+#define LIVEREC_HOLD          0x08u
+#define LIVEREC_HOLD_OVERLAY  0x10u
+#define LIVEREC_HOLD_SUS      0x20u
+#define LIVEREC_HOLD_SL       0x40u
+#define LIVEREC_HOLD_MULTI    0x80u
 typedef struct {
     uint8_t flags;
     uint8_t step;
@@ -152,6 +187,12 @@ typedef struct {
     uint8_t rhythm;
 } liveRec_roll_t;
 static liveRec_roll_t liveRec_roll[NUM_TRACKS];
+
+/* S106 P4: a hold's first-note master tick, 16 bits (the slot's vel/hits). */
+static uint16_t liveRec_holdTick(const liveRec_roll_t *r)
+{
+    return (uint16_t)((uint16_t)r->vel | (uint16_t)((uint16_t)r->hits << 8));
+}
 
 /*
  * Pending flam grace (S081 §8.7; P1B item 5, P1C items 8/9).
@@ -522,6 +563,59 @@ static void liveRec_syncRing(void)
         liveRec_drainRing();
 }
 
+/*
+ * R1's early change: a hold longer than one step writes its first note sus
+ * (S106 P4; plan §4.7 R1, §5.7, C2, SD6).
+ *
+ * What:       for each track whose slot holds a hold not yet written sus, the
+ *             live master tick is compared with the first note's placed tick;
+ *             once more than one step interval (the capture's interval, Q8
+ *             ticks) has passed, the first note's step gets rlt sus
+ *             (patSvc_setStepRoll(): the trigger and the other specials stay)
+ *             and LIVEREC_HOLD_SUS is set. Skipped while the first note's step
+ *             holds a later note of the same hold (MULTI with the latest note
+ *             on the start step: that note's sus/s-l already holds). A start
+ *             placed ahead (forward-quantised) gives a negative difference and
+ *             waits. Only in LATCH or OVERDUB with the transport running.
+ * Why:        written as soon as it is known, so a hold longer than the loop
+ *             replays its start as sus, not as a plain step that would cut the
+ *             held note (plan R9), and a take boundary before the release still
+ *             leaves the held start (Q15). The boundary ring cannot drive it:
+ *             it reaches only rtk and live-held tracks (sequencer.c
+ *             seq_recRingPush(), C2). The release reverts a change that
+ *             quantise rounds back to one step (liveRec_holdDecide()).
+ * Inputs:     liveRec_roll[], the live captures. Outputs: one Pattern write per
+ *             hold, once.
+ * Context:    foreground, from liveRec_service() (500 Hz) after the ring drain;
+ *             a pending filesystem replacement returns before it.
+ * Affiliates: liveRec_holdStart(), liveRec_gestureRelease(), liveRec_holdTick().
+ */
+static void liveRec_holdTimeTest(void)
+{
+    uint8_t t;
+
+    if ((liveRec_modeState != LIVEREC_MODE_LATCH &&
+         liveRec_modeState != LIVEREC_MODE_OVERDUB) || !seq_isRunning())
+        return;
+    for (t = 0u; t < NUM_TRACKS; t++) {
+        liveRec_roll_t *r = &liveRec_roll[t];
+        seq_track_time_t snap;
+        uint16_t elapsed;
+
+        if ((r->flags & (LIVEREC_HOLD | LIVEREC_HOLD_SUS)) != LIVEREC_HOLD)
+            continue;
+        if ((r->flags & LIVEREC_HOLD_MULTI) != 0u && r->index == r->step)
+            continue;
+        seq_captureTrackTime(t, &snap);
+        elapsed = (uint16_t)((uint16_t)snap.elapsedTick - liveRec_holdTick(r));
+        if ((int16_t)elapsed <= 0 ||
+            (uint32_t)elapsed * 256u <= (uint32_t)snap.interval)
+            continue;
+        if (patSvc_setStepRoll(liveRec_target, t, r->step, SEQ_ROLL_SUS))
+            r->flags |= LIVEREC_HOLD_SUS;
+    }
+}
+
 void liveRec_service(void)
 {
     uint8_t sceneEpoch = seq_getSceneEpoch();
@@ -587,6 +681,9 @@ void liveRec_service(void)
 
     /* 5. Boundary-ring drain. */
     liveRec_drainRing();
+
+    /* 5b. S106 P4 R1: a hold longer than one step writes its first note sus. */
+    liveRec_holdTimeTest();
 
     /* 6. FX-sequence erase drain: one step at a time (P1B item 28). */
     {
@@ -1372,13 +1469,377 @@ static void liveRec_endRoll(uint8_t track, uint8_t writeEnd)
  * boundary ends all open rolls at once. Inputs: writeEnd (0 at both
  * callers: no end write). Outputs: as liveRec_endRoll(). Accessors:
  * liveRec_syncPosition(), liveRec_newTake().
+ * S106 P4: also every open hold (R4), with no write.
  */
 static void liveRec_endAllRolls(uint8_t writeEnd)
 {
     uint8_t t;
 
-    for (t = 0u; t < NUM_TRACKS; t++)
+    for (t = 0u; t < NUM_TRACKS; t++) {
         liveRec_endRoll(t, writeEnd);
+        /* S106 P4 R4: a take boundary or a playhead break also ends an open
+         * hold, with no write (Q15); a start already written sus holds in
+         * playback until a plan §4.3 event ends it. */
+        if ((liveRec_roll[t].flags & LIVEREC_HOLD) != 0u)
+            liveRec_roll[t].flags = 0u;
+    }
+}
+
+/*
+ * The hold release's decision: input and output (S106 P4; plan §4.7, §5.7).
+ *
+ * liveRec_holdIn_t   the hold at its last key-up: the track length (1..128),
+ *                    whether quantise is on, the slot's LIVEREC_HOLD_* flags,
+ *                    whether the placed duration from the first note to the
+ *                    release is longer than one step interval (Q7), the first
+ *                    and latest notes' placed steps and delays, the release's
+ *                    final step and delay (from liveRec_holdRelPos(): delay
+ *                    1..100), and whether that step holds a trigger (R3c).
+ * liveRec_holdOut_t  up to three Pattern writes; each slot names a step, an
+ *                    rlt value and a len, LIVEREC_HOLD_KEEP meaning "do not
+ *                    write": [0] the first note's step (R1's sus or its revert,
+ *                    R3a's len), [1] the latest note's step (R3b's leg/plain and
+ *                    len), [2] the rel step (R3c).
+ * Stack only (11 B + 9 B on the release path).
+ */
+#define LIVEREC_HOLD_KEEP 0xFFu
+typedef struct {
+    uint8_t len;
+    uint8_t quant;
+    uint8_t flags;
+    uint8_t longHold;
+    uint8_t startStep;
+    uint8_t startDelay;
+    uint8_t latestStep;
+    uint8_t latestDelay;
+    uint8_t relStep;
+    uint8_t relDelay;
+    uint8_t relActive;
+} liveRec_holdIn_t;
+
+typedef struct {
+    uint8_t step[3];
+    uint8_t roll[3];
+    uint8_t fill[3];
+} liveRec_holdOut_t;
+
+/*
+ * Where a hold's release lands (S106 P4; Q23, plan §4.7 R3c).
+ *
+ * What:       two rules on the release's placed position, in this order:
+ *             (1) with quantise on, a release placed in its own note's step
+ *                 (the hold's latest note: the first while there is one) goes
+ *                 to the start of the next step in forward order, (latest + 1)
+ *                 mod length (SD7): a quantised note always lasts at least one
+ *                 step (Q23);
+ *             (2) a release at a step's start (delay 0) is the end of the step
+ *                 before: that step at delay 100.
+ *             After (1) and (2), a release in the latest note's step means "the
+ *             note keeps its step": R3a/R3b then write no len under quantise.
+ * Why:        the rel window and a len are measured inside one step (1..100);
+ *             a delay-0 release written on its own step would release a step
+ *             too late, and under quantise a release can round onto its own
+ *             note (Q23).
+ * Inputs:     len (track length; 0 treated as 1), quant, latestStep;
+ *             *step / *delay: the placement (pl.step, pl.delay 0..99).
+ * Outputs:    *step / *delay, delay 1..100.
+ * Context:    pure (host test liverec_hold).
+ * Affiliates: liveRec_holdDecide(), liveRec_gestureRelease().
+ */
+static void liveRec_holdRelPos(uint8_t len, uint8_t quant, uint8_t latestStep,
+                               uint8_t *step, uint8_t *delay)
+{
+    uint8_t s = *step;
+    uint8_t d = *delay;
+
+    if (len == 0u)
+        len = 1u;
+    if (quant && s == latestStep) {
+        s = (uint8_t)((latestStep + 1u) % len);
+        d = 0u;
+    }
+    if (d == 0u) {
+        s = (uint8_t)((s + len - 1u) % len);
+        d = 100u;
+    }
+    *step = s;
+    *delay = d;
+}
+
+/* A len from a span in hundredths of a step: 1..100 (S106 P4). */
+static uint8_t liveRec_holdLen(int16_t span)
+{
+    return (uint8_t)((span < 1) ? 1 : ((span > 100) ? 100 : span));
+}
+
+/*
+ * Decide a hold's writes at its release (S106 P4; plan §4.7 R1, R3a-R3c).
+ *
+ * What:       from the hold and its final release position:
+ *             R1  the first note's step: sus if the hold is longer than one
+ *                 step and sus was not yet written; back to plain (rlt 0) if
+ *                 sus was written early (the time test) but the placed duration
+ *                 is no more than one step (quantise rounded it back). Skipped
+ *                 when a later note was placed on the first note's step: that
+ *                 step then holds the later note's sus/s-l.
+ *             R3a one note, no longer than a step: quantise off, the step's len
+ *                 = the held span in hundredths (1..99; 100 writes nothing),
+ *                 so playback ends where the key did (Q24); quantise on,
+ *                 nothing (the note plays one step, Q23).
+ *             R3b more than one note, release in the latest note's step: s-l
+ *                 becomes leg, sus becomes plain; quantise off, len = the
+ *                 release delay minus the latest note's delay (1..100);
+ *                 quantise on, no len. No rel.
+ *             R3c otherwise: rel on the release step with len = its delay
+ *                 (1..100), unless that step holds a trigger (that trigger
+ *                 already ends the hold, plan §4.3).
+ *             Non-Colloid tracks never have LIVEREC_HOLD_SL (the sounding test
+ *             is Colloid-only), so their R3b writes plain: leg and s-l are
+ *             never recorded on them (Q11).
+ * Why:        one pure function holds every rule, so the host test covers them
+ *             (L14); the caller only places the release and applies the writes.
+ * Inputs:     *in (see liveRec_holdIn_t).
+ * Outputs:    *out, unused slots LIVEREC_HOLD_KEEP.
+ * Context:    pure (host test liverec_hold).
+ * Affiliates: liveRec_holdRelPos(), liveRec_gestureRelease(), SEQ_ROLL_*.
+ */
+static void liveRec_holdDecide(const liveRec_holdIn_t *in,
+                               liveRec_holdOut_t *out)
+{
+    const uint8_t multi = (uint8_t)((in->flags & LIVEREC_HOLD_MULTI) != 0u);
+    const uint8_t sameStep = (uint8_t)(multi && in->latestStep == in->startStep);
+    const uint8_t len = (uint8_t)(in->len ? in->len : 1u);
+    uint8_t fill;
+
+    memset(out, LIVEREC_HOLD_KEEP, sizeof(*out));
+    if (!sameStep) {
+        if (in->longHold && (in->flags & LIVEREC_HOLD_SUS) == 0u) {
+            out->step[0] = in->startStep;
+            out->roll[0] = SEQ_ROLL_SUS;
+        } else if (!in->longHold && (in->flags & LIVEREC_HOLD_SUS) != 0u) {
+            out->step[0] = in->startStep;
+            out->roll[0] = 0u;
+        }
+    }
+    if (!multi && !in->longHold) {
+        if (!in->quant) {
+            const uint8_t steps = (uint8_t)((in->relStep + len - in->startStep) % len);
+
+            fill = liveRec_holdLen((int16_t)((int16_t)steps * 100 +
+                                             (int16_t)in->relDelay -
+                                             (int16_t)in->startDelay));
+            if (fill < 100u) {
+                out->step[0] = in->startStep;
+                out->fill[0] = fill;
+            }
+        }
+        return;
+    }
+    if (multi && in->relStep == in->latestStep) {
+        out->step[1] = in->latestStep;
+        out->roll[1] = (in->flags & LIVEREC_HOLD_SL) ? SEQ_ROLL_LEG : 0u;
+        if (!in->quant) {
+            fill = liveRec_holdLen((int16_t)((int16_t)in->relDelay -
+                                             (int16_t)in->latestDelay));
+            if (fill < 100u)
+                out->fill[1] = fill;
+        }
+        return;
+    }
+    if (!in->relActive) {
+        out->step[2] = in->relStep;
+        out->roll[2] = SEQ_ROLL_REL;
+        out->fill[2] = in->relDelay;
+    }
+}
+
+/*
+ * Place a live gesture event: a hit or a release (S081 §8.3, S083 Q6; S106
+ * P4).
+ *
+ * What:       captures the track's live time (seq_captureTrackTime()),
+ *             applies the arrival-time correction (the event's age, at most
+ *             one step interval), quantises by the quantise setting (1/8..1/64
+ *             on the master grid, trk to the track's own steps, off exact) and
+ *             places the result on the track's step grid
+ *             (seq_placeFromSnapshot()). The body is the former inline block of
+ *             liveRec_triggerIn(), with t->age_us as the ageUs argument.
+ * Why:        S106 P4 places a hold's release exactly like a hit (Q8, Q23), so
+ *             the hit and the release share one placement. The held-roll end
+ *             keeps its own exact placement (liveRec_endRoll()).
+ * Inputs:     track, ageUs (0 = now).
+ * Outputs:    *snap (the capture), *deltaQ8 (the placed offset from the
+ *             captured tick before a trk snap; pl->snapQ8 adds the snap), *pl.
+ *             Returns 0 when the track has not started (the caller drops).
+ * Context:    foreground (LiveRecord).
+ * Affiliates: liveRec_triggerIn(), liveRec_gestureRelease(),
+ *             seq_quantiseTick(), seq_placeFromSnapshot().
+ */
+static uint8_t liveRec_placeCapture(uint8_t track, uint16_t ageUs,
+                                    seq_track_time_t *snap, int32_t *deltaQ8,
+                                    seq_place_t *pl)
+{
+    uint8_t frac8;
+    uint8_t snapToStep = 0u;
+
+    seq_captureTrackTime(track, snap);
+    frac8 = liveRec_frac8(snap);
+
+    /*
+     * Arrival-time correction (S083 Q6).
+     *
+     * What: posQ8 is the hit's position relative to the captured tick in
+     * Q8 ticks: the sub-tick fraction now, minus the hit's age (ageUs
+     * converted with the current tick period). The shift is limited to one
+     * step interval of the track, so a placement never reaches further back
+     * than the step before the current one (seq_placeFromSnapshot()'s rel
+     * range). Why: a MIDI note waits in a buffer while the foreground
+     * renders; placed at processing time it lands late and can quantise to
+     * the next step. Panel and repeat hits have age 0 and are unchanged.
+     * Inputs: snap->periodUs (tick period), snap->interval (step, Q8 ticks).
+     * Output: posQ8 (signed), used by every quantise mode below.
+     * Affiliates: MidiNotes (age), seq_quantiseTick(), seq_placeFromSnapshot().
+     */
+    {
+        int32_t ageQ8 = 0;
+        int32_t posQ8;
+        int32_t whole;
+
+        if (ageUs != 0u && snap->periodUs != 0u) {
+            ageQ8 = (int32_t)(((uint32_t)ageUs * 256u) / snap->periodUs);
+            if (ageQ8 > (int32_t)snap->interval)
+                ageQ8 = (int32_t)snap->interval;
+        }
+        posQ8 = (int32_t)frac8 - ageQ8;
+        whole = (posQ8 >= 0) ? (posQ8 >> 8) : -((-posQ8 + 255) >> 8);
+
+        /* Quantise: master grid for 1/8..1/64, own steps for trk, none for off. */
+        switch (seq_getQuantisation()) {
+        case QUANT_TRACK:
+            *deltaQ8 = posQ8;
+            snapToStep = 1u;
+            break;
+        case QUANT_8:
+        case QUANT_16:
+        case QUANT_32:
+        case QUANT_64: {
+            uint32_t tick = ((int32_t)snap->elapsedTick + whole >= 0)
+                ? (uint32_t)((int32_t)snap->elapsedTick + whole) : 0u;
+            uint8_t f = (uint8_t)(posQ8 - whole * 256);
+            uint32_t q = seq_quantiseTick(tick, f);
+
+            *deltaQ8 = (int32_t)(((int32_t)q - (int32_t)snap->elapsedTick) * 256);
+            break; }
+        default:
+            *deltaQ8 = posQ8;
+            break;
+        }
+    }
+    return seq_placeFromSnapshot(track, snap, *deltaQ8, snapToStep, pl);
+}
+
+/*
+ * Does this hit open or continue a sustain-mode hold? (S106 P4; plan §4.7
+ * "Applies when".)
+ *
+ * What:       a single or a flam main of a sustain-mode key (keyFlags NOTE or
+ *             OVERLAY) on a track whose sustain mode is on in the recording
+ *             Scene. liveRec_triggerIn() has already required LATCH/OVERDUB,
+ *             the transport running and the track playing that Scene.
+ * Affiliates: pat_trackSustain(), liveRec_holdNote(), liveRec_holdStart().
+ */
+static uint8_t liveRec_holdEligible(uint8_t track, const liveRec_trigger_t *t)
+{
+    return (uint8_t)((t->keyFlags & (LIVEREC_KEY_NOTE | LIVEREC_KEY_OVERLAY)) != 0u &&
+                     (t->kind == LIVEREC_HIT_SINGLE ||
+                      t->kind == LIVEREC_HIT_FLAM_MAIN) &&
+                     pat_trackSustain(liveRec_target, track) != 0u);
+}
+
+/*
+ * Open a hold at its first note's placement (S106 P4; plan §4.7 R1).
+ *
+ * What:       fills the track's slot (hold view, see LIVEREC_HOLD): the first
+ *             and latest note are the placed hit; the first note's master tick
+ *             is the capture tick plus the placed offset ((deltaQ8 + snapQ8)
+ *             >> 8, floor), kept as 16 bits. The hit itself was written plain.
+ * Inputs:     track, the capture, the placed offset and placement, overlay
+ *             (1 = opened by an overlay gesture).
+ * Context:    foreground. Accessors: liveRec_holdNote(), liveRec_triggerIn()
+ *             (a flam main).
+ */
+static void liveRec_holdStart(uint8_t track, const seq_track_time_t *snap,
+                              int32_t deltaQ8, const seq_place_t *pl,
+                              uint8_t overlay)
+{
+    liveRec_roll_t *r = &liveRec_roll[track];
+    const uint16_t tick = (uint16_t)(snap->elapsedTick +
+        (uint32_t)((deltaQ8 + (int32_t)pl->snapQ8) >> 8));
+
+    r->flags = (uint8_t)(LIVEREC_HOLD | (overlay ? LIVEREC_HOLD_OVERLAY : 0u));
+    r->step = pl->step;
+    r->startDelay = pl->delay;
+    r->index = pl->step;
+    r->rhythm = pl->delay;
+    r->vel = (uint8_t)tick;
+    r->hits = (uint8_t)(tick >> 8);
+    r->note = 0u;
+}
+
+/*
+ * Record a sustain-mode key's single (S106 P4; plan §4.7 R1, R2).
+ *
+ * What:       with a note-mode hold open on the track (another note-mode key
+ *             of the track is down), the note is R2: written at its placement
+ *             with rlt s-l when the slot's Colloid note still sounded at the
+ *             note-on (LIVEREC_KEY_SOUNDING), else sus; the hold's latest note
+ *             moves to it. Otherwise it is R1: written plain, as any hit, and
+ *             it opens the hold. A hold of the other source is ended first,
+ *             with no write (it cannot normally be open: R5 ends a hold when an
+ *             overlay gesture starts, and the overlay owns every note-on while
+ *             it is active). On a slot holding a roll the note is written plain
+ *             and opens nothing, as before S106 P4.
+ * Why:        the first note stays plain until the hold proves longer than a
+ *             step (the time test, or the release); a later note of the same
+ *             hold is itself held (sus) or legato and held (s-l), so the hold
+ *             continues through it.
+ * Inputs:     track, the capture, the placed offset and placement, the hit,
+ *             setFil.
+ * Outputs:    one Pattern write (liveRec_commitHit(), with its echo mark or
+ *             pending-trigger cancel); the slot.
+ * Context:    foreground. Accessor: liveRec_triggerIn().
+ */
+static void liveRec_holdNote(uint8_t track, const seq_track_time_t *snap,
+                             int32_t deltaQ8, const seq_place_t *pl,
+                             const liveRec_trigger_t *t, uint8_t setFil)
+{
+    liveRec_roll_t *r = &liveRec_roll[track];
+    const uint8_t overlay = (uint8_t)((t->keyFlags & LIVEREC_KEY_OVERLAY) != 0u);
+
+    if ((r->flags & LIVEREC_ROLL_HELD) != 0u) {
+        (void)liveRec_commitHit(track, pl, t->note, t->note_is_default,
+                                t->velocity, 0u, 0u, setFil, t);
+        return;
+    }
+    if ((r->flags & LIVEREC_HOLD) != 0u && !overlay &&
+        (r->flags & LIVEREC_HOLD_OVERLAY) == 0u) {
+        const uint8_t sl = (uint8_t)((t->keyFlags & LIVEREC_KEY_SOUNDING) != 0u);
+
+        if (liveRec_commitHit(track, pl, t->note, t->note_is_default,
+                              t->velocity, sl ? SEQ_ROLL_SL : SEQ_ROLL_SUS,
+                              0u, setFil, t)) {
+            r->index = pl->step;
+            r->rhythm = pl->delay;
+            r->flags = (uint8_t)((r->flags & (uint8_t)~LIVEREC_HOLD_SL) |
+                                 LIVEREC_HOLD_MULTI |
+                                 (sl ? LIVEREC_HOLD_SL : 0u));
+        }
+        return;
+    }
+    r->flags = 0u;   /* another source's hold ends with no write */
+    if (liveRec_commitHit(track, pl, t->note, t->note_is_default,
+                          t->velocity, 0u, 0u, setFil, t))
+        liveRec_holdStart(track, snap, deltaQ8, pl, overlay);
 }
 
 /*
@@ -1398,15 +1859,17 @@ static void liveRec_endAllRolls(uint8_t writeEnd)
  * Accessors: buttonHandler overlay (E-2), midiNotes_handle() (S083).
  * Affiliates: seq_captureTrackTime(), seq_quantiseTick(),
  * seq_placeFromSnapshot(), liveRec_commitHit(), liveRec_placeFlam().
+ * S106 P4: the placement is liveRec_placeCapture() (shared with the hold
+ * release); an overlay gesture's hit ends an open hold (R5); in sustain mode a
+ * key's single opens or continues a hold (liveRec_holdNote(), R1/R2) and an
+ * overlay flam's main opens one (liveRec_holdStart()).
  */
 void liveRec_triggerIn(const liveRec_trigger_t *t)
 {
     seq_track_time_t snap;
     seq_place_t pl;
     uint8_t track;
-    uint8_t frac8;
     int32_t deltaQ8;
-    uint8_t snapToStep = 0u;
     uint8_t setFil;
 
     if (!t || t->track >= NUM_TRACKS)
@@ -1435,64 +1898,31 @@ void liveRec_triggerIn(const liveRec_trigger_t *t)
         }
     }
 
-    seq_captureTrackTime(track, &snap);
-    frac8 = liveRec_frac8(&snap);
     setFil = seq_fillActive;
-
-    /*
-     * Arrival-time correction (S083 Q6).
-     *
-     * What: posQ8 is the hit's position relative to the captured tick in
-     * Q8 ticks: the sub-tick fraction now, minus the hit's age (t->age_us
-     * converted with the current tick period). The shift is limited to one
-     * step interval of the track, so a placement never reaches further back
-     * than the step before the current one (seq_placeFromSnapshot()'s rel
-     * range). Why: a MIDI note waits in a buffer while the foreground
-     * renders; placed at processing time it lands late and can quantise to
-     * the next step. Panel and repeat hits have age 0 and are unchanged.
-     * Inputs: snap.periodUs (tick period), snap.interval (step, Q8 ticks).
-     * Output: posQ8 (signed), used by every quantise mode below.
-     * Affiliates: MidiNotes (age), seq_quantiseTick(), seq_placeFromSnapshot().
-     */
-    {
-        int32_t ageQ8 = 0;
-        int32_t posQ8;
-        int32_t whole;
-
-        if (t->age_us != 0u && snap.periodUs != 0u) {
-            ageQ8 = (int32_t)(((uint32_t)t->age_us * 256u) / snap.periodUs);
-            if (ageQ8 > (int32_t)snap.interval)
-                ageQ8 = (int32_t)snap.interval;
-        }
-        posQ8 = (int32_t)frac8 - ageQ8;
-        whole = (posQ8 >= 0) ? (posQ8 >> 8) : -((-posQ8 + 255) >> 8);
-
-        /* Quantise: master grid for 1/8..1/64, own steps for trk, none for off. */
-        switch (seq_getQuantisation()) {
-        case QUANT_TRACK:
-            deltaQ8 = posQ8;
-            snapToStep = 1u;
-            break;
-        case QUANT_8:
-        case QUANT_16:
-        case QUANT_32:
-        case QUANT_64: {
-            uint32_t tick = ((int32_t)snap.elapsedTick + whole >= 0)
-                ? (uint32_t)((int32_t)snap.elapsedTick + whole) : 0u;
-            uint8_t f = (uint8_t)(posQ8 - whole * 256);
-            uint32_t q = seq_quantiseTick(tick, f);
-
-            deltaQ8 = (int32_t)(((int32_t)q - (int32_t)snap.elapsedTick) * 256);
-            break; }
-        default:
-            deltaQ8 = posQ8;
-            break;
-        }
-    }
-    if (!seq_placeFromSnapshot(track, &snap, deltaQ8, snapToStep, &pl)) {
+    /* S106 P4: the shared placement (the hold release uses it too). */
+    if (!liveRec_placeCapture(track, t->age_us, &snap, &deltaQ8, &pl)) {
         liveRec_drop(2u, track, 0u);
         return;
     }
+
+    /*
+     * R5 (S106 P4; plan §4.7, decided Q22): an overlay gesture ends an open
+     * hold.
+     *
+     * What: an overlay gesture's held hit (a single or a flam main: keyFlags
+     * LIVEREC_KEY_OVERLAY) or any roll hit (ROLL_START, or a ROLL_HIT, which
+     * on a slot holding a hold always opens a span) ends the track's hold with
+     * no write. Why: the gesture's own first hit already ends the hold in
+     * playback (a new first trigger, Q5), so no rel is needed, and the slot is
+     * then free for the roll's span or the new gesture's own hold. Covers a
+     * MIDI hold when the overlay is switched on, a held overlay single
+     * replaced by a new gesture, and a held single that BAR/CC2 turns into a
+     * roll.
+     */
+    if ((liveRec_roll[track].flags & LIVEREC_HOLD) != 0u &&
+        ((t->keyFlags & LIVEREC_KEY_OVERLAY) != 0u ||
+         t->kind == LIVEREC_HIT_ROLL_START || t->kind == LIVEREC_HIT_ROLL_HIT))
+        liveRec_roll[track].flags = 0u;
 
     /* S096 P3: automation-only events (a paraphonic later key, a release, a
      * Learn delta) place like a hit and write its autos; no trigger. */
@@ -1566,6 +1996,15 @@ void liveRec_triggerIn(const liveRec_trigger_t *t)
     }
     if (t->kind == LIVEREC_HIT_FLAM_MAIN) {
         liveRec_placeFlam(track, &snap, &pl, deltaQ8, t, setFil);
+        /* S106 P4 R1: an overlay flam's main hit opens a sustain-mode hold
+         * (its grace stays plain, Q10). */
+        if (liveRec_holdEligible(track, t))
+            liveRec_holdStart(track, &snap, deltaQ8, &pl, 1u);
+        return;
+    }
+    /* S106 P4: a sustain-mode key's single (R1, R2). */
+    if (liveRec_holdEligible(track, t)) {
+        liveRec_holdNote(track, &snap, deltaQ8, &pl, t, setFil);
         return;
     }
     (void)liveRec_commitHit(track, &pl, t->note, t->note_is_default,
@@ -1609,17 +2048,108 @@ void liveRec_rollRateChange(uint8_t track, uint8_t rollIndex, uint8_t rhythm)
 }
 
 /*
- * A held roll gesture was released (S081; S084 P4 per track).
+ * A held gesture was released (S084 P4 rolls; S106 P4 holds; plan §4.7 R3,
+ * §5.7, Q22).
  *
- * What: ends THIS track's recorded roll with its end write. S081 ignored
- * the track and ended whichever roll was open (S084 P0 F5). Inputs: track.
- * Accessors: buttonHandler_overlayEndTrack(), _Reconfigure() (overlay
- * off), _Start() (a new gesture replaces a held roll). Affiliates:
- * liveRec_endRoll().
+ * What: source LIVEREC_KEY_OVERLAY (an overlay gesture's end, the overlay
+ * switched off, a gesture replacing a held roll) ends the track's held roll
+ * with its end write (liveRec_endRoll(), unchanged) or an overlay-opened hold.
+ * Source LIVEREC_KEY_NOTE (a note-mode track's last key-up,
+ * midiNoteMode_noteOff()) ends a note-mode hold. A hold of the other source, or
+ * no hold, is left alone. For a hold, while recording (LATCH/OVERDUB, running,
+ * the track still on the recording Scene):
+ *   1. the release is placed like a hit (liveRec_placeCapture(): arrival age,
+ *      the quantise setting; Q8);
+ *   2. "longer than one step" is the placed duration from the first note, in
+ *      16-bit master ticks (Q7);
+ *   3. liveRec_holdRelPos() applies Q23 and the delay-0 rule;
+ *   4. the trigger bit of the final release step is read (R3c);
+ *   5. liveRec_holdDecide() returns the writes, applied with
+ *      patSvc_setStepRoll() / patSvc_setStepFill() on the recording target
+ *      (both keep the trigger bit and every other special).
+ * The slot is then free. When not recording, the hold ends with no write (as
+ * R4). Why: plan R1, R3a-R3c; one entry for both sources, so a key-up of one
+ * never ends the other's gesture (Q22).
+ * Inputs: track, source, ageUs (the note-off's arrival age; 0 for panel,
+ * overlay and chromatic releases). Outputs: up to three queued Pattern writes,
+ * the slot. Context: foreground. Accessors: liveRec_rollRelease() (the overlay
+ * in buttonHandler: _EndTrack(), _Reconfigure() off, _Start() replacing a
+ * roll), midiNoteMode_noteOff(). Affiliates: liveRec_holdRelPos(),
+ * liveRec_holdDecide(), liveRec_endRoll().
+ */
+void liveRec_gestureRelease(uint8_t track, uint8_t source, uint16_t ageUs)
+{
+    liveRec_roll_t *r;
+    seq_track_time_t snap;
+    seq_place_t pl;
+    int32_t deltaQ8;
+    liveRec_holdIn_t in;
+    liveRec_holdOut_t out;
+    uint16_t relTick;
+    uint8_t k;
+
+    if (track >= NUM_TRACKS)
+        return;
+    r = &liveRec_roll[track];
+    if (source == LIVEREC_KEY_OVERLAY && (r->flags & LIVEREC_ROLL_HELD) != 0u) {
+        liveRec_endRoll(track, 1u);
+        return;
+    }
+    if ((r->flags & LIVEREC_HOLD) == 0u ||
+        (uint8_t)((r->flags & LIVEREC_HOLD_OVERLAY) != 0u) !=
+            (uint8_t)(source == LIVEREC_KEY_OVERLAY))
+        return;
+    if ((liveRec_modeState != LIVEREC_MODE_LATCH &&
+         liveRec_modeState != LIVEREC_MODE_OVERDUB) || !seq_isRunning() ||
+        seq_getTrackPlayedScene(track) != liveRec_target) {
+        r->flags = 0u;
+        return;
+    }
+    liveRec_syncRing();
+    if ((r->flags & LIVEREC_HOLD) == 0u)
+        return;                     /* a playhead break ended it (R4) */
+    if (!liveRec_placeCapture(track, ageUs, &snap, &deltaQ8, &pl)) {
+        r->flags = 0u;
+        liveRec_drop(2u, track, 0u);
+        return;
+    }
+    relTick = (uint16_t)(snap.elapsedTick +
+        (uint32_t)((deltaQ8 + (int32_t)pl.snapQ8) >> 8));
+    in.len = (uint8_t)(snap.length ? snap.length : 1u);
+    in.quant = (uint8_t)(seq_getQuantisation() != NO_QUANTISATION);
+    in.flags = r->flags;
+    in.longHold = (uint8_t)((uint32_t)(uint16_t)(relTick - liveRec_holdTick(r)) * 256u >
+                            (uint32_t)snap.interval);
+    in.startStep = r->step;
+    in.startDelay = r->startDelay;
+    in.latestStep = r->index;
+    in.latestDelay = r->rhythm;
+    in.relStep = pl.step;
+    in.relDelay = pl.delay;
+    liveRec_holdRelPos(in.len, in.quant, in.latestStep, &in.relStep, &in.relDelay);
+    in.relActive = pat_isStepActive(track, in.relStep, liveRec_target);
+    liveRec_holdDecide(&in, &out);
+    for (k = 0u; k < 3u; k++) {
+        if (out.step[k] == LIVEREC_HOLD_KEEP)
+            continue;
+        if (out.roll[k] != LIVEREC_HOLD_KEEP)
+            (void)patSvc_setStepRoll(liveRec_target, track, out.step[k], out.roll[k]);
+        if (out.fill[k] != LIVEREC_HOLD_KEEP)
+            (void)patSvc_setStepFill(liveRec_target, track, out.step[k], out.fill[k]);
+    }
+    r->flags = 0u;
+}
+
+/*
+ * The overlay's gesture release (S084 P4; S106 P4): liveRec_gestureRelease()
+ * with source LIVEREC_KEY_OVERLAY and age 0. For a held roll this is exactly
+ * the former body (liveRec_endRoll(track, 1)); it now also ends an
+ * overlay-opened hold. Accessors: buttonHandler_overlayEndTrack(),
+ * _Reconfigure() (overlay off), _Start() (a new gesture replaces a held roll).
  */
 void liveRec_rollRelease(uint8_t track)
 {
-    liveRec_endRoll(track, 1u);
+    liveRec_gestureRelease(track, LIVEREC_KEY_OVERLAY, 0u);
 }
 
 

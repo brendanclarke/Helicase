@@ -86,6 +86,11 @@ Everything generated goes to `build/` (`make clean` removes it).
 | `voice_control` | Scene apply → restore → drain to the mark → trigger |
 | `sequencer` | the drain cursor continues, never re-applies |
 | `instrument_manager` | `osc1_type` is a selector: automation yes, modulation no, no ramp, `DTYPE_MENU`, appended last |
+| `seq_rollclass` | S106 P4: the rlt values through the real trigger helpers (rates to the roll engine, sus/leg/s-l/rel flags and windows, the empty-step rel, the hold mask's writers, the key-hold calls; S106 P5 revisions F1: key ownership, KH-4..KH-6). Four breaks |
+| `im_trigger` | S106 P4: the trigger funnel's flags (the Colloid's open gate and legato bit, the Tetrakt's layer mask), the amp-stage accessor, the pending-release apply. One break |
+| `pat4_trackhdr` | S106 P4: the PAT4 track header written and read back (byte 6 = sustain mode; bytes 4/5 unchanged; the region size). One break |
+| `liverec_hold` | S106 P4: the sustain-mode release decision, R1 and R3a-R3c with Q23/Q24. One break |
+| `vc_strip` | S106 P4: the key hold's strip of a voice's queued hold bits. One break |
 | `samples` | catalogue v2 layout and commit order, WAV conversions, natural order and names |
 | `sampleoptimize` | the optimizer never grows a table, keeps `smpl`, keeps subfolders |
 | `special_tags` | descriptor special tags |

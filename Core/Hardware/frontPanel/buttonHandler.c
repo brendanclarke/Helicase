@@ -1038,7 +1038,47 @@ static void buttonHandler_overlayReport(uint8_t voiceNr, uint8_t note,
     t.age_us = ageUs;
     t.layers = layers;
     t.autoCount = 0u;
+    /* S106 P4: an overlay gesture's held hit (a single, or a flam's main) is a
+     * sustain-mode key (R1, R5); its grace and its roll hits are not (Q10:
+     * rolls record as spans, the grace stays plain). */
+    t.keyFlags = (uint8_t)((kind == LIVEREC_HIT_SINGLE ||
+                            kind == LIVEREC_HIT_FLAM_MAIN)
+                           ? LIVEREC_KEY_OVERLAY : 0u);
     liveRec_triggerIn(&t);
+}
+
+/*
+ * Sustain-mode overlay keys (S106 P5 revisions F1, F3).
+ *
+ * buttonHandler_overlaySustainKey(track)
+ *   What:     1 when the track's sustain mode is on in the Scene it plays
+ *             (pat_trackSustain()): a MIDI-held overlay single or flam then
+ *             keeps its MIDI note (heldMidiNote), so its note-off can end the
+ *             key hold and the recording hold.
+ *   Why:      F3: before this a single forgot its MIDI note at once and a
+ *             flam at its main, so a MIDI overlay single in sustain mode never
+ *             released its open gate, and its recording never wrote its rel.
+ * buttonHandler_overlayEndHold(track)
+ *   What:     a key gesture's end for sustain mode: the key hold
+ *             (seq_keyHoldEnd(), which acts only while the gesture still owns
+ *             the note) and the overlay's recording hold or held roll
+ *             (liveRec_rollRelease()). No queued trigger is dropped, so a
+ *             MIDI note-on and note-off in one dispatch still sound.
+ *   Callers:  buttonHandler_overlayEndTrack(), the MIDI note-off of a single
+ *             or a fired flam (buttonHandler_overlayMidiNoteOff()), the drain
+ *             of a flam main whose key came up before it fired.
+ * Context:    foreground.
+ */
+static uint8_t buttonHandler_overlaySustainKey(uint8_t track)
+{
+    return pat_trackSustain(seq_getTrackPlayedScene(track), track);
+}
+
+static void buttonHandler_overlayEndHold(uint8_t track)
+{
+    if (seq_keyHoldFlags(track) != 0u)
+        seq_keyHoldEnd(track);
+    liveRec_rollRelease(track);
 }
 
 /*
@@ -1081,11 +1121,27 @@ static void buttonHandler_overlayDrain(uint8_t track)
     if (age > 0xFFFFu)
         age = 0xFFFFu;
     if (flamMain) {
+        /* S106 P5 revisions F3: no key holds the gesture any more (its MIDI
+         * note-off came before the main; not panel-held; not the keyboard's) */
+        const uint8_t released = (uint8_t)(
+            e->heldMidiNote == BH_OVERLAY_NO_MIDI_NOTE &&
+            ((bh_overlayVoiceMask >> track) & 1u) == 0u &&
+            track != bh_chroma.track);
+
         buttonHandler_overlayReport(track, pitch, isDef, BH_OVERLAY_VEL,
                                     LIVEREC_HIT_FLAM_MAIN, 0u, 0u, source,
                                     (uint16_t)age, e->layers);
         e->count = 0u;
-        e->heldMidiNote = BH_OVERLAY_NO_MIDI_NOTE;
+        /*
+         * S106 P5 revisions F3: in sustain mode a MIDI-held flam keeps its
+         * note, so the note-off ends its holds; a flam released before its
+         * main (the main fired with a normal gate, seq_liveFlamClearHold())
+         * ends the recording hold the main just opened.
+         */
+        if (!buttonHandler_overlaySustainKey(track))
+            e->heldMidiNote = BH_OVERLAY_NO_MIDI_NOTE;
+        else if (released)
+            liveRec_rollRelease(track);
         return;
     }
     /* S102 P1: a chromatic keyboard roll reports its own BAR's rhythm. */
@@ -1155,6 +1211,7 @@ static void buttonHandler_overlayStart(uint8_t track, uint8_t which,
                                  : parameter_values[PAR_PERF_BTN_RT];
     uint8_t pitch = (uint8_t)(note & 0x7Fu);
     uint8_t isDef = (uint8_t)((note & BH_OVERLAY_NOTE_DEFAULT) != 0u);
+    uint8_t hold;
 
     if (track >= NUM_TRACKS)
         return;
@@ -1177,17 +1234,32 @@ static void buttonHandler_overlayStart(uint8_t track, uint8_t which,
         bh_chroma.track = 0xFFu;
     e->note = note;
     e->layers = layers;
+    /*
+     * S106 P4: the key hold (plan §4.8, Q12). On a Colloid track in sustain
+     * mode (seq_keyHoldFlags()), a single's trigger and a flam's main carry
+     * SEQ_TRIG_HOLD, so the note holds until this gesture ends
+     * (buttonHandler_overlayEndTrack()); a release still pending for the slot
+     * is applied first (seq_keyHoldBegin(), plan §5.9). A wide Tetrakt track
+     * (layers != 0) never holds; rolls keep their own gates (Q10).
+     */
+    hold = (layers == 0u && type < BH_OVERLAY_TYPE_ROLL_FIRST)
+           ? seq_keyHoldFlags(track) : 0u;
+    if (hold != 0u)
+        seq_keyHoldBegin(track);
     if (type < BH_OVERLAY_TYPE_FLAM_FIRST) {
         static const uint8_t singleVel[4] = {127u, 100u, 64u, 32u};
 
         if (layers)
             seq_triggerVoiceLayers(track, singleVel[type], pitch, layers);
         else
-            seq_triggerVoice(track, singleVel[type], pitch, 1);
+            seq_triggerVoiceEx(track, singleVel[type], pitch, 1, hold);
         buttonHandler_overlayReport(track, pitch, isDef, singleVel[type],
                                     LIVEREC_HIT_SINGLE, 0u, 0u, source, ageUs,
                                     layers);
-        e->heldMidiNote = BH_OVERLAY_NO_MIDI_NOTE;
+        /* S106 P5 revisions F3: in sustain mode a MIDI-held single keeps its
+         * note, so its note-off ends the key hold and the recording hold. */
+        e->heldMidiNote = buttonHandler_overlaySustainKey(track)
+                          ? heldMidiNote : BH_OVERLAY_NO_MIDI_NOTE;
         return;
     }
     if (type < BH_OVERLAY_TYPE_ROLL_FIRST) {
@@ -1198,7 +1270,10 @@ static void buttonHandler_overlayStart(uint8_t track, uint8_t which,
         buttonHandler_overlayReport(track, pitch, isDef, 64u,
                                     LIVEREC_HIT_FLAM_GRACE, 0u, 0u,
                                     source, ageUs, layers);
-        seq_liveFlamArm(track, pitch, BH_OVERLAY_VEL, BH_FLAM_TICKS, layers);
+        /* S106 P4: a key hold's main carries SEQ_TRIG_HOLD in the live
+         * engine's layers byte (a Colloid: no layer bits). */
+        seq_liveFlamArm(track, pitch, BH_OVERLAY_VEL, BH_FLAM_TICKS,
+                        (uint8_t)(layers | hold));
         e->count = 1u;
     } else {
         uint8_t idx = (uint8_t)(type - (BH_OVERLAY_TYPE_ROLL_FIRST - 1u));
@@ -1207,7 +1282,12 @@ static void buttonHandler_overlayStart(uint8_t track, uint8_t which,
         if (layers)
             seq_triggerVoiceLayers(track, BH_OVERLAY_VEL, pitch, layers);
         else
-            seq_triggerVoice(track, BH_OVERLAY_VEL, pitch, 1);
+            /* S106 P5 revisions F1: in sustain mode on a Colloid the roll's
+             * first hit takes key ownership (SEQ_TRIG_KEY, no hold), so the
+             * gesture's key-up still ends the roll's note (SD2) unless a
+             * stored step has replaced it. */
+            seq_triggerVoiceEx(track, BH_OVERLAY_VEL, pitch, 1,
+                               (uint8_t)(seq_keyHoldFlags(track) & SEQ_TRIG_KEY));
         buttonHandler_overlayReport(track, pitch, isDef, BH_OVERLAY_VEL,
                                     LIVEREC_HIT_ROLL_START, idx, rhythm,
                                     source, ageUs, layers);
@@ -1259,6 +1339,8 @@ static void buttonHandler_overlayTrigger(uint8_t voiceNr)
  * buttonHandler_overlayEndTrack()). Affiliates: seq_liveStop(),
  * buttonHandler_overlayDrain(), liveRec_rollRelease(),
  * midiOut_trackNoteOff().
+ * S106 P4: on a Colloid in sustain mode it also ends the key hold
+ * (seq_keyHoldEnd()).
  */
 static void buttonHandler_overlayEndTrack(uint8_t track)
 {
@@ -1270,7 +1352,12 @@ static void buttonHandler_overlayEndTrack(uint8_t track)
     bh_overlay[track].heldMidiNote = BH_OVERLAY_NO_MIDI_NOTE;
     voiceControl_noteOff(track);
     midiOut_trackNoteOff(track);
-    liveRec_rollRelease(track);
+    /* S106 P4: a key hold ends with its gesture (plan §4.8). Every gesture
+     * type is released (SD2), so a held single that BAR/CC2 switched to a
+     * roll does not keep its open gate. The queued triggers were dropped
+     * above, so seq_keyHoldEnd() requests the release. S106 P5 revisions F1:
+     * only while the gesture still owns the note. */
+    buttonHandler_overlayEndHold(track);
 }
 
 static void buttonHandler_overlayRelease(uint8_t voiceNr)
@@ -1529,10 +1616,22 @@ void buttonHandler_overlayMidiNoteOff(uint8_t track, uint8_t midiNote)
         if (t >= NUM_TRACKS)
             return;
     }
-    if (bh_overlay[t].count == 0xFFu)
+    if (bh_overlay[t].count == 0xFFu) {
         buttonHandler_overlayEndTrack(t);
-    else
+    } else {
         bh_overlay[t].heldMidiNote = BH_OVERLAY_NO_MIDI_NOTE;
+        /*
+         * S106 P5 revisions F3: a sustain-mode single, or a flam whose main
+         * has fired (count 0; only sustain mode keeps their note), ends its
+         * key hold and recording hold here. A flam whose main is still armed
+         * (count 1) keeps it (B-12), but without the hold: it fires with a
+         * normal gate, and the drain ends the recording hold it opens.
+         */
+        if (bh_overlay[t].count == 0u)
+            buttonHandler_overlayEndHold(t);
+        else
+            seq_liveFlamClearHold(t);
+    }
 }
 
 /*
@@ -1593,7 +1692,7 @@ static void buttonHandler_chromaNotesOff(void)
         if ((bh_chromaNotes.keyNote[k] & BH_CHROMA_KEY_NOTEMODE) == 0u)
             continue;
         (void)midiNoteMode_noteOff(bh_chromaNotes.noteTrack, bh_chromaNotes.noteChannel,
-                                   (uint8_t)(bh_chromaNotes.keyNote[k] & 0x7Fu), 0u);
+                                   (uint8_t)(bh_chromaNotes.keyNote[k] & 0x7Fu), 0u, 0u);
         bh_chromaNotes.keyNote[k] = 0u;
     }
 }
@@ -1740,7 +1839,7 @@ static uint8_t buttonHandler_chromaRelease(uint8_t buttonNr)
     if (bh_chromaNotes.keyNote[seq] & BH_CHROMA_KEY_NOTEMODE) {
         /* the MIDI note-off of the key's note (the paraphonic release) */
         (void)midiNoteMode_noteOff(bh_chromaNotes.noteTrack, bh_chromaNotes.noteChannel,
-                                   (uint8_t)(bh_chromaNotes.keyNote[seq] & 0x7Fu), 0u);
+                                   (uint8_t)(bh_chromaNotes.keyNote[seq] & 0x7Fu), 0u, 0u);
         bh_chromaNotes.keyNote[seq] = 0u;
         return 1u;
     }
@@ -3608,14 +3707,15 @@ static void handleVoiceButton(uint8_t voiceNr)
             }
             led_clearAllBlinkLeds();
             /*
-             * STEP-mode VOICE presses own the track-settings front-page half.
+             * STEP-mode VOICE presses own the track-settings front page.
              *
              * Why: selecting a new track should show the primary settings
-             * half, while re-pressing the already selected track toggles to
-             * the second half where per-track shuffle lives. Menu owns
-             * menuIndex, so buttonHandler uses Menu helpers instead of editing
-             * index bits directly. Output: the active track settings are
-             * refreshed and the selected step LED resumes blinking.
+             * half, while re-pressing the already selected track steps to the
+             * second half (shuffle, lop, rmp) and then, S106 P4, to the third
+             * screen (sus). Menu owns menuIndex, so buttonHandler uses Menu
+             * helpers instead of editing index bits directly. Output: the
+             * active track settings are refreshed and the selected step LED
+             * resumes blinking.
              */
             if (wasSelectedVoice)
                 menu_toggleStepTrackSettingsHalf();

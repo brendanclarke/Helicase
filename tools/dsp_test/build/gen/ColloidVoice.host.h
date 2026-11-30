@@ -266,6 +266,25 @@ _Static_assert(COL_PWM_WAVE_COUNT == OSC_PWM_WAVE_COUNT + 1u,
 #define COL_EG_RELEASE        4u
 
 /*
+ * Colloid_triggerVoice()'s `first` bits (S106 P4; plan §5.3).
+ *
+ * COL_TRIG_FIRST   the trigger's reset flag (a step's first hit, a live press,
+ *                  a MIDI note): the gate is set to stepSamples. A roll
+ *                  retrigger 2+ passes 0 and keeps the gate.
+ * COL_TRIG_LEGATO  a legato trigger (rlt leg / s-l, or a key hold's
+ *                  overlapping note). While the note sounds
+ *                  (Colloid_isSounding()) its envelope stages, its per-note
+ *                  draws and its oscillator starts are kept; only the note
+ *                  (through the slew), the velocity, the LFO retrigger (each
+ *                  LFO's own selector) and the gate change. A silent or
+ *                  releasing voice triggers normally (S106 P4 SD3).
+ * Set by instrumentManager_triggerTrack() from the trigger flags in the ring
+ * entry's layers byte (SEQ_TRIG_LEGATO, sequencer.h).
+ */
+#define COL_TRIG_FIRST   0x01u
+#define COL_TRIG_LEGATO  0x02u
+
+/*
  * The filter's type and route (S095 P3 F9).
  *
  * What:       typ (filtType) is the left / first filter's response,
@@ -598,6 +617,10 @@ typedef struct ColloidVoiceStruct
  *                              hit, a live press, a MIDI note; 0 for roll
  *                              retriggers 2+). first sets the gate to
  *                              stepSamples; a retrigger keeps it.
+ *                              S106 P4: first is a bit set (COL_TRIG_FIRST,
+ *                              COL_TRIG_LEGATO); a legato trigger over a
+ *                              sounding note keeps the stages, the draws and
+ *                              the oscillator starts.
  * Colloid_gateRelease()        S096 P3: closes the gate (gateLeft = 0);
  *                              brk 1 also sets susBreak (forced release).
  *                              Main loop / render context (InstrumentManager
@@ -615,6 +638,8 @@ typedef struct ColloidVoiceStruct
  * Colloid_calcVoiceSyncBlock() the block's audio: left into buf, right into
  *                              voice->right (render context).
  * Colloid_isQuiet()            the amp envelope is idle.
+ * Colloid_isSounding()         S106 P4: the amp envelope is in attack, decay
+ *                              or sustain (legato, sustain-mode recording).
  * Colloid_setOscType()         the typ writer (IM_SPECIAL_OSC_TYPE).
  */
 void Colloid_initVoice(ColloidVoice *voice) __attribute__((noinline, noclone));
@@ -631,6 +656,7 @@ void Colloid_calcVoiceAsync(ColloidVoice *voice) __attribute__((noinline));
 void Colloid_calcVoiceSyncBlock(ColloidVoice *voice, int16_t *buf, uint8_t size)
 	__attribute__((noinline));
 uint8_t Colloid_isQuiet(const ColloidVoice *voice);
+uint8_t Colloid_isSounding(const ColloidVoice *voice);
 void Colloid_setOscType(ColloidVoice *voice, uint8_t typ);
 
 #endif /* COLLOIDVOICE_H_ */

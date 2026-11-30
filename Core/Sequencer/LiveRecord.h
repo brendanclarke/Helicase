@@ -64,6 +64,27 @@ enum {
 };
 
 /*
+ * Sustain-mode key flags of a hit (S106 P4; plan §4.7, Q22).
+ *
+ * LIVEREC_KEY_NOTE      a note-mode key's note: a MIDI note in normal or layer
+ *                       mode, or a chromatic-keyboard single (both through
+ *                       midiNoteMode_noteOn()). Its release is the track's
+ *                       last note-mode key-up (midiNoteMode_noteOff()).
+ * LIVEREC_KEY_OVERLAY   an overlay gesture's held hit: a single, or a flam's
+ *                       main hit (buttonHandler_overlayReport()). Its release
+ *                       is the gesture's end (liveRec_rollRelease()).
+ * LIVEREC_KEY_SOUNDING  with NOTE: the slot is a Colloid whose note sounded
+ *                       (amp attack, decay or sustain) at the note-on, so a
+ *                       note inside an open hold records s-l (R2).
+ * 0: not a sustain-mode key (a roll hit, a flam grace, a paraphonic event).
+ * The flags only describe the key; whether a hold opens depends on the
+ * track's sustain mode in the recording Scene (liveRec_holdEligible()).
+ */
+#define LIVEREC_KEY_NOTE      0x01u
+#define LIVEREC_KEY_OVERLAY   0x02u
+#define LIVEREC_KEY_SOUNDING  0x04u
+
+/*
  * One trigger hit reported when it sounds (S081 §4.2; S083 Q6 age).
  *
  * Inputs: track 0..6, note, velocity, kind (LIVEREC_HIT_*), roll (the
@@ -81,6 +102,9 @@ enum {
  * own step on its own track (paraphonic sus / intervals / coa), written at
  * the hit's placement; kind LIVEREC_HIT_AUTO places them with no trigger.
  * Stack only (+15 B per record).
+ * S106 P4: keyFlags (LIVEREC_KEY_*) marks a sustain-mode key's hit; every
+ * constructor sets it (the overlay report by kind; MidiNoteModes with its
+ * memset and the note-mode flags). Stack only (+1 B).
  */
 typedef struct {
     uint8_t track;
@@ -96,6 +120,7 @@ typedef struct {
     uint8_t autoCount;    /* S096 P3: note-coupled automation entries (0..4) */
     uint16_t autoTarget[4];
     uint8_t autoValue[4];
+    uint8_t keyFlags;     /* S106 P4: LIVEREC_KEY_* (0 = not a sustain-mode key) */
 } liveRec_trigger_t;
 
 /* Lifecycle. */
@@ -128,6 +153,11 @@ void    liveRec_triggerIn(const liveRec_trigger_t *t);
 void    liveRec_rollRateChange(uint8_t track, uint8_t rollIndex,
                                uint8_t rhythm);
 void    liveRec_rollRelease(uint8_t track);
+/* S106 P4: a held gesture's release, for either source (LIVEREC_KEY_NOTE or
+** LIVEREC_KEY_OVERLAY) with its arrival age: ends the track's held roll
+** (overlay only) or a hold opened by that source, writing R1/R3 (plan §4.7).
+** liveRec_rollRelease(track) is the overlay form with age 0. */
+void    liveRec_gestureRelease(uint8_t track, uint8_t source, uint16_t ageUs);
 
 /* Automation (Menu now, MidiParser later). S081 P3 (G-1): a voice or FX
 ** Morph edit captures its value at the edit and that value is written, so a

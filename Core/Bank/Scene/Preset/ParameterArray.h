@@ -355,6 +355,23 @@ enum ParamEnums
 	 */
 	PAR_BPM_FINE,
 
+	/*
+	 * S106 P4: per-track sustain mode mirror (`sus`, Track, Sustain).
+	 *
+	 * What: off/on display/edit mirror of the active track's sustain mode in
+	 * the viewed Scene's Pattern region (1 = live notes held longer than a
+	 * step record as sus/s-l/rel, and a live single on a Colloid holds to its
+	 * key-up; S106 P4 plan §4.6). Why: the STEP track page's third screen edits
+	 * it. Appended after PAR_BPM_FINE so no established Global id is
+	 * renumbered; NUM_PARAMS stays 384. Inputs: pat_applyTrackSettingsToMenu().
+	 * Outputs: edits commit through menu_cellCommitValue() to
+	 * pat_setTrackSustain(); the bulk Global apply (menu_sendAllGlobals(), the
+	 * deferred apply walk) is a no-op for this id; settings.cfg has no key for
+	 * it. Affiliates: pat_scene_region_t.track_sustain_mode, SEQ_PAGE sub-page 3
+	 * cell 0 (MENU_SEQ_TRACK_SUS_SUBPAGE).
+	 */
+	PAR_TRACK_SUSTAIN,
+
 	NUM_PARAMS = 384,
 };
 
@@ -379,6 +396,9 @@ _Static_assert(PAR_PERF_VEL_RT < NUM_PARAMS,
 /* S104 P1: the appended Globals still fit the fixed flat array. */
 _Static_assert(PAR_BPM_FINE < NUM_PARAMS,
                "S104 P1 Globals must stay inside NUM_PARAMS");
+/* S106 P4: the sus mirror also consumes existing parameter_values[] capacity. */
+_Static_assert(PAR_TRACK_SUSTAIN < NUM_PARAMS,
+               "S106 P4 sus mirror must stay inside NUM_PARAMS");
 
 #include "stm32f4xx.h"
 

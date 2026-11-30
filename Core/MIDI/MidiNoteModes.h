@@ -69,14 +69,18 @@ uint8_t midiNoteMode_layerMask(uint8_t track, uint8_t sub);
 /*
  * Offer one resolved note-on / note-off. Inputs: track, channel, internal
  * note, sub (the place within a wide track's group), the MIDI note and
- * velocity, and the arrival age in us. Output: 1 when consumed (the caller
- * does not forward it). Accessors: midiNotes_handle(). Context: foreground.
+ * velocity, and the arrival age in us (S106 P4: the note-off has one too; 0
+ * when there is none). Output: 1 when consumed (the caller does not forward
+ * it). S106 P4: a normal or layer track's last note-off ends its sustain-mode
+ * hold (liveRec_gestureRelease()). Accessors: midiNotes_handle(), the Omni
+ * release-all (MidiNotes.c), the chromatic keyboard (buttonHandler.c).
+ * Context: foreground.
  */
 uint8_t midiNoteMode_noteOn(uint8_t track, uint8_t channel, uint8_t internal,
                             uint8_t sub, uint8_t midiNote, uint8_t vel,
                             uint16_t ageUs);
 uint8_t midiNoteMode_noteOff(uint8_t track, uint8_t channel,
-                             uint8_t internal, uint8_t sub);
+                             uint8_t internal, uint8_t sub, uint16_t ageUs);
 
 /*
  * A resetting trigger is about to restore a slot (P3f): a slot with held

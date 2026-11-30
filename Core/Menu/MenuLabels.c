@@ -41,8 +41,11 @@ const char shortNames[][4] = {
      */
     {"run"},
     /* S079 step-special compact labels: cdn/tim/rol/rtm/rfl (fix 2, P2);
-     * S099 P3: rfl is fil ("Step" "Fill"). */
-    {"cdn"},{"tim"},{"rol"},{"rtm"},{"fil"},
+     * S099 P3: rfl is fil ("Step" "Fill"). S106 P4 (D6, D7): rol is rlt (the
+     * roll / trigger special, "Step" "Roll/Trg") and fil is len (the step
+     * length, "Step" "% Length"); the identifiers are unchanged (Q18). The
+     * retired TEXT_ROLL_SPEED row shares SHORT_ROLL_RATE and has no cell. */
+    {"cdn"},{"tim"},{"rlt"},{"rtm"},{"len"},
     /* S080 E4/G10: BAR overlay, scene globals, and chain labels. The S080 F2
      * duplicate "pcr" was removed in S080 P2 (Defect 5); index 63 above is the
      * only pcr label. */
@@ -164,8 +167,9 @@ const char longNames[][10] = {
     /* S078 per-track run mode long name (S078 P4: renamed from PlayMode to
      * match the FX sequencer's RunMode). */
     {"RunMode"},
-    /* S079 step-special long names (fix 2: Conditin, % Delay; P2: Rhythm). */
-    {"Conditin"},{"% Delay"},{"RollRate"},{"Rhythm"},{"Fill"},
+    /* S079 step-special long names (fix 2: Conditin, % Delay; P2: Rhythm).
+     * S106 P4: Roll/Trg and % Length (were RollRate and Fill). */
+    {"Conditin"},{"% Delay"},{"Roll/Trg"},{"Rhythm"},{"% Length"},
     /* S080 E4/F4/G10: overlay, scene-global, and chain long names. */
     {"BtnStat<"},{"BtnNote<"},{"BtnStat>"},{"BtnNote>"},
     {"ChngDiv"},{"QueDiv"},{"QueActn"},

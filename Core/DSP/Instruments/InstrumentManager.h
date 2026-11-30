@@ -1200,6 +1200,14 @@ uint8_t instrumentManager_deltaOverlaySet(uint8_t slot, uint8_t local,
 /* The paraphonic hold (S096 P3 C3): on a Colloid slot, sus holds with the
 ** transport stopped while MIDI keys are down. Other types ignore it. */
 void instrumentManager_setMidiHold(uint8_t slot, uint8_t on);
+/* S106 P4: 1 when the track's slot is a Colloid whose amp envelope is in
+** attack, decay or sustain (sustain-mode recording's s-l test, the key hold's
+** legato). Main loop. Full contract in InstrumentManager.c. */
+uint8_t instrumentManager_colloidAmpSounding(uint8_t trigger_track);
+/* S106 P4: apply the slot's pending release request now, before a key hold's
+** trigger is queued (plan §5.9). Main loop only. Full contract in
+** InstrumentManager.c. */
+void instrumentManager_applyPendingRelease(uint8_t trigger_track);
 /*
  * Return the type that currently owns a slot's live tagged runtime member.
  *

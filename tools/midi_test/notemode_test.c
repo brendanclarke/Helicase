@@ -29,6 +29,17 @@ uint32_t host_now_us;
 static struct { uint8_t track; uint16_t target; uint8_t value; } qlog[128];
 static unsigned qn;
 static uint8_t holdSlot, holdOn;
+/* S106 P4: the amp-stage read and the gesture release recorder. */
+static uint8_t host_sounding;
+static unsigned release_calls;
+static uint8_t release_source, release_track;
+static uint16_t release_age;
+/* S106 P4: the key hold's calls and one shared order counter (NM-KEY6..8). */
+static uint8_t host_keyhold;
+static uint8_t last_flags;
+static unsigned order_no, begin_seq, ex_seq, end_seq, release_seq;
+static unsigned begin_calls, end_calls;
+static uint8_t begin_track, end_track;
 
 static unsigned failures;
 static unsigned normal_calls, layer_calls;
@@ -77,6 +88,51 @@ void liveRec_triggerIn(const liveRec_trigger_t *t)
 	last_lr = *t;
 }
 
+uint8_t instrumentManager_colloidAmpSounding(uint8_t trigger_track)
+{
+	(void)trigger_track;
+	return host_sounding;
+}
+
+void liveRec_gestureRelease(uint8_t track, uint8_t source, uint16_t ageUs)
+{
+	release_calls++;
+	release_track = track;
+	release_source = source;
+	release_age = ageUs;
+	release_seq = ++order_no;
+}
+
+void seq_triggerVoiceEx(uint8_t voiceNr, uint8_t vol, uint8_t note,
+                        uint8_t reset, uint8_t flags)
+{
+	(void)reset;
+	normal_calls++;
+	last_track = voiceNr;
+	last_internal = note;
+	last_vel = vol;
+	last_flags = flags;
+	ex_seq = ++order_no;
+}
+
+uint8_t seq_keyHoldFlags(uint8_t track) { (void)track; return host_keyhold; }
+void seq_keyHoldBegin(uint8_t track)
+{
+	begin_calls++;
+	begin_track = track;
+	begin_seq = ++order_no;
+}
+void seq_keyHoldEnd(uint8_t track)
+{
+	end_calls++;
+	end_track = track;
+	end_seq = ++order_no;
+}
+
+unsigned host_release_calls(void) { return release_calls; }
+uint8_t host_release_source(void) { return release_source; }
+uint16_t host_release_age(void) { return release_age; }
+
 uint8_t seq_queueForegroundAutomation(uint8_t track, uint16_t target,
                                       uint8_t value)
 {
@@ -111,6 +167,11 @@ static void reset_scene(void)
 	qn = 0u;
 	holdSlot = 0xFFu;
 	holdOn = 0xFFu;
+	host_keyhold = 0u;
+	last_flags = 0u;
+	order_no = begin_seq = ex_seq = end_seq = release_seq = 0u;
+	begin_calls = end_calls = 0u;
+	begin_track = end_track = 0xFFu;
 	midiNoteMode_init();
 	host_reset_calls();
 }
@@ -180,7 +241,7 @@ int main(void)
 	CHECK(layer_calls == 6u, "six layer tracks fire");
 
 	/* Note-offs are consumed (the overlay rule already ran). */
-	CHECK(midiNoteMode_noteOff(1u, 10u, 65u, 0u) == 1u, "note-off consumed");
+	CHECK(midiNoteMode_noteOff(1u, 10u, 65u, 0u, 0u) == 1u, "note-off consumed");
 
 	/* S096 P3 C3: the paraphonic Colloid. */
 	reset_scene();
@@ -237,7 +298,7 @@ int main(void)
 
 	/* release the fundamental: coa and every interval move to F' = 64 */
 	qn = 0u;
-	(void)midiNoteMode_noteOff(0u, 2u, 60u, 0u);
+	(void)midiNoteMode_noteOff(0u, 2u, 60u, 0u, 0u);
 	/* S103 P6: the hand-over's writes wait for the release hold */
 	CHECK(qn == 0u, "NM-HOLD: the fundamental's writes wait");
 	host_now_us += 51000u;
@@ -265,7 +326,7 @@ int main(void)
 
 	/* a non-fundamental release returns its group to the patch value */
 	qn = 0u;
-	(void)midiNoteMode_noteOff(0u, 2u, 71u, 0u);
+	(void)midiNoteMode_noteOff(0u, 2u, 71u, 0u, 0u);
 	CHECK(qn == 0u, "NM-HOLD: an owner's restore waits");
 	host_now_us += 51000u;
 	midiNoteMode_service();
@@ -274,9 +335,9 @@ int main(void)
 
 	/* all keys up: sus off, the hold cleared, the group freed */
 	qn = 0u;
-	(void)midiNoteMode_noteOff(0u, 2u, 64u, 0u);
-	(void)midiNoteMode_noteOff(0u, 2u, 67u, 0u);
-	(void)midiNoteMode_noteOff(0u, 2u, 74u, 0u);
+	(void)midiNoteMode_noteOff(0u, 2u, 64u, 0u, 0u);
+	(void)midiNoteMode_noteOff(0u, 2u, 67u, 0u, 0u);
+	(void)midiNoteMode_noteOff(0u, 2u, 74u, 0u, 0u);
 	CHECK(qlog[qn - 1u].target == instrumentParam_make(0u, COL_IDX_SUSTAIN) &&
 	      qlog[qn - 1u].value == 0u && holdOn == 0u, "all keys up: sus off");
 	/* NM-HOLD1 (S103 P6): the chord was released inside the hold: only
@@ -293,7 +354,7 @@ int main(void)
 	(void)midiNoteMode_noteOn(0u, 2u, 64u, 0u, 52u, 90u, 0u);   /* in1 */
 	(void)midiNoteMode_noteOn(0u, 2u, 67u, 0u, 55u, 90u, 0u);   /* in2 */
 	qn = 0u;
-	(void)midiNoteMode_noteOff(0u, 2u, 60u, 0u);
+	(void)midiNoteMode_noteOff(0u, 2u, 60u, 0u, 0u);
 	host_now_us += 51000u;   /* S103 P6: after the release hold */
 	midiNoteMode_service();
 	{
@@ -309,8 +370,8 @@ int main(void)
 		      "F''s old interval group returns to the patch");
 	}
 	/* leave this group */
-	(void)midiNoteMode_noteOff(0u, 2u, 64u, 0u);
-	(void)midiNoteMode_noteOff(0u, 2u, 67u, 0u);
+	(void)midiNoteMode_noteOff(0u, 2u, 64u, 0u, 0u);
+	(void)midiNoteMode_noteOff(0u, 2u, 67u, 0u, 0u);
 
 	/* revalidation: a type change drops the group and clears the hold */
 	host_reset_calls();
@@ -388,7 +449,7 @@ int main(void)
 
 	/* NM-HOLD2: an owner's release waits 50 ms, then restores once */
 	HOLD_SETUP();
-	(void)midiNoteMode_noteOff(0u, 2u, 64u, 0u);
+	(void)midiNoteMode_noteOff(0u, 2u, 64u, 0u, 0u);
 	host_now_us += 49000u;
 	midiNoteMode_service();
 	CHECK(qn == 0u, "NM-HOLD2: nothing before 50 ms");
@@ -403,7 +464,7 @@ int main(void)
 
 	/* NM-HOLD3: the fundamental's hand-over, deferred, same values */
 	HOLD_SETUP();
-	(void)midiNoteMode_noteOff(0u, 2u, 60u, 0u);
+	(void)midiNoteMode_noteOff(0u, 2u, 60u, 0u, 0u);
 	host_now_us += 51000u;
 	midiNoteMode_service();
 	CHECK(qn == 3u && Q_IS(0, COL_IDX_COARSE, 52u) &&
@@ -412,7 +473,7 @@ int main(void)
 
 	/* NM-HOLD4: a key pressed inside the hold flushes first, then lands */
 	HOLD_SETUP();
-	(void)midiNoteMode_noteOff(0u, 2u, 64u, 0u);
+	(void)midiNoteMode_noteOff(0u, 2u, 64u, 0u, 0u);
 	host_now_us += 20000u;
 	(void)midiNoteMode_noteOn(0u, 2u, 69u, 0u, 57u, 100u, 0u);
 	CHECK(qn == 2u && Q_IS(0, COL_IDX_INTERVAL_1, 63u) &&
@@ -424,12 +485,12 @@ int main(void)
 
 	/* NM-HOLD5: a Pattern trigger and a Scene change flush first */
 	HOLD_SETUP();
-	(void)midiNoteMode_noteOff(0u, 2u, 67u, 0u);
+	(void)midiNoteMode_noteOff(0u, 2u, 67u, 0u, 0u);
 	midiNoteMode_prepareTrigger(0u);
 	CHECK(qn >= 1u && Q_IS(0, COL_IDX_INTERVAL_1 + 1u, 63u),
 	      "NM-HOLD5: a Pattern trigger writes the pending restore first");
 	HOLD_SETUP();
-	(void)midiNoteMode_noteOff(0u, 2u, 64u, 0u);
+	(void)midiNoteMode_noteOff(0u, 2u, 64u, 0u, 0u);
 	host_epoch++;
 	midiNoteMode_service();
 	CHECK(qn >= 1u && Q_IS(0, COL_IDX_INTERVAL_1, 63u),
@@ -438,7 +499,7 @@ int main(void)
 	/* NM-HOLD6: the TIM2 wrap */
 	HOLD_SETUP();
 	host_now_us = 0xFFFFFFFFu - 10000u;
-	(void)midiNoteMode_noteOff(0u, 2u, 64u, 0u);
+	(void)midiNoteMode_noteOff(0u, 2u, 64u, 0u, 0u);
 	host_now_us += 40000u;   /* wraps past 0 */
 	midiNoteMode_service();
 	CHECK(qn == 0u, "NM-HOLD6: 40 ms across the wrap is still held");
@@ -449,9 +510,9 @@ int main(void)
 
 	/* NM-HOLD7: each release restarts the hold; both then go out together */
 	HOLD_SETUP();
-	(void)midiNoteMode_noteOff(0u, 2u, 64u, 0u);
+	(void)midiNoteMode_noteOff(0u, 2u, 64u, 0u, 0u);
 	host_now_us += 30000u;
-	(void)midiNoteMode_noteOff(0u, 2u, 67u, 0u);
+	(void)midiNoteMode_noteOff(0u, 2u, 67u, 0u, 0u);
 	host_now_us += 30000u;
 	midiNoteMode_service();
 	CHECK(qn == 0u, "NM-HOLD7: 30 ms after the latest release is still held");
@@ -496,7 +557,7 @@ int main(void)
 			unsigned susOff = 0u;
 
 			qn = 0u;
-			(void)midiNoteMode_noteOff(0u, 2u, order[k], 0u);
+			(void)midiNoteMode_noteOff(0u, 2u, order[k], 0u, 0u);
 			for (i = 0u; i < qn; i++)
 				if (qlog[i].target == instrumentParam_make(0u, COL_IDX_SUSTAIN) &&
 				    qlog[i].value == 0u)
@@ -511,6 +572,117 @@ int main(void)
 		      "128 keys: the last key releases once and clears the hold");
 		(void)midiNoteMode_noteOn(0u, 2u, 60u, 0u, 60u, 100u, 0u);
 		CHECK(normal_calls == 2u, "128 keys: the freed group triggers again");
+	}
+
+	/* S106 P4: the held-key count and the sustain-mode release entry
+	 * (NM-KEY1..5). */
+	{
+		uint8_t firstFlags;
+
+		/* NM-KEY1: two note-ons, the stage read on the second. */
+		reset_scene();
+		host_slot_type[0][2] = INSTRUMENT_TYPE_COL;
+		host_sounding = 0u;
+		(void)midiNoteMode_noteOn(2u, 10u, 64u, 0u, 64u, 77u, 0u);
+		firstFlags = last_lr.keyFlags;
+		host_sounding = 1u;
+		(void)midiNoteMode_noteOn(2u, 10u, 67u, 0u, 67u, 77u, 0u);
+		CHECK((firstFlags & LIVEREC_KEY_NOTE) != 0u &&
+		      (firstFlags & LIVEREC_KEY_SOUNDING) == 0u,
+		      "NM-KEY1: the first key is a note, silent at the read");
+		CHECK((last_lr.keyFlags & LIVEREC_KEY_NOTE) != 0u &&
+		      (last_lr.keyFlags & LIVEREC_KEY_SOUNDING) != 0u,
+		      "NM-KEY1: a sounding Colloid marks the second key");
+
+		/* NM-KEY2: only the last key-up releases, with its age. */
+		release_calls = 0u;
+		(void)midiNoteMode_noteOff(2u, 10u, 64u, 0u, 0u);
+		CHECK(release_calls == 0u, "NM-KEY2: the first key-up releases nothing");
+		(void)midiNoteMode_noteOff(2u, 10u, 67u, 0u, 300u);
+		CHECK(release_calls == 1u && release_track == 2u &&
+		      release_source == LIVEREC_KEY_NOTE && release_age == 300u,
+		      "NM-KEY2: the last key-up releases once with its age");
+
+		/* NM-KEY3: a stray note-off clamps at 0. */
+		release_calls = 0u;
+		(void)midiNoteMode_noteOff(2u, 10u, 60u, 0u, 0u);
+		CHECK(release_calls == 0u, "NM-KEY3: a stray note-off writes nothing");
+		(void)midiNoteMode_noteOn(2u, 10u, 60u, 0u, 60u, 77u, 0u);
+		(void)midiNoteMode_noteOff(2u, 10u, 60u, 0u, 0u);
+		CHECK(release_calls == 1u, "NM-KEY3: a new key pair releases once");
+
+		/* NM-KEY4: a Tetrakt layer note is a note key with no SOUNDING. */
+		reset_scene();
+		host_slot_type[0][1] = INSTRUMENT_TYPE_TKT;
+		host_sounding = 1u;
+		release_calls = 0u;
+		(void)midiNoteMode_noteOn(1u, 10u, 65u, 1u, 61u, 90u, 0u);
+		CHECK(last_lr.keyFlags == LIVEREC_KEY_NOTE,
+		      "NM-KEY4: a layer note has no SOUNDING flag");
+		(void)midiNoteMode_noteOff(1u, 10u, 65u, 1u, 0u);
+		CHECK(release_calls == 1u, "NM-KEY4: the layer track releases once");
+
+		/* NM-KEY5: paraphonic mode reports no key and no release. */
+		reset_scene();
+		host_slot_type[0][0] = INSTRUMENT_TYPE_COL;
+		host_track_channel[0][0] = 2u;
+		host_sounding = 1u;
+		release_calls = 0u;
+		host_reset_calls();
+		(void)midiNoteMode_noteOn(0u, 2u, 60u, 0u, 48u, 100u, 0u);
+		CHECK(last_lr.keyFlags == 0u, "NM-KEY5: PARA reports no key flags");
+		(void)midiNoteMode_noteOff(0u, 2u, 60u, 0u, 0u);
+		CHECK(release_calls == 0u, "NM-KEY5: PARA releases nothing");
+	}
+
+	/* S106 P4: the key hold (NM-KEY6..8). */
+	{
+		/* NM-KEY6: begin before the trigger; a second key is legato. */
+		reset_scene();
+		host_slot_type[0][2] = INSTRUMENT_TYPE_COL;
+		host_keyhold = SEQ_TRIG_HOLD;
+		host_sounding = 0u;
+		(void)midiNoteMode_noteOn(2u, 10u, 60u, 0u, 60u, 90u, 0u);
+		CHECK(begin_calls == 1u && begin_track == 2u && begin_seq != 0u &&
+		      begin_seq < ex_seq, "NM-KEY6: begin before the trigger");
+		CHECK(last_flags == SEQ_TRIG_HOLD, "NM-KEY6: the first key holds");
+		host_sounding = 1u;
+		(void)midiNoteMode_noteOn(2u, 10u, 64u, 0u, 64u, 90u, 0u);
+		CHECK(last_flags == (SEQ_TRIG_HOLD | SEQ_TRIG_LEGATO),
+		      "NM-KEY6: an overlapping sounding key is legato");
+		reset_scene();
+		host_slot_type[0][2] = INSTRUMENT_TYPE_COL;
+		host_keyhold = SEQ_TRIG_HOLD;
+		host_sounding = 0u;
+		(void)midiNoteMode_noteOn(2u, 10u, 65u, 0u, 65u, 90u, 0u);
+		CHECK(last_flags == SEQ_TRIG_HOLD,
+		      "NM-KEY6: an overlapping silent key is not legato");
+
+		/* NM-KEY7: the last key-up ends the hold before the release write. */
+		reset_scene();
+		host_slot_type[0][2] = INSTRUMENT_TYPE_COL;
+		host_keyhold = SEQ_TRIG_HOLD;
+		host_sounding = 0u;
+		(void)midiNoteMode_noteOn(2u, 10u, 60u, 0u, 60u, 90u, 0u);
+		(void)midiNoteMode_noteOn(2u, 10u, 64u, 0u, 64u, 90u, 0u);
+		end_calls = 0u; release_calls = 0u; end_seq = release_seq = 0u;
+		(void)midiNoteMode_noteOff(2u, 10u, 60u, 0u, 0u);
+		CHECK(end_calls == 0u && release_calls == 0u,
+		      "NM-KEY7: the first key-up ends nothing");
+		(void)midiNoteMode_noteOff(2u, 10u, 64u, 0u, 0u);
+		CHECK(end_calls == 1u && end_track == 2u && release_calls == 1u &&
+		      end_seq != 0u && end_seq < release_seq,
+		      "NM-KEY7: the last key-up ends the hold first");
+
+		/* NM-KEY8: sustain mode off changes nothing. */
+		reset_scene();
+		host_slot_type[0][2] = INSTRUMENT_TYPE_COL;
+		host_keyhold = 0u;
+		(void)midiNoteMode_noteOn(2u, 10u, 60u, 0u, 60u, 90u, 0u);
+		CHECK(last_flags == 0u && begin_calls == 0u,
+		      "NM-KEY8: no hold flag, no begin");
+		(void)midiNoteMode_noteOff(2u, 10u, 60u, 0u, 0u);
+		CHECK(end_calls == 0u, "NM-KEY8: no hold end");
 	}
 
 	printf("%s (%u failures)\n", failures ? "FAIL" : "PASS", failures);

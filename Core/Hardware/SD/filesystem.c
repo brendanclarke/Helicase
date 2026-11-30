@@ -3463,6 +3463,66 @@ static void filesystem_patternBuildHeader(uint8_t *header,
         /* S081 P2: byte 5 stores the automation ramp mode (1 = on). */
         header[base + 5u] =
             (uint8_t)((region->track_auto_smooth >> track) & 1u);
+        /* S106 P4: byte 6 stores the sustain mode (1 = on). The byte was
+         * reserved and written as zero, so older files read "off" and the
+         * PAT4 version stays 2. */
+        header[base + 6u] =
+            (uint8_t)((region->track_sustain_mode >> track) & 1u);
+    }
+}
+
+/*
+ * Apply a v4 Pattern header's globals and track headers to a region (S106
+ * P4; plan §5.6).
+ *
+ * What:       bytes 32/33 -> pattern_change_bar / pattern_next; for each
+ *             track t, the 16-byte track header at 48 + 16 t: byte 0 length,
+ *             1 scale, 2 shuffle, 3 play mode, 4 the looper exclusion (bit t of
+ *             track_loop_exclude), 5 the automation ramp mode (bit t of
+ *             track_auto_smooth), 6 the sustain mode (bit t of
+ *             track_sustain_mode). Any nonzero byte 4/5/6 sets the bit; 0
+ *             (every file written before the byte existed) reads loopable /
+ *             ramps off / sustain off. The three masks are cleared first.
+ *             Bytes 7..15 stay reserved.
+ * Why:        the three readers (a Pattern Load's phase 47, the Scene/Bank
+ *             Pattern stream's phase 8, the AutoSave boot read) repeated this
+ *             loop line for line; one decode keeps them equal, shrinks
+ *             filesystem.c, and is what the host test checks against
+ *             filesystem_patternBuildHeader() (the same byte map).
+ * Inputs:     region (not NULL: the callers check it); header: the file's
+ *             first PATTERN_FILE_HEADER_BYTES bytes (staging_buf).
+ * Outputs:    the region's Pattern globals and per-track settings; the
+ *             payload (address, bitmap, pool) is read by the callers.
+ * Affiliates: filesystem_patternBuildHeader(), pat_scene_region_t.
+ */
+static void filesystem_patternApplyTrackHeader(pat_scene_region_t *region,
+                                                const uint8_t *header)
+{
+    uint8_t track;
+
+    region->pattern_change_bar = header[32];
+    region->pattern_next = header[33];
+    region->track_loop_exclude = 0u;
+    region->track_auto_smooth = 0u;
+    region->track_sustain_mode = 0u;
+    for (track = 0u; track < NUM_TRACKS; track++) {
+        const uint16_t base = (uint16_t)(48u +
+            track * PATTERN_FILE_TRACK_HEADER_BYTES);
+
+        region->track_length[track] = header[base];
+        region->track_scale[track] = header[base + 1u];
+        region->track_shuffle[track] = header[base + 2u];
+        /* S078 §4.5: byte 3 = play mode (old files zero-filled -> fwd). */
+        region->track_play_mode[track] = header[base + 3u];
+        /* S080 P2 Defect 8a: byte 4 = looper exclusion (old files 0). */
+        if (header[base + 4u] != 0u)
+            region->track_loop_exclude |= (uint8_t)(1u << track);
+        /* S081 P2: byte 5 = automation ramp mode (old files 0). */
+        if (header[base + 5u] != 0u)
+            region->track_auto_smooth |= (uint8_t)(1u << track);
+        /* S106 P4: byte 6 = sustain mode (old files 0 = off). */
+        if (header[base + 6u] != 0u)
+            region->track_sustain_mode |= (uint8_t)(1u << track);
     }
 }
 
@@ -14340,26 +14400,8 @@ static void filesystem_loadSceneDirectory_tick(void)
             return;
         }
         if (op_item_offset >= extension_bytes) {
-            uint8_t track;
-            region->pattern_change_bar = staging_buf[32];
-            region->pattern_next = staging_buf[33];
-            region->track_loop_exclude = 0u;
-            region->track_auto_smooth = 0u;
-            for (track = 0u; track < NUM_TRACKS; track++) {
-                uint16_t base = (uint16_t)(48u +
-                    track * PATTERN_FILE_TRACK_HEADER_BYTES);
-                region->track_length[track] = staging_buf[base];
-                region->track_scale[track] = staging_buf[base + 1u];
-                region->track_shuffle[track] = staging_buf[base + 2u];
-                /* S078 §4.5: old files are zero-filled here -> fwd. */
-                region->track_play_mode[track] = staging_buf[base + 3u];
-                /* S080 P2 Defect 8a: byte 4 = looper exclusion (old files 0). */
-                if (staging_buf[base + 4u] != 0u)
-                    region->track_loop_exclude |= (uint8_t)(1u << track);
-                /* S081 P2: byte 5 = automation ramp mode (files read 0). */
-                if (staging_buf[base + 5u] != 0u)
-                    region->track_auto_smooth |= (uint8_t)(1u << track);
-            }
+            /* S106 P4: the shared decode (byte 6 = sustain mode). */
+            filesystem_patternApplyTrackHeader(region, staging_buf);
             op_stream_index = 0u;
             op_phase = 48u;
             return;
@@ -16578,28 +16620,10 @@ static void filesystem_loadPattern_tick(void)
                                         PATTERN_FILE_FIXED_HEADER_BYTES);
         uint32_t n;
         if (op_item_offset >= extension) {
-            uint8_t track;
             pat_scene_region_t *region = pat_sceneRegionMut(op_pattern_scene);
             if (!region) { op_close_status = FS_STATUS_ERROR; op_phase = 13u; return; }
-            region->pattern_change_bar = staging_buf[32u];
-            region->pattern_next = staging_buf[33u];
-            region->track_loop_exclude = 0u;
-            region->track_auto_smooth = 0u;
-            for (track = 0u; track < NUM_TRACKS; track++) {
-                uint16_t base = (uint16_t)(48u +
-                    track * PATTERN_FILE_TRACK_HEADER_BYTES);
-                region->track_length[track] = staging_buf[base];
-                region->track_scale[track] = staging_buf[base + 1u];
-                region->track_shuffle[track] = staging_buf[base + 2u];
-                /* S078 §4.5: root Pattern Load play mode. */
-                region->track_play_mode[track] = staging_buf[base + 3u];
-                /* S080 P2 Defect 8a: byte 4 = looper exclusion (old files 0). */
-                if (staging_buf[base + 4u] != 0u)
-                    region->track_loop_exclude |= (uint8_t)(1u << track);
-                /* S081 P2: byte 5 = automation ramp mode (files read 0). */
-                if (staging_buf[base + 5u] != 0u)
-                    region->track_auto_smooth |= (uint8_t)(1u << track);
-            }
+            /* S106 P4: the shared decode (byte 6 = sustain mode). */
+            filesystem_patternApplyTrackHeader(region, staging_buf);
             op_stream_index = 0u; op_phase = 9u; return;
         }
         n = afatfs_fread(op_file, staging_buf + PATTERN_FILE_FIXED_HEADER_BYTES +
@@ -32557,7 +32581,6 @@ static uint8_t filesystem_bootReaderReadPatternFile(const char *file_name,
     uint32_t stored_crc;
     uint32_t crc;
     uint32_t pool_bytes;
-    uint8_t track;
     uint8_t ok = 0u;
 
     if (!file_name || scene_index >= SCENE_COUNT)
@@ -32590,25 +32613,8 @@ static uint8_t filesystem_bootReaderReadPatternFile(const char *file_name,
             crc, PATTERN_FILE_FIXED_HEADER_BYTES,
             staging_buf + PATTERN_FILE_FIXED_HEADER_BYTES, extension);
     }
-    region->pattern_change_bar = staging_buf[32u];
-    region->pattern_next = staging_buf[33u];
-    region->track_loop_exclude = 0u;
-    region->track_auto_smooth = 0u;
-    for (track = 0u; track < NUM_TRACKS; track++) {
-        uint16_t base = (uint16_t)(48u +
-            track * PATTERN_FILE_TRACK_HEADER_BYTES);
-        region->track_length[track] = staging_buf[base];
-        region->track_scale[track] = staging_buf[base + 1u];
-        region->track_shuffle[track] = staging_buf[base + 2u];
-        /* S078 §4.5: AutoSave Pattern boot play mode. */
-        region->track_play_mode[track] = staging_buf[base + 3u];
-        /* S080 P2 Defect 8a: byte 4 = looper exclusion (old files 0). */
-        if (staging_buf[base + 4u] != 0u)
-            region->track_loop_exclude |= (uint8_t)(1u << track);
-        /* S081 P2: byte 5 = automation ramp mode (files read 0). */
-        if (staging_buf[base + 5u] != 0u)
-            region->track_auto_smooth |= (uint8_t)(1u << track);
-    }
+    /* S106 P4: the shared decode (byte 6 = sustain mode). */
+    filesystem_patternApplyTrackHeader(region, staging_buf);
     if (filesystem_blockRead(file, (uint8_t *)region->address,
                              PATTERN_FILE_ADDRESS_BYTES) !=
         PATTERN_FILE_ADDRESS_BYTES) {

@@ -3545,12 +3545,14 @@ static uint16_t preset_backgroundTrackChunks(uint8_t src_scene, uint8_t track)
  *  - morph_interpolation[]: derived, see preset_instrumentImageMatches().
  * The track-7 decay fields are per-layer arrays since S104 P1, compared and
  * copied whole.
+ * S106 P4: track_sustain_mode is a per-track bit like lop and rmp: a track
+ * whose sustain mode differs is not identical, and the track copy carries it.
  * Affiliates: the copy and match functions below.
  */
 #define PRESET_TRACK_REGION_FIELDS(X) \
     X(track_length) X(track_scale) X(track_shuffle) X(track_play_mode)
 #define PRESET_TRACK_REGION_BITS(X) \
-    X(track_loop_exclude) X(track_auto_smooth)
+    X(track_loop_exclude) X(track_auto_smooth) X(track_sustain_mode)
 #define PRESET_TRACK_SETTINGS_FIELDS(X) \
     X(midi_channel) X(midi_note) \
     X(track_morph_length) X(track_morph_scale) X(track_morph_shuffle)
@@ -3569,7 +3571,7 @@ _Static_assert(sizeof(kit_settings_t) == 8u,
                "field lists (presetManager.c), then update 8");
 _Static_assert(sizeof(pat_scene_region_t) ==
                (PAT_STEPS_PER_SCENE * 2u) + (PAT_STACK_SIZE * 32u) +
-               512u + 32u,
+               512u + 33u,
                "pat_scene_region_t changed: classify the new field in the "
                "S098 field lists (presetManager.c)");
 

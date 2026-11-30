@@ -183,6 +183,8 @@ static uint8_t seq_rollLastRhythm[NUM_TRACKS];
 static uint8_t seq_rollLastFill[NUM_TRACKS];
 static uint8_t seq_rollStepNote[NUM_TRACKS];
 static uint16_t seq_lenWindow[NUM_TRACKS];
+/* S106 P4: the step-hold mask the window end clears (sequencer.c). */
+static volatile uint8_t seq_susHoldMask;
 static uint8_t seq_effectiveTrackScale[NUM_TRACKS];
 #define SEQ_ROLL_RUN 0x01u
 
@@ -345,6 +347,13 @@ static void test_len(void)
 	expect(len_releases == 1u && len_releaseTrack == 0u && len_releaseBrk == 0u,
 	       "SQ-LEN: one unbroken release request at the window's end");
 	expect(seq_lenWindow[0] == 0u, "SQ-LEN: the window closes");
+
+	/* S106 P4: a window end also clears the track's step-hold bit */
+	seq_susHoldMask = 0x01u;
+	seq_lenStart(0u, 50u);
+	for (i = 0u; i < 12u; i++)
+		seq_processRollTicks();
+	expect(seq_susHoldMask == 0u, "SQ-LEN: a window end clears the step-hold bit");
 
 	/* a following trigger replaces the window */
 	seq_lenStart(0u, 25u);

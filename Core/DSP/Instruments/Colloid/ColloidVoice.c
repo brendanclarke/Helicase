@@ -1261,6 +1261,26 @@ void Colloid_triggerVoice(ColloidVoice *voice, const uint8_t source_slot,
 {
 	/* the velocity as the modulation system's 0..1 value (Drum: vol/127.f) */
 	const float vel = (float)velocity * (1.0f / 127.0f);
+	/*
+	 * S106 P4: a legato trigger (plan §5.3, S106 P4 SD3).
+	 *
+	 * What:       COL_TRIG_LEGATO in `first` (an rlt leg / s-l step, or a key
+	 *             hold's overlapping note) over a note that still sounds
+	 *             (Colloid_isSounding(): amp attack, decay or sustain) keeps
+	 *             the three envelope stages, the per-oscillator draws and the
+	 *             oscillator starts (the wavetable frame latch, the wts rejoin,
+	 *             the pwm width placement). The note glides to its new pitch
+	 *             through slw; the velocity, the LFO retrigger and the gate are
+	 *             applied as for any trigger.
+	 * Why:        re-drawing on a sounding note steps it between wavetable
+	 *             frames (against C-D4) and snaps its pwm widths: audible
+	 *             jumps (Q25). Over a silent or releasing voice a legato
+	 *             trigger restarts normally, so a leg step after silence plays
+	 *             (SD3); the same "sounding" test decides s-l in sustain-mode
+	 *             recording.
+	 */
+	const uint8_t legato = (uint8_t)((first & COL_TRIG_LEGATO) != 0u &&
+	                                 Colloid_isSounding(voice));
 	uint32_t i;
 	uint32_t rng;
 
@@ -1270,17 +1290,19 @@ void Colloid_triggerVoice(ColloidVoice *voice, const uint8_t source_slot,
 	instrumentManager_applyVelocityModulationTarget(source_slot, vel);
 
 	/*
-	 * S095 P3 F3: no legato and no glide mode. The note becomes every
-	 * oscillator's new target and the slew carries them there (slw); the
-	 * voice's first note after init lands at once (pitchJump 1 -> 2: the next
-	 * block jumps, then the flag clears).
+	 * S095 P3 F3: no glide mode. The note becomes every oscillator's new
+	 * target and the slew carries them there (slw); the voice's first note
+	 * after init lands at once (pitchJump 1 -> 2: the next block jumps, then
+	 * the flag clears). S106 P4: legato is the rlt leg / s-l trigger above.
 	 */
 	voice->note = note;
 	if (voice->pitchJump)
 		voice->pitchJump = 2u;
-	/* both attacks restart from their current levels */
-	voice->ampEg.stage = COL_EG_ATTACK;
-	voice->fltEg.stage = COL_EG_ATTACK;
+	/* both attacks restart from their current levels (not on a legato note) */
+	if (!legato) {
+		voice->ampEg.stage = COL_EG_ATTACK;
+		voice->fltEg.stage = COL_EG_ATTACK;
+	}
 	/*
 	 * S096 P3 C1: the gate.
 	 *
@@ -1292,14 +1314,19 @@ void Colloid_triggerVoice(ColloidVoice *voice, const uint8_t source_slot,
 	 *             changeArm (a step that triggers after a Scene change
 	 *             continues the voice as a new note). The three envelopes
 	 *             restart their attack from their current levels (rule 5).
-	 * Inputs:     stepSamples 1..5,292,960 (seq_trackStepSamples()), first.
+	 *             S106 P4: the reset flag is bit 0 (COL_TRIG_FIRST); a hold
+	 *             passes stepSamples 0x7FFFFFFF (the open gate).
+	 * Inputs:     stepSamples 1..5,292,960 (seq_trackStepSamples()) or
+	 *             0x7FFFFFFF, first.
 	 * Accessors:  instrumentManager_triggerTrack() (the single trigger
 	 *             funnel: sequencer, MIDI, live and preview).
 	 */
-	if (first)
+	if ((first & COL_TRIG_FIRST) != 0u)
 		voice->gateLeft = (int32_t)((stepSamples > 0x7FFFFFFFu) ? 0x7FFFFFFFu : stepSamples);
 	voice->susBreak = 0u;
 	voice->changeArm = 0u;            /* a trigger in the new Scene continues */
+	if (legato)
+		return;   /* S106 P4: the stages, draws, frames and widths stay */
 	voice->pitchEg.stage = COL_EG_ATTACK;   /* with the amp and filter (P3b) */
 	/* one hardware read per trigger, salted with a free-running phase (it
 	 * differs at every trigger), then one generator value per oscillator:
@@ -2238,6 +2265,24 @@ void Colloid_calcVoiceSyncBlock(ColloidVoice *voice, int16_t *buf, uint8_t size)
 uint8_t Colloid_isQuiet(const ColloidVoice *voice)
 {
 	return (uint8_t)(voice->ampEg.stage == COL_EG_IDLE);
+}
+
+/*
+ * Is the note sounding? (S106 P4; plan §4.7 R2, §5.3.)
+ *
+ * What:       1 while the amp envelope is in attack, decay or sustain (an open
+ *             gate, or a held sus); 0 when idle or releasing.
+ * Why:        the one definition of "the note sounds" for the legato rule
+ *             (Colloid_triggerVoice(): legato only over a sounding note, SD3)
+ *             and for sustain-mode recording, which records s-l only when the
+ *             track's note still sounds at the next note-on
+ *             (instrumentManager_colloidAmpSounding()).
+ * Context:    main loop / render context; one byte read.
+ */
+uint8_t Colloid_isSounding(const ColloidVoice *voice)
+{
+	return (uint8_t)(voice->ampEg.stage >= COL_EG_ATTACK &&
+	                 voice->ampEg.stage <= COL_EG_SUSTAIN);
 }
 
 /*

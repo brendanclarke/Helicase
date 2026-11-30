@@ -688,6 +688,9 @@ static uint8_t seq_rollStepNote[NUM_TRACKS];
  *             next trigger, cleared at the four roll reset sites
  *             (seq_rollClearTrack()). When it reaches 0 seq_processRollTicks()
  *             calls instrumentManager_requestGateRelease(t, 0).
+ *             S106 P4: a rel step's release window (seq_relStart()) uses the
+ *             same counter; any window end also clears the track's
+ *             seq_susHoldMask bit.
  *   Why:      the length special now also ends a plain step's note (plan §2,
  *             decided Q2: only a Colloid acts on it). 0 = no window.
  *   Results:  1/16 (24 ticks, Q8.8 6144) at fill 50: (6144 x 50 + 12800) /
@@ -708,10 +711,71 @@ static uint8_t seq_rollStepNote[NUM_TRACKS];
  * Context:    seq_lenWindow and seq_changePendingMask TIM3 only; the two
  *             published masks are OR-ed under PRIMASK by any context and
  *             taken under PRIMASK by the foreground.
+ *             S106 P4: seq_keyHoldBegin() also clears a track's
+ *             seq_lenWindow from the foreground (one 16-bit store, atomic
+ *             against the countdown, which runs entirely inside TIM3).
  * Affiliates: seq_lenStart(), seq_processRollTicks(), seq_markTrackChange(),
  *             seq_takeChangeMasks(), voiceControl_processPending().
  */
 static uint16_t seq_lenWindow[NUM_TRACKS];
+/*
+ * The step-hold mask (S106 P4; plan §5.5, RAM row H).
+ *
+ * What:       bit t set while track t's sounding note was opened by a sus or
+ *             s-l step trigger (on time or deferred): its Colloid gate is open
+ *             and nothing but a release ends it. Set by seq_firePlainStep()
+ *             (TIM3); cleared by any other first trigger of the track
+ *             (seq_triggerVoiceEx() with reset 1), by any end of its release
+ *             window (seq_processRollTicks()), by mute (seq_setMute()), by
+ *             transport stop (seq_susHoldReleaseAll()) and by once-stop
+ *             (seq_susHoldEnd()).
+ * Why:        transport stop and once-stop released nothing before S106 P4
+ *             (plan §2.6): an open gate would hold for 13.5 hours. Stop and
+ *             once-stop release only the tracks in this mask, so a normal note
+ *             keeps today's stop (plan R7). It is not cleared at a Scene or
+ *             track change (SD1): the new Scene's first step either triggers
+ *             (rewriting the bit) or Colloid_changeDecide() releases the note,
+ *             and a bit left set then releases a gate that is already closed.
+ *             Key holds (Q12) are not in it (C6): their trigger clears the bit,
+ *             and their release is their key-up.
+ * Tracks 6/7: the bit is per track; both play slot 5, so a bit left set on
+ *             one after the other retriggered the slot only sends a redundant
+ *             release (plan R3).
+ * RAM:        1 B SRAM1 .bss.
+ * Context:    TIM3 sets and clears with plain stores (it is the highest-
+ *             priority writer); every foreground or other-context write holds
+ *             PRIMASK (seq_susHoldClear(), seq_susHoldReleaseAll()).
+ * Affiliates: seq_firePlainStep(), seq_triggerVoiceEx(), seq_susHoldClear(),
+ *             seq_susHoldEnd(), seq_susHoldReleaseAll(), seq_processRollTicks().
+ */
+static volatile uint8_t seq_susHoldMask;
+/*
+ * The key-ownership mask (S106 P5 revisions F1, §3.2: P4-6).
+ *
+ * What:       bit t set while track t's sounding note was started by a live
+ *             key gesture that has not ended: a first trigger carrying
+ *             SEQ_TRIG_KEY (a key hold's note from MIDI, the chromatic
+ *             keyboard or an overlay single / flam main; an overlay roll's
+ *             first hit in sustain mode) sets it at its enqueue in
+ *             seq_triggerVoiceEx(). Any other first trigger of the track
+ *             clears it (a stored step, a deferred fire, a roll's first hit
+ *             without the flag, another live note, a preview), and so do mute
+ *             and seq_keyHoldEnd() itself.
+ * Why:        the key-up of a key hold sends a release (seq_keyHoldEnd()). If
+ *             another trigger has replaced the held note since the key-down,
+ *             that release would cut the other note short: a stored step's
+ *             note on a running Pattern, or (S106 P5) the arpeggiator's. The
+ *             key-up now releases only a note its own gesture still owns.
+ * Tracks 6/7: they share slot 5, so a first trigger of either clears both
+ *             bits (S106 P2 L9); only the triggering track's bit is set.
+ * RAM:        1 B SRAM1 .bss.
+ * Context:    every write holds PRIMASK (seq_keyOwnUpdate(), seq_keyOwnTake());
+ *             writers are TIM3 (steps, flam mains) and the foreground (MIDI,
+ *             overlay, preview, mute).
+ * Affiliates: seq_triggerVoiceEx(), seq_keyHoldEnd(), seq_setMute(),
+ *             seq_previewVoice(), SEQ_TRIG_KEY.
+ */
+static volatile uint8_t seq_keyOwnMask;
 static volatile uint8_t seq_changeMask;
 static volatile uint8_t seq_changeSteppedMask;
 static uint8_t seq_changePendingMask;
@@ -2432,6 +2496,123 @@ void seq_assignTracksToScene(uint8_t trackMask, uint8_t scene_index)
 	}
 }
 
+/*
+ * The step-hold mask's writers outside seq_firePlainStep() (S106 P4; plan
+ * §5.5).
+ *
+ * seq_susHoldClear(track)
+ *   What:     clears track's bit when it is set, under PRIMASK, so a clear
+ *             from the foreground never loses a TIM3 set of another bit. The
+ *             common case (bit already clear) is one load and no PRIMASK.
+ *   Callers:  seq_triggerVoiceEx() (every first trigger: a step, a roll's
+ *             first hit, a live note, an overlay hit), seq_setMute(). Any
+ *             context.
+ * seq_susHoldEnd(track)
+ *   What:     a set bit is cleared and the track gets
+ *             instrumentManager_requestGateRelease(track, 0): the held note
+ *             releases (a Colloid whose col_sustain row holds with the
+ *             transport running keeps holding, D3).
+ *   Callers:  the once-mode stop in seq_advanceTrackStep(). TIM3 only, so the
+ *             plain read-modify-write is safe.
+ * seq_susHoldReleaseAll()
+ *   What:     takes and clears the whole mask under PRIMASK, then requests a
+ *             release for every track whose bit was set.
+ *   Callers:  the stop branch of seq_setRunningEx() (foreground, or TIM3 for
+ *             a received MIDI Stop, MidiTransport.c).
+ * Inputs:     track 0..6 (callers validate it).
+ * Affiliates: seq_susHoldMask, instrumentManager_requestGateRelease().
+ */
+static void seq_susHoldClear(uint8_t track)
+{
+	const uint8_t bit = (uint8_t)(1u << track);
+	uint32_t primask;
+
+	if ((seq_susHoldMask & bit) == 0u)
+		return;
+	primask = __get_PRIMASK();
+	__disable_irq();
+	seq_susHoldMask &= (uint8_t)~bit;
+	__set_PRIMASK(primask);
+}
+
+static void seq_susHoldEnd(uint8_t track)
+{
+	const uint8_t bit = (uint8_t)(1u << track);
+
+	if ((seq_susHoldMask & bit) == 0u)
+		return;
+	seq_susHoldMask &= (uint8_t)~bit;
+	instrumentManager_requestGateRelease(track, 0u);
+}
+
+/*
+ * The key-ownership mask's writers (S106 P5 revisions F1).
+ *
+ * seq_keyOwnUpdate(track, own)
+ *   What:     a first trigger of the track: the slot's bits are cleared
+ *             (tracks 5 and 6 together, both play slot 5) and the track's bit
+ *             is set when own != 0. The common case (no change) is one load
+ *             and no PRIMASK.
+ *   Callers:  seq_triggerVoiceEx() (reset 1), seq_setMute(), seq_previewVoice().
+ *             Any context.
+ * seq_keyOwnTake(track)
+ *   What:     returns 1 and clears the bit when it was set; else 0.
+ *   Callers:  seq_keyHoldEnd() (foreground).
+ * Inputs:     track 0..6 (callers validate it).
+ * Flash:      noinline: three call sites would each inline the PRIMASK
+ *             section; out of line the linked image is 128 B smaller
+ *             (measured, S106 P5 revisions §3.2).
+ * Affiliates: seq_keyOwnMask.
+ */
+static void seq_keyOwnUpdate(uint8_t track, uint8_t own) __attribute__((noinline));
+static void seq_keyOwnUpdate(uint8_t track, uint8_t own)
+{
+	const uint8_t bit = (uint8_t)(1u << track);
+	const uint8_t slotBits = (uint8_t)((track >= 5u) ? 0x60u : bit);
+	uint32_t primask;
+
+	if ((uint8_t)((seq_keyOwnMask & (uint8_t)~slotBits) | (own ? bit : 0u)) ==
+	    seq_keyOwnMask)
+		return;
+	primask = __get_PRIMASK();
+	__disable_irq();
+	seq_keyOwnMask = (uint8_t)((seq_keyOwnMask & (uint8_t)~slotBits) |
+	                           (own ? bit : 0u));
+	__set_PRIMASK(primask);
+}
+
+static uint8_t seq_keyOwnTake(uint8_t track)
+{
+	const uint8_t bit = (uint8_t)(1u << track);
+	uint32_t primask;
+	uint8_t owned;
+
+	if ((seq_keyOwnMask & bit) == 0u)
+		return 0u;
+	primask = __get_PRIMASK();
+	__disable_irq();
+	owned = (uint8_t)((seq_keyOwnMask & bit) != 0u);
+	seq_keyOwnMask &= (uint8_t)~bit;
+	__set_PRIMASK(primask);
+	return owned;
+}
+
+static void seq_susHoldReleaseAll(void)
+{
+	uint32_t primask;
+	uint8_t held;
+	uint8_t track;
+
+	primask = __get_PRIMASK();
+	__disable_irq();
+	held = seq_susHoldMask;
+	seq_susHoldMask = 0u;
+	__set_PRIMASK(primask);
+	for (track = 0u; track < NUM_TRACKS; track++)
+		if ((held & (uint8_t)(1u << track)) != 0u)
+			instrumentManager_requestGateRelease(track, 0u);
+}
+
 //------------------------------------------------------------------------------
 /*
  * Trigger a voice with optional automation reset (S081 §5.8).
@@ -2448,8 +2629,44 @@ void seq_assignTracksToScene(uint8_t trackMask, uint8_t scene_index)
  * callers, seq_processRollTicks, seq_processLiveTicks (S084 P2: overlay
  * roll repeats reset = 0, flam main reset = 1, from TIM3), the
  * buttonHandler overlay start (first hits, foreground), seq_previewVoice.
+ * S106 P4: the body is seq_triggerVoiceEx() with no trigger flags; the
+ * wrapper keeps every existing caller unchanged.
  */
 void seq_triggerVoice(uint8_t voiceNr, uint8_t vol, uint8_t note, uint8_t reset)
+{
+	seq_triggerVoiceEx(voiceNr, vol, note, reset, 0u);
+}
+
+/*
+ * Trigger a voice with trigger flags (S106 P4; plan §5.2).
+ *
+ * What: the former seq_triggerVoice() body: the hardware trigger pulse is
+ * turned off, the voice's queued triggers are dropped
+ * (voiceControl_noteOff()), the voice is enqueued, and the track's MIDI note
+ * goes out. New: (1) every first trigger (reset 1) clears the track's
+ * step-hold bit (seq_susHoldClear()): a plain step, a leg step, a roll's first
+ * hit, a live note or an overlay hit ends a sus/s-l hold (plan §4.3, Q5);
+ * seq_firePlainStep() sets the bit again after this call for a sus/s-l step.
+ * S106 P5 revisions F1: every first trigger also sets (SEQ_TRIG_KEY) or
+ * clears the track's key ownership (seq_keyOwnMask), so a key hold's key-up
+ * releases only a note its own gesture started.
+ * (2) flags != 0 (SEQ_TRIG_HOLD / SEQ_TRIG_LEGATO) enqueue through
+ * voiceControl_noteOnLayers() with the flags as the layers byte; that enqueue
+ * sets the pending-reset bit like voiceControl_noteOn(), so flags imply a first
+ * trigger. flags 0 keep the former noteOn / noteOnNoReset choice by reset.
+ * Why: one flags argument rather than a twin per flag (plan §5.2); the drop
+ * before the enqueue is what keeps a step's trigger from doubling with a
+ * queued one (the Layers path alone does not drop, S096 P3 D1).
+ * Inputs: voiceNr 0..6, vol, note (internal), reset 0/1, flags.
+ * Outputs: one queued trigger; the track's MIDI note-on (MIDI out carries no
+ * flags: a sus/rel sends no note-off, Q14); seq_susHoldMask.
+ * Context: TIM3 (step events, deferred fires, rolls, the live engine) or
+ * foreground (MIDI notes, overlay starts).
+ * Affiliates: seq_triggerVoice(), seq_firePlainStep(),
+ * voiceControl_noteOnLayers(), instrumentManager_triggerTrack().
+ */
+void seq_triggerVoiceEx(uint8_t voiceNr, uint8_t vol, uint8_t note,
+                        uint8_t reset, uint8_t flags)
 {
 	if(voiceNr > 6) return;
 
@@ -2475,8 +2692,18 @@ void seq_triggerVoice(uint8_t voiceNr, uint8_t vol, uint8_t note, uint8_t reset)
 	//--AS if a note is on for that channel send note-off first
 	voiceControl_noteOff(voiceNr);
 
+	/* S106 P4: a first trigger ends the track's sus/s-l step hold. S106 P5
+	 * revisions F1: it also takes the track's key ownership, for a live key
+	 * gesture's trigger (SEQ_TRIG_KEY), or away from one (any other). */
+	if (reset) {
+		seq_susHoldClear(voiceNr);
+		seq_keyOwnUpdate(voiceNr, (uint8_t)((flags & SEQ_TRIG_KEY) != 0u));
+	}
+
 	//Trigger internal synth voice
-	if (reset)
+	if (flags != 0u)
+		voiceControl_noteOnLayers(voiceNr, note, vol, flags);   /* S106 P4 */
+	else if (reset)
 		voiceControl_noteOn(voiceNr, note, vol);
 	else
 		voiceControl_noteOnNoReset(voiceNr, note, vol);
@@ -2517,6 +2744,78 @@ void seq_triggerVoiceLayers(uint8_t voiceNr, uint8_t vol, uint8_t note,
 	voiceControl_noteOnLayers(voiceNr, note, vol, layers);
 }
 
+/*
+ * The key hold's three calls (S106 P4; plan §4.8, §5.9, Q12, C1, C6).
+ *
+ * seq_keyHoldFlags(track)
+ *   What:     SEQ_TRIG_HOLD | SEQ_TRIG_KEY (S106 P5 revisions F1: the
+ *             trigger takes key ownership) when the track's slot (track 6 ->
+ *             slot 5) runs the Colloid engine (col or clx: instrumentManager_runtimeEngine())
+ *             and the track's sustain mode is on in its played Scene
+ *             (pat_trackSustain()); 0 otherwise, and for track >= 7.
+ *   Why:      a live single then triggers with the open gate and holds until
+ *             its key-up, so what is heard matches what sustain mode records
+ *             (Q12). It is evaluated again at the key-up; switching the mode
+ *             off releases the note at once instead (the sus cell, SD4).
+ *   Callers:  midiNoteMode_noteOn() / _noteOff(), buttonHandler_overlayStart()
+ *             / _EndTrack(), the menu's sus commit.
+ * seq_keyHoldBegin(track)
+ *   What:     the track's seq_lenWindow[] is cleared (a stored step's len or
+ *             rel window no longer owns the note: the live trigger replaces
+ *             it, as any trigger replaces a window), then
+ *             instrumentManager_applyPendingRelease(track).
+ *   Why:      plan §5.9 rule 2: a release already requested (a key-up, or a
+ *             window that ended) must act on the old note before the new
+ *             trigger is queued; the window is cleared first so it cannot end
+ *             after the apply and cut the new note. The 16-bit store is atomic
+ *             against TIM3's countdown, which runs entirely inside the ISR.
+ * seq_keyHoldEnd(track)
+ *   What:     only while the track's key ownership bit is set (taken and
+ *             cleared, seq_keyOwnTake(); S106 P5 revisions F1):
+ *             voiceControl_stripHold(track); when it found no queued trigger,
+ *             instrumentManager_requestGateRelease(track, 0). With the bit
+ *             clear another first trigger has replaced the held note since
+ *             the key-down, and the key-up does nothing.
+ *   Why:      plan §5.9 rule 1: a key-up before the key-down's trigger fired
+ *             leaves that trigger a normal one-step gate; otherwise the held
+ *             note is released (a Colloid's col_sustain row with the transport
+ *             running still holds it, D3). Stop does not call this: a key that
+ *             is still down keeps its note (C6), as the paraphonic hold does.
+ * Context:    foreground (main loop) only.
+ * Affiliates: seq_triggerVoiceEx(), voiceControl_stripHold(),
+ *             instrumentManager_applyPendingRelease(), pat_trackSustain().
+ */
+uint8_t seq_keyHoldFlags(uint8_t track)
+{
+	const uint8_t slot = (uint8_t)((track >= 6u) ? 5u : track);
+
+	if (track >= NUM_TRACKS)
+		return 0u;
+	if (instrumentManager_runtimeEngine(slot) != INSTRUMENT_TYPE_COL ||
+	    pat_trackSustain(seq_getTrackPlayedScene(track), track) == 0u)
+		return 0u;
+	/* S106 P5 revisions F1: the hold's trigger also takes key ownership. */
+	return (uint8_t)(SEQ_TRIG_HOLD | SEQ_TRIG_KEY);
+}
+
+void seq_keyHoldBegin(uint8_t track)
+{
+	if (track >= NUM_TRACKS)
+		return;
+	seq_lenWindow[track] = 0u;
+	instrumentManager_applyPendingRelease(track);
+}
+
+void seq_keyHoldEnd(uint8_t track)
+{
+	/* S106 P5 revisions F1: only a note this key gesture still owns is
+	 * released; a note another first trigger started is left alone. */
+	if (track >= NUM_TRACKS || !seq_keyOwnTake(track))
+		return;
+	if (!voiceControl_stripHold(track))
+		instrumentManager_requestGateRelease(track, 0u);
+}
+
 void seq_previewVoice(uint8_t voiceNr)
 {
 	uint8_t note;
@@ -2553,6 +2852,7 @@ void seq_previewVoice(uint8_t voiceNr)
 	}
 
 	voiceControl_noteOff(voiceNr);
+	seq_keyOwnUpdate(voiceNr, 0u);   /* S106 P5 revisions F1: a first trigger */
 	voiceControl_noteOn(voiceNr, note, ROLL_VOLUME);
 
 	midiOut_trackTrigger(voiceNr, seq_perTrackPattern[voiceNr], note,
@@ -3371,11 +3671,13 @@ uint8_t seq_rollRhythmVelocity(uint8_t rhythm, uint8_t vel, uint8_t pos)
  * seq_rollBegin(), the carry-eligibility check and the deferred-carry
  * extension in seq_advanceTrackStep(). Affiliates: SEQ_ROLL_CARRY (set by
  * seq_rollBegin(), cleared at the next non-carrying step event).
+ * S106 P4: the incoming value must be a rate (SEQ_ROLL_IS_RATE()); a
+ * sus/leg/s-l/rel step never carries a roll.
  */
 static uint8_t seq_rollCarries(uint8_t track, const pat_step_specials_t *sp)
 {
     return (uint8_t)((seq_rollActive[track] & SEQ_ROLL_CARRY) != 0u &&
-                     sp->roll != 0u &&
+                     SEQ_ROLL_IS_RATE(sp->roll) &&   /* S106 P4: a rate only */
                      seq_rollLastRate[track] == sp->roll &&
                      seq_rollLastRhythm[track] == sp->rhythm);
 }
@@ -3402,6 +3704,42 @@ static void seq_lenStart(uint8_t track, uint8_t fill)
     }
     seq_lenWindow[track] = (uint16_t)(((uint32_t)stepScale_ticksQ8(
                                seq_effectiveTrackScale[track]) * fill + 12800u)
+                               / 25600u);
+    if (seq_lenWindow[track] == 0u)
+        seq_lenWindow[track] = 1u;
+}
+
+/*
+ * Start a rel step's release window (S106 P4; plan §5.4).
+ *
+ * What:       the window is step interval x len / 100 in whole master ticks,
+ *             rounded from Q8.8 as seq_lenStart() does, at least 1: len 100
+ *             is one whole step and len 0 releases on the step's own tick.
+ *             Its end is the existing countdown in seq_processRollTicks(): a
+ *             release request (instrumentManager_requestGateRelease(t, 0))
+ *             and the track's seq_susHoldMask bit cleared. The track's next
+ *             trigger replaces the window, as any trigger replaces a length
+ *             window, so a rel at len 100 followed by a note releases nothing
+ *             the new note needs (plan §4.2).
+ * Why:        seq_lenStart() opens no window at len 100, because a plain
+ *             note's gate already lasts one step; a rel must release a held
+ *             note at its step's end. Both share seq_lenWindow[]: a track has
+ *             one note at a time.
+ * Results:    1/16 (24 ticks, Q8.8 6,144): len 100 -> 24, 50 -> 12, 0 -> 1.
+ *             The countdown runs after the step event on each tick, so the
+ *             release reaches the voice on the step's last tick, as a len 99
+ *             window does.
+ * Inputs:     track 0..6, the step's resolved len (fill 0..100; a larger
+ *             byte is treated as 100).
+ * Context:    TIM3 (seq_firePlainStep(), seq_stepNoTrigger()).
+ * Affiliates: seq_lenStart(), seq_processRollTicks(), seq_susHoldMask.
+ */
+static void seq_relStart(uint8_t track, uint8_t fill)
+{
+    const uint8_t f = (uint8_t)((fill > 100u) ? 100u : fill);
+
+    seq_lenWindow[track] = (uint16_t)(((uint32_t)stepScale_ticksQ8(
+                               seq_effectiveTrackScale[track]) * f + 12800u)
                                / 25600u);
     if (seq_lenWindow[track] == 0u)
         seq_lenWindow[track] = 1u;
@@ -3477,6 +3815,99 @@ static void seq_rollBegin(uint8_t track, const pat_step_specials_t *sp)
     seq_rollLastFill[track] = sp->fill;
     seq_rollStepVel[track] = sp->velocity;
     seq_rollStepNote[track] = sp->note;
+}
+
+/*
+ * Fire one plain step: the trigger, its flags and its window (S106 P4; plan
+ * §5.1, §5.2, §5.4).
+ *
+ * What:       the one plain-trigger path of the step event and of the
+ *             deferred fire. The rlt value picks the trigger flags and the
+ *             window:
+ *               sus  SEQ_TRIG_HOLD            no window; the step-hold bit set
+ *               leg  SEQ_TRIG_LEGATO          the length window (len)
+ *               s-l  SEQ_TRIG_HOLD | LEGATO   no window; the step-hold bit set
+ *               rel  none                     the release window (seq_relStart())
+ *               off and every other value     the length window (seq_lenStart())
+ *             A hold clears a window still running from an earlier step, so
+ *             it cannot release the new note; `len` is ignored on sus and s-l
+ *             (sus wins, S106 P1 FQ7). seq_triggerVoiceEx() clears the
+ *             step-hold bit for every first trigger; the bit is set after it
+ *             for a hold, so only a hold leaves it set.
+ * Why:        L14 of the S106 P2 lessons: logic the host test must reach
+ *             cannot sit inside seq_advanceTrackStep(). Both callers use this
+ *             helper, so a deferred step keeps its value's meaning (plan
+ *             §4.2). LTO inlines it back into TIM3.
+ * Inputs:     track 0..6; sp (roll, fill: the step's resolved specials, read
+ *             at the step event or re-read at the deferred fire); vel/note
+ *             (the deferred fire passes the values captured at the step start).
+ * Outputs:    one trigger (seq_triggerVoiceEx()), seq_lenWindow[track],
+ *             seq_susHoldMask.
+ * Context:    TIM3 (seq_fireStepTrigger(), seq_fireDeferred()).
+ * Affiliates: seq_fireStepTrigger(), seq_stepNoTrigger(), seq_lenStart(),
+ *             seq_relStart(), seq_susHoldMask, instrumentManager_triggerTrack().
+ */
+static void seq_firePlainStep(uint8_t track, const pat_step_specials_t *sp,
+                              uint8_t vel, uint8_t note)
+{
+    const uint8_t roll = sp->roll;
+    const uint8_t flags = (uint8_t)((SEQ_ROLL_HOLDS(roll) ? SEQ_TRIG_HOLD : 0u) |
+                                    (SEQ_ROLL_LEGATO(roll) ? SEQ_TRIG_LEGATO : 0u));
+
+    seq_triggerVoiceEx(track, vel, note, 1u, flags);
+    if (SEQ_ROLL_HOLDS(roll)) {
+        seq_lenWindow[track] = 0u;
+        seq_susHoldMask |= (uint8_t)(1u << track);
+    } else if (SEQ_ROLL_IS_REL(roll)) {
+        seq_relStart(track, sp->fill);
+    } else {
+        seq_lenStart(track, sp->fill);   /* S096 P3 */
+    }
+}
+
+/*
+ * Fire a step's own trigger on time (S106 P4; plan §5.1).
+ *
+ * What:       a roll rate (SEQ_ROLL_IS_RATE(), 1..9) starts or carries the
+ *             roll engine (seq_rollBegin()); every other value, 0 and
+ *             sus/leg/s-l/rel included, fires a plain step through
+ *             seq_firePlainStep().
+ * Why:        before S106 P4 the test was `roll > 0`, so a value 10..13 would
+ *             have entered seq_rollBegin(), whose ppq 0 return fires nothing:
+ *             the step would be silent.
+ * Inputs:     track, the step's resolved specials.
+ * Context:    TIM3 (seq_advanceTrackStep(), the undeferred trigger).
+ * Affiliates: seq_rollBegin(), seq_firePlainStep(), seq_fireDeferred() (its
+ *             roll branch uses seq_trackShuffleRoll[], set by the same class
+ *             test).
+ */
+static void seq_fireStepTrigger(uint8_t track, const pat_step_specials_t *sp)
+{
+    if (SEQ_ROLL_IS_RATE(sp->roll)) {
+        seq_rollBegin(track, sp);
+        return;
+    }
+    seq_firePlainStep(track, sp, sp->velocity, sp->note);
+}
+
+/*
+ * An empty step's rlt (S106 P4; plan §4.2, decided Q4).
+ *
+ * What:       a step with no trigger whose condition passed acts only on
+ *             rel: its release window opens at the step start (seq_relStart(),
+ *             len measured from the step start). sus, leg, s-l and the rates
+ *             do nothing on an empty step.
+ * Why:        a rel ends a held note with or without a note of its own (plan
+ *             D2); re-opening a sounding note's gate from an empty sus step
+ *             would need a new render-path request (Q4).
+ * Inputs:     track 0..6, the step's resolved specials.
+ * Context:    TIM3 (seq_advanceTrackStep(), the no-trigger path).
+ * Affiliates: seq_relStart(), seq_firePlainStep().
+ */
+static void seq_stepNoTrigger(uint8_t track, const pat_step_specials_t *sp)
+{
+    if (SEQ_ROLL_IS_REL(sp->roll))
+        seq_relStart(track, sp->fill);
 }
 
 /*
@@ -3623,6 +4054,9 @@ static void seq_advanceTrackStep(uint8_t track)
 		if (seq_stepIndex[track] >= (int16_t)len) {
 			seq_stepIndex[track] = (int16_t)(len - 1u);
 			seq_trackPlayState[track] |= SEQ_PLAY_STATE_STOPPED;
+			/* S106 P4: a once-mode track that finishes releases a note held
+			 * by a sus/s-l step; it has no further step event (plan §4.3). */
+			seq_susHoldEnd(track);
 			return;
 		}
 		break;
@@ -3760,8 +4194,10 @@ static void seq_advanceTrackStep(uint8_t track)
 		 * seq_rollBegin carry path, seq_rollWindow, seq_processRollTicks.
 		 * S084 P1: the cut clears the window and both flags, so neither a
 		 * retrigger nor a duck nor a carry follows the plain hit.
+		 * S106 P4: "no roll" is now "not a rate": a firing sus, leg, s-l or
+		 * rel step cuts a running roll exactly as a plain step does.
 		 */
-		if (seq_rollActive[track] && sp.roll == 0u &&
+		if (seq_rollActive[track] && !SEQ_ROLL_IS_RATE(sp.roll) &&
 		    pat_isStepActive(track, (uint8_t)seq_stepIndex[track],
 		                     seq_perTrackPattern[track]) &&
 		    step_allowed) {
@@ -3928,7 +4364,7 @@ static void seq_advanceTrackStep(uint8_t track)
 						seq_trackShuffleStep[track] =
 						    (uint8_t)seq_stepIndex[track];
 						seq_trackShuffleRoll[track] =
-						    (uint8_t)(sp.roll > 0u);
+						    SEQ_ROLL_IS_RATE(sp.roll);   /* S106 P4: a rate only */
 						/*
 						 * Keep a carried roll sounding through its deferral
 						 * (S084 P1).
@@ -3951,7 +4387,7 @@ static void seq_advanceTrackStep(uint8_t track)
 						 * seq_fireDeferred(), seq_rollBegin(),
 						 * seq_rollCarries().
 						 */
-						if (sp.roll > 0u &&
+						if (SEQ_ROLL_IS_RATE(sp.roll) &&
 						    seq_rollCarries(track, &sp)) {
 							if (seq_rollWindow[track] < total_delay)
 								seq_rollWindow[track] = total_delay;
@@ -3960,14 +4396,27 @@ static void seq_advanceTrackStep(uint8_t track)
 						/* A fresh deferral is never muted (P1B item 7). */
 						seq_trackShuffleMuteMask &= (uint8_t)~(1u << track);
 						deferred_this_step = 1u;
-					} else if (sp.roll > 0u) {
-						seq_rollBegin(track, &sp);
 					} else {
-						seq_triggerVoice(track, sp.velocity, sp.note, 1);
-						seq_lenStart(track, sp.fill);   /* S096 P3 */
+						/* S106 P4: a rate (1..9) starts the roll engine; every
+						 * other rlt value plays a plain step with its flags and
+						 * window (seq_fireStepTrigger(), plan §5.1). */
+						seq_fireStepTrigger(track, &sp);
 					}
 				}
 			}
+		} else if (step_allowed) {
+			/*
+			 * An empty step's rlt (S106 P4; plan §4.2).
+			 *
+			 * What: a step with no trigger whose condition passed hands its
+			 * specials to seq_stepNoTrigger(), which acts only on rel (its
+			 * release window opens now). Why: a rel ends a held note with or
+			 * without a note of its own (plan D2). A deferral still pending
+			 * from the step before is not fired early here (S081 P1B item 23
+			 * keeps long delays, SD8); if it fires after this step's start,
+			 * its trigger replaces the window.
+			 */
+			seq_stepNoTrigger(track, &sp);
 		}
 
 		/*
@@ -6750,13 +7199,14 @@ static void seq_fireDeferred(uint8_t track)
 		seq_rollBegin(track, &sp);
 	} else {
 		/* S096 P3: a plain deferred fire starts the step's length window
-		 * (re-reads the specials: no stored fill, 0 B). */
+		 * (re-reads the specials: no stored fill, 0 B). S106 P4: through
+		 * seq_firePlainStep(), the plain path the on-time step also uses, so
+		 * a deferred sus/leg/s-l/rel keeps its meaning (plan §4.2). */
 		pat_step_specials_t sp = pat_readStepSpecials(
 		    seq_perTrackPattern[track], track, step);
 
-		seq_triggerVoice(track, seq_trackShuffleVel[track],
-		                 seq_trackShuffleNote[track], 1);
-		seq_lenStart(track, sp.fill);
+		seq_firePlainStep(track, &sp, seq_trackShuffleVel[track],
+		                  seq_trackShuffleNote[track]);
 	}
 	/* S096 P3 C1: this deferred fire is the track's first step event in a
 	 * changed Scene (plan §2.1 rule 6); the foreground decides after it. */
@@ -6827,15 +7277,21 @@ static void seq_processDeferredTriggers(void)
  * S096 P3: also counts each track's plain-step length window
  * (seq_lenWindow); its end requests a gate release (a Colloid's note ends;
  * other types ignore it).
+ * S106 P4: the same countdown serves a rel step's release window, and its end
+ * clears the track's seq_susHoldMask bit.
  */
 static void seq_processRollTicks(void)
 {
 	uint8_t track;
 
 	for (track = 0u; track < NUM_TRACKS; track++) {
-		/* S096 P3 C1: the length special's plain-step window. */
-		if (seq_lenWindow[track] != 0u && --seq_lenWindow[track] == 0u)
+		/* S096 P3 C1: the length special's plain-step window. S106 P4: also
+		 * a rel step's release window (seq_relStart()); either end clears the
+		 * track's step-hold bit, because the held note is now released. */
+		if (seq_lenWindow[track] != 0u && --seq_lenWindow[track] == 0u) {
 			instrumentManager_requestGateRelease(track, 0u);
+			seq_susHoldMask &= (uint8_t)~(1u << track);
+		}
 
 		uint8_t st = seq_rollActive[track];
 		uint8_t ppq;
@@ -6907,12 +7363,21 @@ static void seq_processLiveTicks(void)
 			continue;
 		}
 		if (mode == SEQ_LIVE_FLAM) {
-			if (seq_liveLayers[track])
+			/* S106 P4: seq_liveLayers[] may also carry SEQ_TRIG_HOLD (a key
+			 * hold's flam main on a Colloid, no layer bits): only the layer
+			 * bits pick the Tetrakt path, and the hold bit rides along to
+			 * seq_triggerVoiceEx(). S106 P5 revisions F1: SEQ_TRIG_KEY rides
+			 * with it, so the main takes the track's key ownership. */
+			if ((seq_liveLayers[track] & SEQ_TRIG_LAYER_MASK) != 0u)
 				seq_triggerVoiceLayers(track, seq_liveVel[track],
-				                       seq_liveNote[track], seq_liveLayers[track]);
+				                       seq_liveNote[track],
+				                       (uint8_t)(seq_liveLayers[track] &
+				                                 SEQ_TRIG_LAYER_MASK));
 			else
-				seq_triggerVoice(track, seq_liveVel[track],
-				                 seq_liveNote[track], 1);
+				seq_triggerVoiceEx(track, seq_liveVel[track],
+				                   seq_liveNote[track], 1,
+				                   (uint8_t)(seq_liveLayers[track] &
+				                             (SEQ_TRIG_HOLD | SEQ_TRIG_KEY)));
 			seq_liveMode[track] = SEQ_LIVE_IDLE;
 			seq_liveFlamMask |= (uint8_t)(1u << track);
 		} else {
@@ -7029,6 +7494,26 @@ void seq_liveFlamArm(uint8_t track, uint8_t note, uint8_t vel,
 	seq_liveLayers[track] = layers;
 	seq_liveHitCount[track] = 0u;
 	seq_liveFlamMask &= (uint8_t)~(1u << track);
+	__set_PRIMASK(primask);
+}
+
+/*
+ * S106 P5 revisions F3: a MIDI overlay flam whose key came up before its main
+ * fired: the armed main loses SEQ_TRIG_HOLD and SEQ_TRIG_KEY, so it fires with
+ * a normal one-step gate and takes no key ownership (nothing would release an
+ * open gate after the key-up). One byte under PRIMASK; no effect unless a
+ * flam is armed. Caller: buttonHandler_overlayMidiNoteOff() (foreground).
+ */
+void seq_liveFlamClearHold(uint8_t track)
+{
+	uint32_t primask;
+
+	if (track >= NUM_TRACKS)
+		return;
+	primask = __get_PRIMASK();
+	__disable_irq();
+	if (seq_liveMode[track] == SEQ_LIVE_FLAM)
+		seq_liveLayers[track] &= (uint8_t)~(SEQ_TRIG_HOLD | SEQ_TRIG_KEY);
 	__set_PRIMASK(primask);
 }
 
@@ -7507,6 +7992,10 @@ void seq_setRunningEx(uint8_t isRunning, uint8_t sendRealtime)
 			seq_sendRealtime(MIDI_STOP);
 
 		voiceControl_noteOff(0xFF);
+		/* S106 P4: release every note held by a sus/s-l step (plan §4.3,
+		 * §5.5). Other tracks keep today's stop (plan R7); a key hold is not
+		 * in the mask and ends at its key-up (C6). */
+		seq_susHoldReleaseAll();
 		/* S083: Stop ends every transmitted track note as well. */
 		midiOut_trackNoteOff(0xFFu);
 
@@ -7727,6 +8216,11 @@ void seq_setMute(uint8_t trackNr, uint8_t isMuted)
 			voiceControl_noteOff(trackNr);
 			midiOut_trackNoteOff(trackNr);
 			instrumentManager_requestGateRelease(trackNr, 1u);
+			/* S106 P4: the forced release above also ends a step hold.
+			 * S106 P5 revisions F1: and a key gesture's ownership, so its
+			 * later key-up releases nothing. */
+			seq_susHoldClear(trackNr);
+			seq_keyOwnUpdate(trackNr, 0u);
 		} else {
 			//unmute track
 			seq_mutedTracks &= ~(1<<trackNr);

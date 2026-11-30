@@ -140,14 +140,37 @@ typedef struct __attribute__((packed)) {
      * filesystem.c PAT4 writer/readers.
      */
     uint8_t track_auto_smooth;
+    /*
+     * Per-track sustain mode (S106 P4, the STEP track setting `sus` / Track /
+     * Sustain; plan §4.6, decided Q2).
+     *
+     * What: bit N set = track N is in sustain mode: a live note held longer
+     * than one step records with the rlt values sus / s-l and its release with
+     * rel or len (LiveRecord, plan §4.7), and a live single on a Colloid holds
+     * until its key-up (the key hold, plan §4.8). 0 = off, the default.
+     * Playback acts on the stored rlt values whatever this is. Why: a Pattern
+     * setting beside lop and rmp; the S106 P5 arpeggiator sets it on when a
+     * track's generator becomes the arp (D4). A zero-filled region and every
+     * existing PAT4 file read as "off". Inputs: STEP track page edits
+     * (sub-page 3), Scene/Pattern loads, copy/clear. Outputs:
+     * pat_trackSustain() (LiveRecord, seq_keyHoldFlags()). Storage: byte 6 of
+     * each track's 16-byte PAT4 track header (0/1; the byte was reserved and
+     * written as zero, so the file version stays 2). RAM: 1 byte per region
+     * (17 B across pat_regions[16] and pat_background_region): the region is
+     * 10,529 B. The struct is packed, so the compiler already treats every
+     * member as unaligned; SCB->CCR.UNALIGN_TRP is clear. Affiliates:
+     * pat_setTrackSustain()/pat_trackSustain(), filesystem.c PAT4 writer and
+     * filesystem_patternApplyTrackHeader(), PRESET_TRACK_REGION_BITS.
+     */
+    uint8_t track_sustain_mode;
     uint8_t pattern_change_bar;
     uint8_t pattern_next;
 } pat_scene_region_t;
 
 _Static_assert(sizeof(pat_scene_region_t) ==
                (PAT_STEPS_PER_SCENE * 2u) + (PAT_STACK_SIZE * 32u) +
-               512u + 32u,
-               "pat_scene_region_t size must match the Pattern budget (S081 P2: +1 B auto smooth)");
+               512u + 33u,
+               "pat_scene_region_t size must match the Pattern budget (S106 P4: +1 B sustain mode)");
 
 /*
  * Fixed v4 Pattern file geometry.
@@ -534,6 +557,14 @@ uint8_t pat_trackLoopable(uint8_t scene_index, uint8_t track);
  */
 void pat_setTrackAutoSmooth(uint8_t scene_index, uint8_t track, uint8_t on);
 uint8_t pat_trackAutoSmooth(uint8_t scene_index, uint8_t track);
+
+/*
+ * Per-track sustain mode (S106 P4, `sus`): set/clear the bit of one track
+ * (marks the Pattern dirty on change); read it (0 when invalid). Clients:
+ * Menu STEP track page (sus cell), copy/clear, LiveRecord, seq_keyHoldFlags().
+ */
+void pat_setTrackSustain(uint8_t scene_index, uint8_t track, uint8_t on);
+uint8_t pat_trackSustain(uint8_t scene_index, uint8_t track);
 
 /*
  * Step-automation persistence operations.

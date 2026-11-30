@@ -77,9 +77,13 @@ void voiceControl_noteOn(uint8_t voice, uint8_t note, uint8_t vel);
 void voiceControl_noteOnNoReset(uint8_t voice, uint8_t note, uint8_t vel);
 /* Enqueue a layer trigger with a Tetrakt mask (S096 P3 T1): no drop of the
 ** voice's queued triggers; the pending-reset bit is set as for a first hit.
-** See the full contract in MidiVoiceControl.c. */
+** S106 P4: layers bits 6/7 may carry the trigger flags (SEQ_TRIG_HOLD,
+** SEQ_TRIG_LEGATO, sequencer.h). See the full contract in MidiVoiceControl.c. */
 void voiceControl_noteOnLayers(uint8_t voice, uint8_t note, uint8_t vel,
                                uint8_t layers);
+/* S106 P4: clear SEQ_TRIG_HOLD on a voice's still-queued triggers; returns 1
+** when any trigger of the voice was queued (plan §5.9). Foreground. */
+uint8_t voiceControl_stripHold(uint8_t voice);
 /* Request an automation reset for a voice with no trigger (S081 §5.8): a roll
 ** renewal carried across a step boundary. See voiceControl_resetOnly() in the
 ** .c file. */

@@ -879,6 +879,9 @@ uint8_t ccSvc_runPatternPaste(const cc_job_t *job)
                 pat_setTrackAutoSmooth(job->scene, job->track,
                                        pat_trackAutoSmooth(src->scene,
                                                            src->track));
+                /* S106 P4: the sustain mode is part of a track copy. */
+                pat_setTrackSustain(job->scene, job->track,
+                                    pat_trackSustain(src->scene, src->track));
             }
         } else if (dst) {
             uint16_t last = (uint16_t)g.dst_first + g.count - 1u;
@@ -1058,6 +1061,8 @@ uint8_t ccSvc_runPatternClear(const cc_job_t *job)
             pat_setTrackLoopable(job->scene, job->track, 1u);
             /* S081 P2: a cleared track's automation ramps are off again. */
             pat_setTrackAutoSmooth(job->scene, job->track, 0u);
+            /* S106 P4: a cleared track's sustain mode is off again. */
+            pat_setTrackSustain(job->scene, job->track, 0u);
         }
         ccSvc_release();
         ccSvc_patternChangedUi(job->scene,

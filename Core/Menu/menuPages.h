@@ -161,6 +161,10 @@ static const Page menuStaticPages[MENU_STATIC_PAGE_COUNT][NUM_SUB_PAGES] = {
  * cells are populated; the generic traversal stops at column 8. Clients:
  * STEP-mode VOICE re-press toggles menuIndex through Menu helpers, and encoder
  * scrolling reaches every cell through normal traversal.
+ * S106 P4: subpage 3 is the third track-settings screen, cell 0 `sus` (sustain
+ * mode, plan §4.6). The VOICE re-press cycles first half -> second half ->
+ * sus -> first half (menu_toggleStepTrackSettingsHalf()); scrolling right from
+ * rmp enters it and left from sus returns (menu_moveToMenuItem()).
  */
 /* SEQ_PAGE */ {
   /* S081 P2: cell 7 = automation ramp mode (`rmp`, was `asm`), after lop.
@@ -177,7 +181,8 @@ static const Page menuStaticPages[MENU_STATIC_PAGE_COUNT][NUM_SUB_PAGES] = {
   /* Step specials subpage 2 (S079; S099 P3): condition, roll rate, roll
    * rhythm (fill moved to subpage 1). */
   {TEXT_CONDITION,TEXT_ROLL_RATE,TEXT_ROLL_RHYTHM,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY, PAR_STEP_CONDITION,PAR_STEP_ROLL,PAR_STEP_RHYTHM,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE},
-  {TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY, PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE},
+  /* S106 P4: subpage 3, the track-settings third screen: sus. */
+  {TEXT_TRACK_SUSTAIN,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY, PAR_TRACK_SUSTAIN,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE},
   {TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY, PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE},
   {TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY, PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE},
   {TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY, PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE},

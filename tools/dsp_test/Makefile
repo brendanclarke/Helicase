@@ -8,6 +8,12 @@
 #               voice_control       modules/voice_control.c (+ break build)
 #               sequencer           modules/sequencer.c (+ break build)
 #               instrument_manager  modules/instrument_manager.c (+ 2 breaks)
+#               seq_rollclass       modules/seq_rollclass.c (S106 P4: rlt values; + 3 breaks;
+#                                   S106 P5 revisions F1: key ownership, + 1 break)
+#               im_trigger          modules/im_trigger.c (S106 P4: the trigger funnel's flags; + 1 break)
+#               pat4_trackhdr       modules/pat4_trackhdr.c (S106 P4: PAT4 track header; + 1 break)
+#               liverec_hold        modules/liverec_hold.c (S106 P4: the hold's release decision; + 1 break)
+#               vc_strip            modules/vc_strip.c (S106 P4: the key hold's strip; + 1 break)
 #               samples             modules/samples.c (+ catalogue and row
 #                                   resampler break builds)
 #               crumpbit            modules/crumpbit.c (+ 25 breaks: P6
@@ -54,21 +60,21 @@ CAT_HOST_SRC := $(ROOT)/Core/SampleRom/SampleMemory.c \
 CAT_HOST_INC := -I. -I$(ROOT)/Core/SampleRom -include cat_host.h
 OSC_HOST_INC := $(CAT_HOST_INC) -I$(ROOT)/Core/MIDI -Wno-unknown-attributes
 
-.PHONY: all clean oscillator modulation voice_control sequencer \
-        instrument_manager samples sampleoptimize run_modes special_tags \
+.PHONY: all clean oscillator modulation voice_control vc_strip sequencer \
+        instrument_manager im_trigger samples sampleoptimize run_modes special_tags \
         stock_tables voicefold fold_tables pwm_tables crumpbit crumpbit_tables \
         crumpbit_elf_check crumpbit_cpu_check alkaline alkaline_tables \
-        elf_p4_snapshot elf_p4_check seq_steplen seq_conditions seq_tempo lfo lfo_rate_table alk_post_tables \
+        elf_p4_snapshot elf_p4_check seq_steplen seq_conditions seq_tempo seq_rollclass lfo lfo_rate_table alk_post_tables \
         elf_s099_snapshot elf_s099_check \
         space space_cpu_check colloid colloid_tables colloid_cpu_check \
         tetrakt tetrakt_tables tetrakt_cpu_check katran katran_tables katran_cpu_check \
-        distortion dist_makeup_table scene_identity chorus chorus_tables voice_space
-all: oscillator modulation voice_control sequencer seq_steplen seq_conditions seq_tempo instrument_manager samples \
+        distortion dist_makeup_table scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space
+all: oscillator modulation voice_control vc_strip sequencer seq_steplen seq_conditions seq_tempo seq_rollclass instrument_manager im_trigger samples \
      sampleoptimize run_modes special_tags stock_tables voicefold fold_tables pwm_tables \
      crumpbit crumpbit_tables alkaline alkaline_tables alk_post_tables lfo lfo_rate_table \
      space colloid colloid_tables distortion dist_makeup_table tetrakt tetrakt_tables \
      katran katran_tables \
-     buscomp scene_identity chorus chorus_tables voice_space
+     buscomp scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space
 
 # S101 P3: the Spc chain's spatializer and the Cymbal/HiHat LP (voiceSpace.c),
 # laws SP-RING .. LP1-STAB (modules/voice_space.c), and two breaks that must
@@ -374,6 +380,30 @@ voice_control: | $(GEN)
 	  -o build/voice_control_break -lm
 	./build/voice_control_break
 
+# S106 P4: the key hold's strip of a voice's queued hold bits (laws VS-* in
+# modules/vc_strip.c). Break: the strip touches every voice (VS-1 must fail).
+vc_strip: | $(GEN)
+	$(EX) --src $(ROOT)/Core/MIDI/MidiVoiceControl.c \
+	  --macro VOICE_TRIGGER_RING_SIZE --macro VOICE_TRIGGER_RING_MASK \
+	  --typedef VoiceTriggerEvent --out $(GEN)/vcs_types.h
+	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.h \
+	  --macro SEQ_TRIG_LAYER_MASK --macro SEQ_TRIG_HOLD --macro SEQ_TRIG_LEGATO \
+	  --out $(GEN)/vcs_flags.h
+	$(EX) --src $(ROOT)/Core/MIDI/MidiVoiceControl.c --func voiceControl_stripHold \
+	  --rename voiceControl_irqSave=sta_irqSave \
+	  --rename voiceControl_irqRestore=sta_irqRestore --out $(GEN)/vcs_funcs.c
+	$(HOSTCC) $(HOSTFLAGS) modules/vc_strip.c -o build/vc_strip -lm
+	./build/vc_strip
+	mkdir -p build/break_vcs
+	sed 's/if (voiceTriggerRing\[read\].voice == voice) {/if (1) {/' \
+	  $(GEN)/vcs_funcs.c > build/break_vcs/vcs_funcs.c
+	@grep -q 'if (1) {' build/break_vcs/vcs_funcs.c || \
+	  { echo "vc_strip_break: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_vcs $(HOSTFLAGS) modules/vc_strip.c -o build/vc_strip_break -lm
+	@if ./build/vc_strip_break >/dev/null 2>&1; then \
+	  echo "vc_strip_break: FAILED (another voice's hold bit stripped)"; exit 1; \
+	else echo "vc_strip_break: caught (VS-1 fails as expected)"; fi
+
 # Break: the drain starts at 0 instead of the cursor (law 2 must fail).
 sequencer: | $(GEN)
 	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.c \
@@ -469,6 +499,76 @@ seq_tempo: | $(GEN)
 	  echo "seq_tempo_break: FAILED (the integer period was not caught)"; \
 	  exit 1; else echo "seq_tempo_break: caught (TP-PERIOD fails as expected)"; fi
 
+# S106 P4: the rlt values (0..13 and corrupt bytes) through the real trigger
+# helpers, laws RC-* in modules/seq_rollclass.c. Break: the old `roll > 0`
+# rate test must fail RC-2 (a value 10..255 reached the roll engine).
+# S106 P5 revisions F1: the key-ownership laws KH-4..KH-6; break: a first
+# trigger without SEQ_TRIG_KEY no longer clears ownership (KH-4 must fail).
+seq_rollclass: | $(GEN)
+	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.h \
+	  --macro SEQ_ROLL_RATE_MAX --macro SEQ_ROLL_SUS --macro SEQ_ROLL_LEG \
+	  --macro SEQ_ROLL_SL --macro SEQ_ROLL_REL --macro SEQ_ROLL_VALUE_MAX \
+	  --macro SEQ_ROLL_IS_RATE --macro SEQ_ROLL_HOLDS --macro SEQ_ROLL_LEGATO \
+	  --macro SEQ_ROLL_IS_REL --macro SEQ_TRIG_LAYER_MASK --macro SEQ_TRIG_HOLD \
+	  --macro SEQ_TRIG_LEGATO --macro SEQ_TRIG_KEY --out $(GEN)/rc_macros.h
+	$(EX) --src $(ROOT)/Core/Bank/Scene/Pattern/PatternData.h \
+	  --typedef pat_step_specials_t --out $(GEN)/rc_pd.h
+	$(EX) --src $(ROOT)/Core/Hardware/triggerJacks.h --typedef triggerMode \
+	  --out $(GEN)/rc_trig.h
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/InstrumentManager.h \
+	  --typedef instrument_type_t --out $(GEN)/rc_imt.h
+	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.c \
+	  --func seq_susHoldClear --func seq_susHoldEnd --func seq_susHoldReleaseAll \
+	  --func seq_keyOwnUpdate --func seq_keyOwnTake \
+	  --func seq_triggerVoiceEx --func seq_lenStart --func seq_relStart \
+	  --func seq_firePlainStep --func seq_fireStepTrigger --func seq_stepNoTrigger \
+	  --func seq_keyHoldFlags --func seq_keyHoldBegin --func seq_keyHoldEnd \
+	  --out $(GEN)/rc_funcs.c
+	$(HOSTCC) $(HOSTFLAGS) modules/seq_rollclass.c $(ROOT)/Core/Sequencer/StepScale.c \
+	  -o build/seq_rollclass -lm
+	./build/seq_rollclass
+	mkdir -p build/break_rollclass
+	sed 's/#define SEQ_ROLL_IS_RATE(r) ((uint8_t)((r) >= 1u && (r) <= SEQ_ROLL_RATE_MAX))/#define SEQ_ROLL_IS_RATE(r) ((uint8_t)((r) > 0u))/' \
+	  $(GEN)/rc_macros.h > build/break_rollclass/rc_macros.h
+	@grep -q 'SEQ_ROLL_IS_RATE(r) ((uint8_t)((r) > 0u))' build/break_rollclass/rc_macros.h || \
+	  { echo "seq_rollclass_break: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_rollclass $(HOSTFLAGS) modules/seq_rollclass.c \
+	  $(ROOT)/Core/Sequencer/StepScale.c -o build/seq_rollclass_break -lm
+	@if ./build/seq_rollclass_break >/dev/null 2>&1; then \
+	  echo "seq_rollclass_break: FAILED (a non-rate value reached the roll engine)"; \
+	  exit 1; else echo "seq_rollclass_break: caught (RC-2 fails as expected)"; fi
+	mkdir -p build/break_rollclass_hold
+	sed 's/        seq_susHoldMask |= (uint8_t)(1u << track);/        (void)0;/' \
+	  $(GEN)/rc_funcs.c > build/break_rollclass_hold/rc_funcs.c
+	@grep -q '        (void)0;' build/break_rollclass_hold/rc_funcs.c || \
+	  { echo "seq_rollclass_break_hold: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_rollclass_hold $(HOSTFLAGS) modules/seq_rollclass.c \
+	  $(ROOT)/Core/Sequencer/StepScale.c -o build/seq_rollclass_break_hold -lm
+	@if ./build/seq_rollclass_break_hold >/dev/null 2>&1; then \
+	  echo "seq_rollclass_break_hold: FAILED (a sus step that sets no hold bit)"; \
+	  exit 1; else echo "seq_rollclass_break_hold: caught (RC-4 fails as expected)"; fi
+	mkdir -p build/break_rollclass_kh
+	sed 's/if (!voiceControl_stripHold(track))/if (1)/' \
+	  $(GEN)/rc_funcs.c > build/break_rollclass_kh/rc_funcs.c
+	@grep -q 'if (1)' build/break_rollclass_kh/rc_funcs.c || \
+	  { echo "seq_rollclass_break_kh: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_rollclass_kh $(HOSTFLAGS) modules/seq_rollclass.c \
+	  $(ROOT)/Core/Sequencer/StepScale.c -o build/seq_rollclass_break_kh -lm
+	@if ./build/seq_rollclass_break_kh >/dev/null 2>&1; then \
+	  echo "seq_rollclass_break_kh: FAILED (a release over a queued trigger)"; \
+	  exit 1; else echo "seq_rollclass_break_kh: caught (KH-3 fails as expected)"; fi
+	mkdir -p build/break_rollclass_own
+	sed 's/seq_keyOwnUpdate(voiceNr, (uint8_t)((flags \& SEQ_TRIG_KEY) != 0u));/if ((flags \& SEQ_TRIG_KEY) != 0u) seq_keyOwnUpdate(voiceNr, 1u);/' \
+	  $(GEN)/rc_funcs.c > build/break_rollclass_own/rc_funcs.c
+	@grep -q 'if ((flags & SEQ_TRIG_KEY) != 0u) seq_keyOwnUpdate(voiceNr, 1u);' \
+	  build/break_rollclass_own/rc_funcs.c || \
+	  { echo "seq_rollclass_break_own: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_rollclass_own $(HOSTFLAGS) modules/seq_rollclass.c \
+	  $(ROOT)/Core/Sequencer/StepScale.c -o build/seq_rollclass_break_own -lm
+	@if ./build/seq_rollclass_break_own >/dev/null 2>&1; then \
+	  echo "seq_rollclass_break_own: FAILED (a replaced key hold still released)"; \
+	  exit 1; else echo "seq_rollclass_break_own: caught (KH-4 fails as expected)"; fi
+
 # S098 P1: Scene switch identity (laws in modules/scene_identity.c). Break:
 # comparing whole address entries (pool offsets included) must fail law 1.
 scene_identity: | $(GEN)
@@ -487,6 +587,56 @@ scene_identity: | $(GEN)
 	@if ./build/scene_identity_break >/dev/null 2>&1; then \
 	  echo "scene_identity_break: FAILED (a pool-offset compare was not caught)"; \
 	  exit 1; else echo "scene_identity_break: caught (law 1 fails as expected)"; fi
+
+# S106 P4: the PAT4 track header, writer against the shared reader (laws PH-*
+# in modules/pat4_trackhdr.c). Break: the reader takes byte 5 for byte 6
+# (PH-1 must fail).
+pat4_trackhdr: | $(GEN)
+	$(EX) --src $(ROOT)/config.h --macro PAT_STACK_SIZE --out $(GEN)/ph_cfg.h
+	$(EX) --src $(ROOT)/Core/Bank/Scene/Pattern/PatternData.h \
+	  --macro NUM_TRACKS --macro NUM_STEPS --macro PATTERN_FILE_VERSION \
+	  --macro PATTERN_FILE_FIXED_HEADER_BYTES --macro PATTERN_FILE_PARAMETER_BYTES \
+	  --macro PATTERN_FILE_TRACK_HEADER_BYTES --macro PATTERN_FILE_HEADER_BYTES \
+	  --typedef pat_scene_region_t --out $(GEN)/ph_pd.h
+	$(EX) --src $(ROOT)/Core/Hardware/SD/filesystem.c \
+	  --func filesystem_patternBuildHeader --func filesystem_patternApplyTrackHeader \
+	  --out $(GEN)/ph_funcs.c
+	$(HOSTCC) $(HOSTFLAGS) modules/pat4_trackhdr.c -o build/pat4_trackhdr -lm
+	./build/pat4_trackhdr
+	mkdir -p build/break_ph
+	sed 's/if (header\[base + 6u\] != 0u)/if (header[base + 5u] != 0u)/' \
+	  $(GEN)/ph_funcs.c > build/break_ph/ph_funcs.c
+	@! grep -q 'header\[base + 6u\] != 0u' build/break_ph/ph_funcs.c || \
+	  { echo "pat4_trackhdr_break: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_ph $(HOSTFLAGS) modules/pat4_trackhdr.c \
+	  -o build/pat4_trackhdr_break -lm
+	@if ./build/pat4_trackhdr_break >/dev/null 2>&1; then \
+	  echo "pat4_trackhdr_break: FAILED (byte 6 read from byte 5 not caught)"; exit 1; \
+	else echo "pat4_trackhdr_break: caught (PH-1 fails as expected)"; fi
+
+# S106 P4: the sustain-mode hold's release decision (laws LH-* in
+# modules/liverec_hold.c). Break: R3b and R3c swapped (LH-9 must fail).
+liverec_hold: | $(GEN)
+	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.h \
+	  --macro SEQ_ROLL_SUS --macro SEQ_ROLL_LEG --macro SEQ_ROLL_SL \
+	  --macro SEQ_ROLL_REL --out $(GEN)/lh_roll.h
+	$(EX) --src $(ROOT)/Core/Sequencer/LiveRecord.c \
+	  --macro LIVEREC_HOLD --macro LIVEREC_HOLD_OVERLAY --macro LIVEREC_HOLD_SUS \
+	  --macro LIVEREC_HOLD_SL --macro LIVEREC_HOLD_MULTI --macro LIVEREC_HOLD_KEEP \
+	  --typedef liveRec_holdIn_t --typedef liveRec_holdOut_t \
+	  --func liveRec_holdRelPos --func liveRec_holdLen --func liveRec_holdDecide \
+	  --out $(GEN)/lh_funcs.c
+	$(HOSTCC) $(HOSTFLAGS) modules/liverec_hold.c -o build/liverec_hold -lm
+	./build/liverec_hold
+	mkdir -p build/break_lh
+	sed 's/if (multi && in->relStep == in->latestStep) {/if (multi \&\& in->relStep != in->latestStep) {/' \
+	  $(GEN)/lh_funcs.c > build/break_lh/lh_funcs.c
+	@grep -q 'in->relStep != in->latestStep' build/break_lh/lh_funcs.c || \
+	  { echo "liverec_hold_break: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_lh $(HOSTFLAGS) modules/liverec_hold.c -o build/liverec_hold_break -lm
+	@if ./build/liverec_hold_break >/dev/null 2>&1; then \
+	  echo "liverec_hold_break: FAILED (R3b/R3c swap not caught)"; exit 1; \
+	else echo "liverec_hold_break: caught (LH-9 fails as expected)"; fi
 
 # Breaks: the gate without its SELECTOR branch (law 3); the row as
 # DTYPE_0B127 (law 4).
@@ -531,6 +681,36 @@ instrument_manager: | $(GEN)
 	@if ./build/instrument_manager_break_onoff >/dev/null 2>&1; then \
 	  echo "instrument_manager_break_onoff: FAILED (on/off tag break not caught)"; exit 1; \
 	else echo "instrument_manager_break_onoff: caught (law 7 fails as expected)"; fi
+
+# S106 P4: the trigger funnel's flags (laws IT-* in modules/im_trigger.c):
+# the Colloid's open gate and legato bit, the Tetrakt's layer mask. Break:
+# the Tetrakt gets layers unmasked (IT-2 must fail).
+im_trigger: | $(GEN)
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/InstrumentManager.h \
+	  --macro INSTRUMENT_SLOT_COUNT --typedef instrument_type_t --out $(GEN)/imt_types.h
+	$(EX) --src $(ROOT)/Core/Bank/Scene/SceneData.h \
+	  --macro SCENE_TRACK7_DECAY_LAYERS --out $(GEN)/imt_scene.h
+	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.h \
+	  --macro SEQ_TRIG_LAYER_MASK --macro SEQ_TRIG_HOLD --macro SEQ_TRIG_LEGATO \
+	  --out $(GEN)/imt_flags.h
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/Colloid/ColloidVoice.h \
+	  --macro COL_TRIG_FIRST --macro COL_TRIG_LEGATO --out $(GEN)/imt_col.h
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/InstrumentManager.c \
+	  --object instrument_engine_of --func instrumentManager_typeEngine \
+	  --func instrumentManager_triggerTrack \
+	  --func instrumentManager_colloidAmpSounding \
+	  --func instrumentManager_applyPendingRelease --out $(GEN)/imt_funcs.c
+	$(HOSTCC) $(HOSTFLAGS) modules/im_trigger.c -o build/im_trigger -lm
+	./build/im_trigger
+	mkdir -p build/break_imt
+	sed 's/(uint8_t)(layers & SEQ_TRIG_LAYER_MASK),/layers,/' \
+	  $(GEN)/imt_funcs.c > build/break_imt/imt_funcs.c
+	@grep -q '^ *layers,$$' build/break_imt/imt_funcs.c || \
+	  { echo "im_trigger_break: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_imt $(HOSTFLAGS) modules/im_trigger.c -o build/im_trigger_break -lm
+	@if ./build/im_trigger_break >/dev/null 2>&1; then \
+	  echo "im_trigger_break: FAILED (unmasked Tetrakt layers not caught)"; exit 1; \
+	else echo "im_trigger_break: caught (IT-2 fails as expected)"; fi
 
 # Break: the header is published in begin() (after the erase), so an
 # uncommitted install no longer reads EMPTY (catalogue law 3 must fail).
@@ -846,6 +1026,8 @@ alkaline_tables:
 #               sign   Saw played as Rec                         -> CO-PWM
 #             S095 P5 (user 2026-11-14):
 #               join   rejoining oscillators glide, not land      -> CO-JOIN
+#             S106 P4:
+#               leg    a legato note that re-draws                -> CO-LEG
 #             colloid_tables checks ColloidTables.c against its generator;
 #             colloid_cpu_check prints the linked counts (colloid_cpu.py),
 #             against COL_BASE when given.
@@ -936,6 +1118,16 @@ colloid: $(GEN)/Oscillator.host.h $(GEN)/oscPwmTables.host.h $(GEN)/oscPwmTables
 	@if ./build/colloid_break_slew >/dev/null 2>&1; then \
 	  echo "colloid_break_slew: FAILED (a pwm width that jumps not caught)"; exit 1; \
 	else echo "colloid_break_slew: caught (law CO-PWM fails as expected)"; fi
+	mkdir -p build/break_col_leg
+	sed 's/if (legato)$$/if (0)/' \
+	  $(GEN)/ColloidVoice.host.c > build/break_col_leg/ColloidVoice.host.c
+	@grep -q 'if (0)$$' build/break_col_leg/ColloidVoice.host.c || \
+	  { echo "colloid_break_leg: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_col_leg $(HOSTFLAGS) $(OSC_HOST_INC) modules/colloid.c \
+	  $(CAT_HOST_SRC) -o build/colloid_break_leg -lm
+	@if ./build/colloid_break_leg >/dev/null 2>&1; then \
+	  echo "colloid_break_leg: FAILED (a legato note that re-draws not caught)"; exit 1; \
+	else echo "colloid_break_leg: caught (law CO-LEG fails as expected)"; fi
 	mkdir -p build/break_col_latch
 	sed 's/const uint32_t fr = (voice->frame\[i\] < frames) ? voice->frame\[i\] : (frames - 1u);/const uint32_t fr = (osc->position * (frames - 1u)) \/ 127u;/' \
 	  $(GEN)/ColloidVoice.host.c > build/break_col_latch/ColloidVoice.host.c
@@ -1083,7 +1275,9 @@ colloid: $(GEN)/Oscillator.host.h $(GEN)/oscPwmTables.host.h $(GEN)/oscPwmTables
 	@if ./build/colloid_break_atk >/dev/null 2>&1; then \
 	  echo "colloid_break_atk: FAILED (an attack that outlives the gate not caught)"; exit 1; \
 	else echo "colloid_break_atk: caught (law CO-GATE fails as expected)"; fi
-	sed 's/if (first)/if (1)/' \
+	@# S106 P4: the reset flag is bit 0 (COL_TRIG_FIRST), so the break
+	@# turns that bit test into an always-true gate.
+	sed 's/if ((first \& COL_TRIG_FIRST) != 0u)/if (1)/' \
 	  $(GEN)/ColloidVoice.host.c > build/break_col_roll/ColloidVoice.host.c
 	@grep -q 'if (1)' build/break_col_roll/ColloidVoice.host.c || \
 	  { echo "colloid_break_roll: sed did not apply"; exit 1; }

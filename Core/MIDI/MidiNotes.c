@@ -114,7 +114,7 @@ void midiNotes_omniReleaseAll(void)
 			if (!midiNoteMap_resolve(&map, o, n, &track, &internal, &sub))
 				continue;
 			buttonHandler_overlayMidiNoteOff(track, n);
-			(void)midiNoteMode_noteOff(track, o, internal, sub);
+			(void)midiNoteMode_noteOff(track, o, internal, sub, 0u);
 		}
 	}
 	memset(midiNotes_omniHeld, 0, sizeof(midiNotes_omniHeld));
@@ -172,7 +172,8 @@ uint8_t midiNotes_handle(const MidiMsg *msg)
 		/* Note-off ends a MIDI-held roll; single triggers ignore it.
 		 * S096 P3: the note-mode module also sees it (the paraphonic release). */
 		buttonHandler_overlayMidiNoteOff(track, msg->data1);
-		(void)midiNoteMode_noteOff(track, channel, internal, sub);
+		(void)midiNoteMode_noteOff(track, channel, internal, sub,
+		                           midiNotes_ageUs(msg->stamp));
 		return 1u;
 	}
 	if (seq_isTrackMuted(track))

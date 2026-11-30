@@ -390,6 +390,11 @@ void voiceControl_noteOnNoReset(uint8_t voice, uint8_t note, uint8_t vel)
  * TIM3 (PRIMASK, as noteOn).
  * Affiliates: seq_triggerVoiceLayers(), instrumentManager_triggerTrack().
  * RAM: the ring's layers byte, +32 B SRAM1 (plan §8).
+ * S106 P4: also the enqueue of seq_triggerVoiceEx() for a trigger with flags,
+ * called there after voiceControl_noteOff() (so it does drop that voice's
+ * queued triggers on that path). Bits 6/7 of `layers` are the trigger flags
+ * SEQ_TRIG_HOLD / SEQ_TRIG_LEGATO (sequencer.h); bits 0..3 stay the Tetrakt
+ * mask. instrumentManager_triggerTrack() separates them.
  */
 void voiceControl_noteOnLayers(uint8_t voice, uint8_t note, uint8_t vel,
                                uint8_t layers)
@@ -403,6 +408,44 @@ void voiceControl_noteOnLayers(uint8_t voice, uint8_t note, uint8_t vel,
 	voiceControl_enqueueTriggerLocked(voice, note, vel, layers);
 	voiceControl_pendingReset |= (uint8_t)(1u << voice);
 	voiceControl_irqRestore(primask);
+}
+
+/*
+ * Strip the hold flag from a voice's queued triggers (S106 P4; plan §5.9
+ * rule 1, C1).
+ *
+ * What: under PRIMASK, every trigger of `voice` still in the ring loses
+ * SEQ_TRIG_HOLD from its layers byte (the Tetrakt mask and SEQ_TRIG_LEGATO
+ * stay); returns 1 when the ring held any trigger of the voice, else 0.
+ * Why: a key hold's key-up can arrive before the key-down's trigger has fired
+ * (a pad tap, a zero-length MIDI note, both in one MIDI dispatch). That
+ * trigger must not keep an open gate that nothing will close: without the hold
+ * bit it fires with the normal one-step gate. The caller then requests no
+ * release, because a request would be consumed after the trigger in the same
+ * render pass and cut it at once.
+ * Inputs: voice 0..6. Output: 1/0. Context: foreground (seq_keyHoldEnd());
+ * the ring is shared with TIM3, hence PRIMASK.
+ * Affiliates: voiceControl_dropPendingLocked() (the same ring walk),
+ * voiceControl_noteOnLayers(), seq_keyHoldEnd().
+ */
+uint8_t voiceControl_stripHold(uint8_t voice)
+{
+	uint32_t primask;
+	uint8_t read;
+	uint8_t found = 0u;
+
+	if (voice >= 7u)
+		return 0u;
+	primask = voiceControl_irqSave();
+	for (read = voiceTriggerTail; read != voiceTriggerHead;
+	     read = (uint8_t)((read + 1u) & VOICE_TRIGGER_RING_MASK)) {
+		if (voiceTriggerRing[read].voice == voice) {
+			voiceTriggerRing[read].layers &= (uint8_t)~SEQ_TRIG_HOLD;
+			found = 1u;
+		}
+	}
+	voiceControl_irqRestore(primask);
+	return found;
 }
 //----------------------------------------------------------------
 /*

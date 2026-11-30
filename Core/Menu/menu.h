@@ -27,6 +27,8 @@
 #define MASK_PARAMETER  0x07
 #define MASK_PAGE       0xf8
 #define PAGE_SHIFT      3
+/* S106 P4: SEQ_PAGE's track-settings third screen (the `sus` cell). */
+#define MENU_SEQ_TRACK_SUS_SUBPAGE 3u
 
 /*
  * S074 Scene-owned bus compressor page (sub-page 3 since S080 P2).
@@ -186,6 +188,9 @@ enum NamesEnum {
     TEXT_PERF_VEL_LT, TEXT_PERF_VEL_RT,
     /* S104 P1: the Global MIDI Omni channel `omn` (category MIDI). */
     TEXT_MIDI_CHAN_OMNI,
+    /* S106 P4: the STEP track-settings `sus` cell (Track / Sustain), on
+     * SEQ_PAGE sub-page 3. Reuses SHORT_SUS / LONG_SUSTAIN (no new label). */
+    TEXT_TRACK_SUSTAIN,
     NUM_NAMES
 };
 

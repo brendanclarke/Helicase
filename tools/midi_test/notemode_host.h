@@ -5,6 +5,9 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "nm_keys.h"   /* S106 P4: LIVEREC_KEY_* from LiveRecord.h */
+#include "nm_trig.h"   /* S106 P4: SEQ_TRIG_* from sequencer.h */
+
 typedef uint16_t instrument_param_id_t;
 
 typedef enum { INSTRUMENT_TYPE_UNKNOWN = 0, INSTRUMENT_TYPE_COL = 1,
@@ -78,12 +81,20 @@ typedef struct {
 	uint8_t layers, autoCount;
 	uint16_t autoTarget[4];
 	uint8_t autoValue[4];
+	uint8_t keyFlags;   /* S106 P4: LIVEREC_KEY_* */
 } liveRec_trigger_t;
 
 void seq_triggerVoice(uint8_t track, uint8_t vol, uint8_t note, uint8_t reset);
+void seq_triggerVoiceEx(uint8_t voiceNr, uint8_t vol, uint8_t note,
+                        uint8_t reset, uint8_t flags);
+uint8_t seq_keyHoldFlags(uint8_t track);
+void seq_keyHoldBegin(uint8_t track);
+void seq_keyHoldEnd(uint8_t track);
 void seq_triggerVoiceLayers(uint8_t track, uint8_t vol, uint8_t note,
                             uint8_t layers);
 void liveRec_triggerIn(const liveRec_trigger_t *t);
+void liveRec_gestureRelease(uint8_t track, uint8_t source, uint16_t ageUs);
+uint8_t instrumentManager_colloidAmpSounding(uint8_t trigger_track);
 uint8_t seq_queueForegroundAutomation(uint8_t track, uint16_t target,
                                       uint8_t value);
 void instrumentManager_setMidiHold(uint8_t slot, uint8_t on);
@@ -99,5 +110,8 @@ uint8_t host_last_track(void);
 uint8_t host_last_internal(void);
 uint8_t host_last_vel(void);
 const liveRec_trigger_t *host_last_lr(void);
+unsigned host_release_calls(void);
+uint8_t host_release_source(void);
+uint16_t host_release_age(void);
 
 #endif /* NOTEMODE_HOST_H_ */
