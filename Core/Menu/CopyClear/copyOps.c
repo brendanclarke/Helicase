@@ -457,6 +457,13 @@ uint8_t ccCopy_retarget(const cc_retarget_ctx_t *ctx, uint16_t src_target,
                 return 0u;
             return ccCopy_track7Alternate(ctx->dst_scene, dst_target);
         }
+        /* S106 P8 (W3, Q6): a generator lane of the copied track follows
+         * the copy to the destination track; another track's lane stays
+         * (sceneModTarget_genLaneRetarget()). Length and scale keep the
+         * rule below (they stay on their track). */
+        if (sceneModTarget_genLaneRetarget(src_target, ctx->src_track,
+                                           ctx->dst_track, dst_target))
+            return 1u;
         /* S106 P7 (D1): audio out / shuffle are no longer Scene targets. */
         if ((desc->kind == SCENE_MOD_TARGET_KIND_VOICE_MORPH ||
              desc->kind == SCENE_MOD_TARGET_KIND_FX_SEND) &&

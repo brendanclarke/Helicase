@@ -1,0 +1,20 @@
+build/lxr02.elf  :
+section              size        addr
+.isr_vector           456   134250496
+.image_check           32   134250952
+.text              702056   134250984
+.itcm               15424           0
+.dma_nocache         3100   537001984
+.data                 464   537005084
+.bss               294256   537005552
+.dtcm                 512   536870912
+.dtcmz               3884   536871424
+.dtcm_fxbuf        126656   536875328
+.devwdg_noinit          0   537378816
+.ARM.attributes        46           0
+.comment               69           0
+.debug_frame         1616           0
+.debug_line_str       497           0
+Total             1149068
+
+

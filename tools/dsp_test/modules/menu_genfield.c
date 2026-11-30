@@ -1,15 +1,20 @@
 /*
- * menu_genfield.c - host laws MG-1 .. MG-7 for the Generator page cells
+ * menu_genfield.c - host laws MG-1 .. MG-12 for the Generator page cells
  * (S106 P7, HP9).
  *
  * What:       compiles the extracted firmware text (menu_isGenParam(),
- *             menu_genCellVisible(), menu_genCellCommit()) over the engine's
- *             host build (GeneratorEngine.c with -DGEN_HOST_TEST) and checks
+ *             menu_genCellVisible(), menu_genCellCommit() and S106 P8's
+ *             Generator-page field helpers) over the engine's host build
+ *             (GeneratorEngine.c with -DGEN_HOST_TEST) and checks
  *             the visibility, the Scene-only value read, the edit-mask merge
  *             (each Scene keeps its other lane bits, a Scene of another type
  *             is untouched), the R12 clear, the type browse and ato, and
  *             (MG-7, assessment A2) that a browse left without a click-out
- *             is over. MG-7's break (the browse ignoring edit mode) must fail.
+ *             is over. S106 P8 adds MG-8..MG-12 (the cell-to-lane map, the
+ *             held step's own lane bits, the stored-to-field conversion, the
+ *             search bit, the field clamp). Breaks: the browse ignoring edit
+ *             mode (MG-7), the lost step bits (MG-9), the field clamp at 127
+ *             (MG-12).
  * Why:        the page reuses the ordinary menu paths; these three functions
  *             are the only new cell logic. MG-3's break (merge replaced by
  *             assignment) must fail.
@@ -41,6 +46,7 @@ uint8_t host_trig[GEN_HOST_SCENES][NUM_TRACKS][NUM_STEPS];
 pat_step_specials_t host_spec[GEN_HOST_SCENES][NUM_TRACKS][NUM_STEPS];
 pat_scene_region_t host_region[GEN_HOST_SCENES];
 uint32_t host_tim2;
+uint32_t host_tim2_step;
 uint8_t host_sustain_calls;
 uint8_t host_release_calls;
 uint8_t host_release_brk;
@@ -49,6 +55,7 @@ uint8_t sceneModTarget_genLaneOf(uint16_t id, uint8_t *track, uint8_t *lane);
 
 /* Menu and menu-owner dependencies of the extracted cell logic. */
 #define SCENE_BACKGROUND_INDEX 16u
+#define INSTRUMENT_PARAM_INVALID 0xffffu
 static uint8_t host_viewed;
 static uint8_t host_track;
 static uint32_t host_edit_mask;
@@ -214,6 +221,59 @@ int main(void)
     menu_genBrowsing = 0u;
     host_gen[0].type[0] = 1u;
 
+    /* MG-8 (W4, W6): cell -> lane target. tst's one field ofs is lane 0:
+     * cell 1 maps to (track, 0); the gen cell, a cell beyond the count and
+     * type off map to nothing. */
+    host_gen[0].type[2] = 1u;
+    host_viewed = 0u;
+    host_track = 2u;
+    expect(menu_genCellLaneTarget(1u, 2u) == sceneModTarget_genLaneId(2u, 0u),
+           "MG-8: field cell -> its lane", 0u, 0u);
+    expect(menu_genCellLaneTarget(0u, 2u) == INSTRUMENT_PARAM_INVALID &&
+           menu_genCellLaneTarget(2u, 2u) == INSTRUMENT_PARAM_INVALID,
+           "MG-8: gen and hidden cells -> none", 0u, 0u);
+    host_gen[0].type[2] = 0u;
+    expect(menu_genCellLaneTarget(1u, 2u) == INSTRUMENT_PARAM_INVALID,
+           "MG-8: type off -> none", 0u, 0u);
+
+    /* MG-9 (L10, Q17): a held write keeps the step's other bits; with no
+     * entry it starts from the stored Normal lane, never an overlay. ofs
+     * is bits 2..5 of lane 0. */
+    host_gen[0].type[2] = 1u;
+    host_gen[0].lane[2][0] = 0x41u;
+    expect(menu_genHeldLaneByte(1u, 1u, 0x43u, 5u) == 0x57u,
+           "MG-9: merged into the step's own byte",
+           menu_genHeldLaneByte(1u, 1u, 0x43u, 5u), 0u);
+    gen_setStepOverride(2u, 0u, 0x7Fu);
+    expect(menu_genHeldLaneByte(1u, 0u, 0u, 5u) == 0x55u,
+           "MG-9: no entry -> the Normal lane",
+           menu_genHeldLaneByte(1u, 0u, 0u, 5u), 0u);
+    gen_clearAllStepOverrides();
+
+    /* MG-10: stored lane byte -> the cell's field value; the Normal seed. */
+    expect(menu_genStoredToCell(1u, 0x57u) == 5u, "MG-10: field of byte", 0u, 0u);
+    expect(menu_genStoredToCell(0u, 0x57u) == 0x57u,
+           "MG-10: identity off field", 0u, 0u);
+    expect(menu_genNormalCellValue(1u) == 0u,
+           "MG-10: Normal seed (0x41 -> 0)",
+           menu_genNormalCellValue(1u), 0u);
+
+    /* MG-11 (G32): search bit and hit. */
+    expect(menu_genSearchBit(sceneModTarget_genLaneId(2u, 0u), 2u) == 0x01u &&
+           menu_genSearchBit(sceneModTarget_genLaneId(3u, 0u), 2u) == 0u &&
+           menu_genSearchBit(384u + 21u, 2u) == 0u,
+           "MG-11: own lanes only", 0u, 0u);
+    expect(menu_genCellSearchHit(1u, 0x01u) == 1u &&
+           menu_genCellSearchHit(1u, 0x02u) == 0u,
+           "MG-11: the cell's lane", 0u, 0u);
+
+    /* MG-12 (SD-4): the clamp is the field's count - 1. */
+    expect(menu_genFieldMax(PAR_GEN_FIELD0) == 15u &&
+           menu_genFieldMax(PAR_GEN_FIELD1) == 0u,
+           "MG-12: field max", menu_genFieldMax(PAR_GEN_FIELD0), 0u);
+    host_track = 0u;   /* MG-6 works on track 0 */
+    host_viewed = 0u;
+
     /* MG-6: ato flips bit 7 and keeps the type. */
     host_gen[0].type[0] = 0x01u;
     (void)menu_genCellCommit(PAR_GEN_ATO, 1u);
@@ -227,6 +287,6 @@ int main(void)
         printf("menu_genfield: %d failure(s)\n", failures);
         return 1;
     }
-    printf("menu_genfield: MG-1..MG-7 pass\n");
+    printf("menu_genfield: MG-1..MG-12 pass\n");
     return 0;
 }

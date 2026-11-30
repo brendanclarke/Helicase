@@ -15,6 +15,33 @@
 #include "config.h"
 #include <string.h>
 
+/*
+ * Build-cost probe (S106 P8; W5, SD-6; DEV only).
+ *
+ * What: DWT cycle spans of each type build (d->build()) and of each
+ * switch-time build (gen_buildNow()), plus the number of builds; emitted
+ * every GEN_PROBE_WINDOW gen_service() passes (about 4 s at 500 Hz) as
+ * trace stage 'p' records n = 26 (largest single build, cycles), 27
+ * (largest gen_buildNow() call, cycles) and 28 (builds in the window), then
+ * reset. Why: plan §7 / R3, R4: GEN_BUILD_BUDGET_US is set from the
+ * worst-Scene measurement, and rebuild storms are counted. The records come
+ * from the engine's own foreground pass, so no DSP file or gated body
+ * changes. Allocated only with DEV_MODE_LOGGING (the binding logging rule);
+ * a host build (GEN_HOST_TEST) has none. RAM: row P, 12 B (§0.2). Consumer:
+ * tools/diagnostic_tools/decode_devlogs.py ('p', n 26..28).
+ * Affiliates: AutosaveTrace.h AUTOSAVE_TRACE_STAGE_CPU_PROBE,
+ * audioCodec_initCycleCounter() (enables DWT_CYCCNT), mixer.c's probe
+ * (n 0..25).
+ */
+#if DEV_MODE_LOGGING && !defined(GEN_HOST_TEST)
+#include "AutosaveTrace.h"
+#define GEN_PROBE           1
+#define GEN_PROBE_CYCCNT    (*((volatile uint32_t *)0xE0001004UL))
+#define GEN_PROBE_WINDOW    2048u
+#else
+#define GEN_PROBE           0
+#endif
+
 _Static_assert(GEN_LANES == SCENE_MOD_GEN_LANES,
                "Scene lanes and target lanes must agree (S106 P7)");
 
@@ -66,20 +93,30 @@ static uint8_t gen_checkCursor;
 /* A transport clear of the lane overlays is owed (set in any context). */
 static volatile uint8_t gen_overrideClearPending;
 
+#if GEN_PROBE
+/* S106 P8 (SD-6; RAM row P, DEV only): the window's maxima and counts. */
+static uint32_t gen_probeBuildMax;
+static uint32_t gen_probeNowMax;
+static uint16_t gen_probeBuilds;
+static uint16_t gen_probePasses;
+#endif
+
 /* off: no fields, no build (S106 P7). */
 const gen_type_desc_t gen_typeOff = {
     "off", "Off     ", 0, 0u, 0u, { 0u, 0u, 0u, 0u }, 0
 };
 
 /*
- * The registry (S106 P7). Index = stored type id; append only. Firmware
- * registers off alone until S106 P8. A host build (GEN_HOST_TEST)
- * supplies gen_hostRegistry[] with the test type tst (PQ5), so every path
- * is exercised with no firmware type.
+ * The registry (S106 P7; S106 P8 adds arp). Index = stored type id; append
+ * only. Each type is a row, a field table and a build in its own file
+ * (GeneratorArp.c). A host build (GEN_HOST_TEST) supplies gen_hostRegistry[]
+ * instead, so each host module registers the types its laws need (tst in
+ * gen_engine/menu_genfield, arp in gen_arp).
  */
 #ifndef GEN_HOST_TEST
 static const gen_type_desc_t *const gen_registry[GEN_TYPE_COUNT] = {
     &gen_typeOff,
+    &gen_typeArp,
 };
 #define GEN_REGISTRY_COUNT ((uint8_t)GEN_TYPE_COUNT)
 #else
@@ -234,6 +271,37 @@ uint8_t gen_laneInUse(uint8_t track, uint8_t lane)
         if (d->fields[f].lane == lane)
             return 1u;
     return 0u;
+}
+
+/*
+ * A lane target's stored Normal value (S106 P8; W2, plan Q5).
+ *
+ * What: for a generator lane target ID, writes the lane byte that the
+ * Scene stores for that (track, lane) - the Normal lane, which is what the
+ * Generator page's cells edit - and returns 1; any other target returns 0
+ * and leaves *value alone.
+ * Why: every other Scene target's step-automation seed and LATCH stamp read
+ * the value the menu shows (the Normal endpoint), never a Morph position or
+ * a step override. The effective lane (gen_effectiveLanes()) would record a
+ * Morph position as automation.
+ * Inputs: scene 0..16, a target ID, an output pointer. Output: 1 and the
+ * 7-bit lane byte, else 0. Pure Scene read; any foreground context.
+ * Accessors: liveRec_targetValue7() (LiveRecord.c, LATCH), and
+ * menu_stepAutomationCurrentValue() (menu.c, the step editor's seed).
+ * Affiliates: sceneModTarget_genLaneOf() (the layout B decode),
+ * scene_getGenSettings().
+ */
+uint8_t gen_laneStoredValue(uint8_t scene, uint16_t target, uint8_t *value)
+{
+    const scene_gen_settings_t *g = scene_getGenSettings(scene);
+    uint8_t track;
+    uint8_t lane;
+
+    if (!value || !g || !sceneModTarget_genLaneOf(target, &track, &lane) ||
+        track >= NUM_TRACKS || lane >= GEN_LANES)
+        return 0u;
+    *value = (uint8_t)(g->lane[track][lane] & 0x7Fu);
+    return 1u;
 }
 
 /* The track plays the store now (active, not pass): V8 (S106 P7). */
@@ -461,7 +529,22 @@ static void gen_rebuildTrack(uint8_t track)
                ((uint32_t)lane[3] << 12) ^ ((uint32_t)lane[4] << 20);
     ctx.trig = trig;
     ctx.spec = gen_spec[track];
+#if GEN_PROBE
+    {
+        /* S106 P8 (SD-6): one build's cycles, DEV only. */
+        const uint32_t c0 = GEN_PROBE_CYCCNT;
+        uint32_t c;
+
+        d->build(&ctx);
+        c = GEN_PROBE_CYCCNT - c0;
+        if (c > gen_probeBuildMax)
+            gen_probeBuildMax = c;
+        if (gen_probeBuilds < 0xFFFFu)
+            gen_probeBuilds++;
+    }
+#else
     d->build(&ctx);
+#endif
     for (i = 0u; i < PATTERN_TRACK_BYTES; i++)
         gen_trig[track][i] = trig[i];
     gen_passMask &= (uint8_t)~bit;
@@ -637,6 +720,23 @@ void gen_service(void)
             break;
         }
     }
+#if GEN_PROBE
+    /* S106 P8 (SD-6): emit and reset the window (DEV only). Records are
+     * RAM-ring appends (no SD work); diagnostics stay behind core work
+     * (S099 P3 §0) because the trace flush, not this append, is gated. */
+    if (++gen_probePasses >= GEN_PROBE_WINDOW) {
+        autosaveTrace_record(AUTOSAVE_TRACE_STAGE_CPU_PROBE,
+                             (uint8_t)(6u | (26u << 3)), gen_probeBuildMax);
+        autosaveTrace_record(AUTOSAVE_TRACE_STAGE_CPU_PROBE,
+                             (uint8_t)(6u | (27u << 3)), gen_probeNowMax);
+        autosaveTrace_record(AUTOSAVE_TRACE_STAGE_CPU_PROBE,
+                             (uint8_t)(6u | (28u << 3)), gen_probeBuilds);
+        gen_probeBuildMax = 0u;
+        gen_probeNowMax = 0u;
+        gen_probeBuilds = 0u;
+        gen_probePasses = 0u;
+    }
+#endif
 }
 
 /*
@@ -650,6 +750,9 @@ void gen_buildNow(uint8_t trackMask)
 {
     const uint32_t start = timebase_tim2Now();
     uint8_t t;
+#if GEN_PROBE
+    const uint32_t c0 = GEN_PROBE_CYCCNT;   /* S106 P8 (SD-6) */
+#endif
 
     for (t = 0u; t < NUM_TRACKS; t++) {
         if ((((trackMask & gen_requestMask) >> t) & 1u) == 0u)
@@ -658,6 +761,10 @@ void gen_buildNow(uint8_t trackMask)
             break;
         gen_rebuildTrack(t);
     }
+#if GEN_PROBE
+    if (GEN_PROBE_CYCCNT - c0 > gen_probeNowMax)
+        gen_probeNowMax = GEN_PROBE_CYCCNT - c0;
+#endif
 }
 
 /* Write one stored special byte into the decoded record. */
@@ -688,16 +795,18 @@ void gen_setType(uint8_t scene, uint8_t track, uint8_t type, uint8_t primary)
      * Change a type (S106 P7; S106 P1 Q6, P6 V9/V10).
      *
      * What: an unchanged type does nothing (its lanes are kept). A new type
-     * writes the type id (ato kept), resets the five Normal lanes and the
-     * five Morph lanes to the type's field defaults, sets the track's sustain
-     * mode on in this Scene when the type asks for it (GEN_F_SUSTAIN_ON,
-     * primary only: Pattern data never fans out, S075), and, when this is
-     * the track's played Scene, ends its held notes (seq_releaseTrackHolds(),
-     * brk 0). Why: type-agnostic: the page, and any later caller, gets V9 and
-     * V10 from the registry flags (PQ9). Inputs: Scene, track, type id
-     * (refused if not registered), primary. Outputs: Scene bytes (AutoSave,
-     * card-clean, engine notice through scene_setGenByte()), possibly the
-     * sustain mode, a release request. Context: foreground.
+     * writes the type id with ato from the type's GEN_F_ATO_ON (S106 P8,
+     * Q12: every setting resets to the type's defaults), resets the five
+     * Normal lanes and the five Morph lanes to the type's field defaults,
+     * sets the track's sustain mode on in this Scene when the type asks for
+     * it (GEN_F_SUSTAIN_ON, primary only: Pattern data never fans out,
+     * S075), and, when this is the track's played Scene, ends its held notes
+     * (seq_releaseTrackHolds(), brk 0). Why: type-agnostic: the page, and any
+     * later caller, gets V9 and V10 from the registry flags (PQ9). Inputs:
+     * Scene, track, type id (refused if not registered), primary. Outputs:
+     * Scene bytes (the type byte including ato), AutoSave, card-clean,
+     * engine notice through scene_setGenByte(); possibly the sustain mode, a
+     * release request. Context: foreground.
      */
     if (!g || track >= NUM_TRACKS || type >= GEN_REGISTRY_COUNT ||
         (g->type[track] & GEN_TYPE_MASK) == type)
@@ -712,8 +821,10 @@ void gen_setType(uint8_t scene, uint8_t track, uint8_t type, uint8_t primary)
         scene_setGenByte(scene, (uint8_t)(SCENE_GEN_OFFSET_MORPH +
                                           track * GEN_LANES + i), lane[i]);
     }
+    /* S106 P8 (Q12): ato comes from the new type, not the old byte. */
     scene_setGenByte(scene, (uint8_t)(SCENE_GEN_OFFSET_TYPE + track),
-                     (uint8_t)((g->type[track] & GEN_ATO_BIT) | type));
+                     (uint8_t)(type | ((d->flags & GEN_F_ATO_ON) ? GEN_ATO_BIT
+                                                                 : 0u)));
     if (primary && (d->flags & GEN_F_SUSTAIN_ON))
         pat_setTrackSustain(scene, track, 1u);
     if (seq_getTrackPlayedScene(track) == scene)

@@ -145,6 +145,7 @@ SRCS = \
   Core/Bank/Scene/Pattern/PatternStackService.c \
   Core/Bank/Scene/Pattern/EuklidGenerator.c \
   Core/Bank/Scene/Pattern/GeneratorEngine.c \
+  Core/Bank/Scene/Pattern/GeneratorArp.c \
 	  Core/Sequencer/sequencer.c \
 	  Core/Sequencer/sequencerTimer.c \
 	  Core/Sequencer/clockSync.c \

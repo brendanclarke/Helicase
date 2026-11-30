@@ -2351,6 +2351,16 @@ static uint8_t menu_genCellLabels(const menu_cell_t *cell, const char **sh,
                                   const char **cat, const char **lng);
 static uint8_t menu_genFullValue(const menu_cell_t *cell, uint16_t value);
 static void menu_genEditModeChanged(uint8_t edit);
+/* S106 P8 (SD-9): the Generator page's held-step and target helpers. */
+static const gen_field_desc_t *menu_genCellField(uint8_t pos);
+static uint16_t menu_genCellLaneTarget(uint8_t pos, uint8_t track);
+static uint8_t menu_genStoredToCell(uint8_t pos, uint8_t laneByte);
+static uint8_t menu_genNormalCellValue(uint8_t pos);
+static uint8_t menu_genHeldLaneByte(uint8_t pos, uint8_t haveStep,
+                                    uint8_t stepLane, uint8_t value);
+static uint8_t menu_genSearchBit(uint16_t target, uint8_t track);
+static uint8_t menu_genCellSearchHit(uint8_t pos, uint8_t laneMask);
+static uint8_t menu_genFieldMax(uint16_t p);
 static uint8_t menu_lfoTargetPairForKind(instrument_binding_kind_t kind,
                                          uint8_t *pair_out,
                                          uint8_t *is_voice_out,
@@ -2506,8 +2516,11 @@ static uint8_t menu_voicePageToSlot(uint8_t page)
  */
 static void va_searchRestart(void)
 {
+    /* S106 P8 (Q16): the Generator page searches all seven tracks for the
+     * active track's lanes, as the Effect and PERF pages scan. */
     va_searchTrack = (menu_activePage == EFFECT_PAGE ||
-                      menu_activePage == PERFORMANCE_PAGE) ? 0u : menu_activeVoice;
+                      menu_activePage == PERFORMANCE_PAGE ||
+                      menu_activePage == GENERATOR_PAGE) ? 0u : menu_activeVoice;
     va_searchPattern = menu_shownPattern;
     va_searchCursor = 0u;
     va_searchComplete = 0u;
@@ -2661,6 +2674,22 @@ static void va_searchRecordTarget(uint16_t target)
     uint8_t seq_page = (uint8_t)(menu_activePage == SEQ_PAGE);
     uint8_t slot = menu_voicePageToSlot(menu_activePage);
 
+    /*
+     * Generator page (S106 P8; W4, Q16, G32).
+     *
+     * What: ORs the lane bit (1 << lane, 0..4) of every stored entry that is
+     * a lane of the active track into va_searchSceneMask, whichever of the
+     * seven tracks' steps carries it. Why: lanes are recorded on rtk and
+     * written from the STEP editor on any track, and the underline reports
+     * stored data anywhere in the viewed Scene, whatever ato is (G32). The
+     * page-scoped mask is free here: every page entry restarts the search.
+     * Reader: sa_applyTrackMarkers() through sa_searchHit(). Affiliates:
+     * menu_genSearchBit(), va_scanService() (seven-track scan).
+     */
+    if (menu_activePage == GENERATOR_PAGE) {
+        va_searchSceneMask |= menu_genSearchBit(target, menu_activeVoice);
+        return;
+    }
     if (effect_page) {
         va_searchRecordEffectTarget(target);
         return;
@@ -2776,12 +2805,15 @@ static void va_scanService(void)
     pat_automation_entry_t autos[PAT_BLOCK_AUTO_COUNT_MASK];
     uint8_t effect_page = (uint8_t)(menu_activePage == EFFECT_PAGE);
     uint8_t perf_page = (uint8_t)(menu_activePage == PERFORMANCE_PAGE);
+    /* S106 P8 (Q16): the Generator page scans all seven tracks. */
+    uint8_t gen_page = (uint8_t)(menu_activePage == GENERATOR_PAGE);
     uint8_t budget;
 
     if (va_searchComplete)
         return;
     if (va_searchPattern != menu_shownPattern ||
-        (!effect_page && !perf_page && va_searchTrack != menu_activeVoice)) {
+        (!effect_page && !perf_page && !gen_page &&
+         va_searchTrack != menu_activeVoice)) {
         va_searchRestart();
         return;
     }
@@ -2809,7 +2841,8 @@ static void va_scanService(void)
          * ends the loop and completes the search below. VOICE pages never
          * advance.
          */
-        if ((effect_page || perf_page) && va_searchCursor >= NUM_STEPS &&
+        if ((effect_page || perf_page || gen_page) &&
+            va_searchCursor >= NUM_STEPS &&
             (uint8_t)(va_searchTrack + 1u) < NUM_TRACKS) {
             va_searchCursor = 0u;
             va_searchTrack++;
@@ -2933,7 +2966,8 @@ static void va_updateHeldState(void)
          * on the held set. Affiliates: sa_refreshAutomationLeds(),
          * va_refreshAutomationLeds(), sa_applyTrackMarkers().
          */
-        if (menu_activePage == SEQ_PAGE)
+        /* S106 P8 (W4): the Generator page uses STEP's held view. */
+        if (menu_activePage == SEQ_PAGE || menu_activePage == GENERATOR_PAGE)
             sa_refreshAutomationLeds();
         else
             va_refreshAutomationLeds();
@@ -2996,7 +3030,12 @@ void menu_voiceAutoOverlayBarChanged(void)
 {
     if (va_overlayActive) {
         va_underlineSuppressed = 0u;
-        va_refreshAutomationLeds();
+        /* S106 P8 (§5.3 #18): the STEP-style held views (SEQ and
+         * Generator pages) repaint their own row after a bar change. */
+        if (menu_activePage == SEQ_PAGE || menu_activePage == GENERATOR_PAGE)
+            sa_refreshAutomationLeds();
+        else
+            va_refreshAutomationLeds();
         menu_repaint();
     }
 }
@@ -3035,7 +3074,8 @@ void menu_patternContentChanged(void)
      */
     if (!menu_isScreenPage(menu_activePage) &&
         menu_activePage != PERFORMANCE_PAGE &&
-        menu_activePage != SEQ_PAGE)
+        menu_activePage != SEQ_PAGE &&
+        menu_activePage != GENERATOR_PAGE)    /* S106 P8: restart its search */
         return;
     va_searchRestart();
     va_underlineSuppressed = 0u;
@@ -3137,6 +3177,15 @@ void menu_automationTargetCleared(uint16_t target)
          */
         va_searchSceneMask &= (uint8_t)~va_seqTrackSearchBit(
             target, menu_activeVoice);
+    } else if (menu_activePage == GENERATOR_PAGE) {
+        /*
+         * S106 P8 (W6): a pot clear removed a lane from every step of the
+         * Scene; drop its underline at once (the S078 P3 rule: a
+         * whole-Scene removal clears the bit, a held-step removal
+         * rescans). Affiliates: menu_genSearchBit(), ccClear_potTurned().
+         */
+        va_searchSceneMask &=
+            (uint8_t)~menu_genSearchBit(target, menu_activeVoice);
     }
     menu_repaint();
 }
@@ -3166,12 +3215,15 @@ void menu_automationTargetRecorded(uint8_t scene, uint8_t track,
 
     if (!menu_isScreenPage(menu_activePage) &&
         menu_activePage != PERFORMANCE_PAGE &&
-        menu_activePage != SEQ_PAGE)
+        menu_activePage != SEQ_PAGE &&
+        menu_activePage != GENERATOR_PAGE)     /* S106 P8 */
         return;
     if (scene != va_searchPattern)
         return;
     if (menu_activePage != EFFECT_PAGE &&
-        menu_activePage != PERFORMANCE_PAGE && track != va_searchTrack)
+        menu_activePage != PERFORMANCE_PAGE &&
+        menu_activePage != GENERATOR_PAGE &&   /* S106 P8: seven tracks */
+        track != va_searchTrack)
         return;
     memcpy(mask, va_searchTargetMask, sizeof(mask));
     va_searchRecordTarget(target);
@@ -4082,10 +4134,12 @@ static void va_underlineService(void)
     /*
      * S078 P2 §B: the shared suppression/validity byte also serves the STEP
      * overlay, which runs on SEQ_PAGE. Admit that context so the debounce
-     * survives there too; every other non-voice page still drops it.
+     * survives there too (and S106 P8's GENERATOR_PAGE); every other
+     * non-voice page still drops it.
      */
     if ((!menu_isVoicePage(menu_activePage) &&
-         !(menu_activePage == SEQ_PAGE && va_overlayActive)) ||
+         !((menu_activePage == SEQ_PAGE ||
+            menu_activePage == GENERATOR_PAGE) && va_overlayActive)) ||
         !va_overlayActive || va_heldMask == 0u) {
         va_underlineSuppressed = 0u;
         return;
@@ -4408,6 +4462,55 @@ static instrument_param_id_t menu_seqCellToTrackTarget(
 }
 
 /*
+ * The STEP-style held-step overlay's page dispatch (S106 P8; W4, SD-1).
+ *
+ * What: sa_pageActive() is 1 on the two pages that run the sa_* held-step
+ * family - STEP's track settings (SEQ_PAGE) and the Generator page.
+ * sa_cellTarget() maps a sub-page-0 cell to its Pattern target on the shown
+ * page: STEP's length/scale (menu_seqCellToTrackTarget()) or a generator
+ * field's lane (menu_genCellLaneTarget()). sa_storedToCell() turns a stored
+ * automation value into the cell's value domain: identity on STEP, the
+ * field's bits of the lane byte on the Generator page. sa_searchHit() reads
+ * the cell's name-underline bit from the page's search result.
+ * Why: the sa_* functions are shared, so one predicate and one map serve
+ * both pages. menu_seqCellToTrackTarget() itself is not page-dispatched,
+ * because the MIDI timing path (menu_clearTrackTimingOverrideFor()) calls
+ * it on any page.
+ * Inputs: cell position 0..7 (sub-page 0), stored 7-bit values; reads
+ * menu_activePage, menu_activeVoice, va_searchSceneMask. Outputs: as above.
+ * Accessors: sa_writeAutomationFromKnob(), sa_clearAutomationFromKnob(),
+ * sa_refreshAutomationLeds(), sa_applyTrackMarkers(), the encoder and pot
+ * dispatch. Affiliates: menu_genCellLaneTarget(), menu_genStoredToCell(),
+ * menu_genCellSearchHit(), VA_SEARCH_SCENE_TRACK_BIT().
+ */
+static uint8_t sa_pageActive(void)
+{
+    return (uint8_t)(menu_activePage == SEQ_PAGE ||
+                     menu_activePage == GENERATOR_PAGE);
+}
+
+static instrument_param_id_t sa_cellTarget(uint8_t pos)
+{
+    if (menu_activePage == GENERATOR_PAGE)
+        return (instrument_param_id_t)menu_genCellLaneTarget(pos,
+                                                             menu_activeVoice);
+    return menu_seqCellToTrackTarget(pos, menu_activeVoice);
+}
+
+static uint8_t sa_storedToCell(uint8_t pos, uint8_t stored)
+{
+    return (menu_activePage == GENERATOR_PAGE)
+        ? menu_genStoredToCell(pos, stored) : stored;
+}
+
+static uint8_t sa_searchHit(uint8_t pos)
+{
+    if (menu_activePage == GENERATOR_PAGE)
+        return menu_genCellSearchHit(pos, va_searchSceneMask);
+    return (uint8_t)((va_searchSceneMask & VA_SEARCH_SCENE_TRACK_BIT(pos)) != 0u);
+}
+
+/*
  * Clear a track length/scale/shuffle step override and its Scene dirty bit
  * (S081 §5.2, R12).
  *
@@ -4459,6 +4562,14 @@ static void menu_clearTrackTimingOverride(uint8_t cell_position,
  * (S078 P3), edit-flash suppression, and the coalesced repaint flag.
  * Affiliates: menu_seqCellToTrackTarget(), va_resolveHeldValue(),
  * va_formatValue3().
+ * S106 P8 (W4, Q3): also the Generator page's held-step field edit. There
+ * the cell's value is a field, while each held step stores its lane's
+ * byte: the seed reads the field from the newest held lane byte, else
+ * from the viewed Scene's stored Normal lane (Q17; never the Morph view
+ * or an overlay), and each held step gets its own lane byte with only
+ * this field's bits replaced (L10, menu_genHeldLaneByte()). No Scene byte
+ * is written, so releasing the steps leaves the page's values as they were
+ * before the hold.
  */
 static void sa_writeAutomationFromKnob(uint8_t cellPos, int8_t delta)
 {
@@ -4472,10 +4583,10 @@ static void sa_writeAutomationFromKnob(uint8_t cellPos, int8_t delta)
     uint8_t wrote = 0u;
     uint8_t i;
 
-    if (!va_overlayActive || menu_activePage != SEQ_PAGE ||
+    if (!va_overlayActive || !sa_pageActive() ||
         (menuIndex & MASK_PAGE) != 0u)
         return;
-    target = menu_seqCellToTrackTarget(cellPos, menu_activeVoice);
+    target = sa_cellTarget(cellPos);
     if (target == INSTRUMENT_PARAM_INVALID)
         return;
 
@@ -4484,11 +4595,14 @@ static void sa_writeAutomationFromKnob(uint8_t cellPos, int8_t delta)
     cell = menu_resolveCell(activePage, cellPos);
 
     /* Seed: working cache if valid, else the stored held automation value,
-     * else the retained parameter value for first creation. */
+     * else the retained parameter value for first creation (Q17: a lane's
+     * stored Normal value on the Generator page). */
     if (va_underlineSuppressed & (uint8_t)(0x10u << knob_idx))
         value = (uint16_t)va_workingValue[knob_idx];
     else if (va_resolveHeldValue(target, &stored7))
-        value = (uint16_t)stored7;
+        value = (uint16_t)sa_storedToCell(cellPos, stored7);
+    else if (menu_activePage == GENERATOR_PAGE)
+        value = (uint16_t)menu_genNormalCellValue(cellPos);   /* Q17 */
     else
         value = menu_cellDisplayValue(&cell);
 
@@ -4502,9 +4616,19 @@ static void sa_writeAutomationFromKnob(uint8_t cellPos, int8_t delta)
     stored7 = (value > 127u) ? 127u : (uint8_t)value;
 
     for (i = 0u; i < va_heldCount; i++) {
-        if (patSvc_writeStepAutomation(
-                menu_shownPattern, menu_activeVoice,
-                buttonHandler_visibleStep(va_heldOrder[i]), target, stored7))
+        const uint8_t step = buttonHandler_visibleStep(va_heldOrder[i]);
+        uint8_t v7 = stored7;
+
+        /* S106 P8 (L10): each held step keeps its own other field. */
+        if (menu_activePage == GENERATOR_PAGE) {
+            uint8_t own = 0u;
+            const uint8_t have = pat_findStepAutomation(
+                menu_shownPattern, menu_activeVoice, step, target, &own);
+
+            v7 = menu_genHeldLaneByte(cellPos, have, own, (uint8_t)value);
+        }
+        if (patSvc_writeStepAutomation(menu_shownPattern, menu_activeVoice,
+                                       step, target, v7))
             wrote = 1u;
     }
 
@@ -4522,7 +4646,9 @@ static void sa_writeAutomationFromKnob(uint8_t cellPos, int8_t delta)
          * Reader: sa_applyTrackMarkers() (name branch). Affiliates:
          * va_scanService(), va_searchRestart().
          */
-        va_searchSceneMask |= VA_SEARCH_SCENE_TRACK_BIT(knob_idx);
+        va_searchSceneMask |= (menu_activePage == GENERATOR_PAGE)
+            ? menu_genSearchBit(target, menu_activeVoice)    /* S106 P8 */
+            : VA_SEARCH_SCENE_TRACK_BIT(knob_idx);
         va_underlineSuppressed |=
             (uint8_t)((1u << knob_idx) | (0x10u << knob_idx));
         va_lastEditTick = time_sysTick;
@@ -4546,6 +4672,7 @@ static void sa_writeAutomationFromKnob(uint8_t cellPos, int8_t delta)
  * menu_parseKnobDelta() STEP overlay intercept. Affiliates:
  * copyClear_isClearMode(), patSvc_removeStepAutomation(), va_searchRestart(),
  * sa_refreshAutomationLeds(), sa_applyTrackMarkers().
+ * S106 P8: also the Generator page (a held-step lane clear).
  */
 static void sa_clearAutomationFromKnob(uint8_t cellPos)
 {
@@ -4553,10 +4680,10 @@ static void sa_clearAutomationFromKnob(uint8_t cellPos)
     uint8_t knob_idx = (uint8_t)(cellPos & 3u);
     uint8_t i;
 
-    if (!va_overlayActive || menu_activePage != SEQ_PAGE ||
+    if (!va_overlayActive || !sa_pageActive() ||
         (menuIndex & MASK_PAGE) != 0u)
         return;
-    target = menu_seqCellToTrackTarget(cellPos, menu_activeVoice);
+    target = sa_cellTarget(cellPos);
     if (target == INSTRUMENT_PARAM_INVALID)
         return;
 
@@ -4595,13 +4722,15 @@ static void sa_clearAutomationFromKnob(uint8_t cellPos)
  * (visible cell), menu_activeVoice, menu_shownPattern, va_heldMask. Output:
  * the STEP1..STEP16 remembered LED state. Affiliates:
  * led_updateAutomationStepView(), led_updatePatternTrackView().
+ * S106 P8: the Generator page's clicked-in field shows the steps that carry
+ * its lane (Q3).
  */
 static void sa_refreshAutomationLeds(void)
 {
     uint8_t pos;
     instrument_param_id_t target;
 
-    if (!va_overlayActive || menu_activePage != SEQ_PAGE)
+    if (!va_overlayActive || !sa_pageActive())
         return;
     if (!editModeActive)
         return;
@@ -4610,7 +4739,7 @@ static void sa_refreshAutomationLeds(void)
     /* Only subpage 0 holds automatable track cells; any other subpage shows
      * the ordinary pattern track LEDs. */
     target = ((menuIndex & MASK_PAGE) == 0u)
-        ? menu_seqCellToTrackTarget(pos, menu_activeVoice)
+        ? sa_cellTarget(pos)
         : INSTRUMENT_PARAM_INVALID;
 
     if (target != INSTRUMENT_PARAM_INVALID) {
@@ -4649,6 +4778,8 @@ static void sa_refreshAutomationLeds(void)
  * Affiliates: menu_seqCellToTrackTarget(), va_resolveHeldValue(),
  * va_formatValue3(), VA_SEARCH_SCENE_TRACK_BIT(), va_scanService(),
  * va_queueMarkerTransaction(), va_applyVoiceMarkers() (the reference rule).
+ * S106 P8: the Generator page's field cells mark the same way (G32);
+ * sa_cellTarget()/sa_storedToCell()/sa_searchHit() carry the page's map.
  */
 static void sa_applyTrackMarkers(void)
 {
@@ -4661,8 +4792,9 @@ static void sa_applyTrackMarkers(void)
     uint8_t is2ndPage;
 
     /* S078 P3: runs on SEQ_PAGE with or without the held-step overlay; the
-     * held-value branches below test va_overlayActive themselves. */
-    if (menu_activePage != SEQ_PAGE)
+     * held-value branches below test va_overlayActive themselves. S106 P8:
+     * the Generator page's field cells mark the same way (G32). */
+    if (!sa_pageActive())
         return;
 
     activePage = (uint8_t)((menuIndex & MASK_PAGE) >> PAGE_SHIFT);
@@ -4677,7 +4809,7 @@ static void sa_applyTrackMarkers(void)
         uint8_t validity_bit = (uint8_t)(suppress_bit << 4u);
         uint8_t value7;
         instrument_param_id_t target =
-            menu_seqCellToTrackTarget(pos, menu_activeVoice);
+            sa_cellTarget(pos);
 
         if (target == INSTRUMENT_PARAM_INVALID) {
             /* Non-automatable cell: no marker. */
@@ -4688,7 +4820,7 @@ static void sa_applyTrackMarkers(void)
             uint8_t display_val =
                 (va_underlineSuppressed & validity_bit)
                     ? va_workingValue[knob_idx]
-                    : value7;
+                    : sa_storedToCell(pos, value7);
             int8_t right;
 
             va_formatValue3(&cell, display_val, val_text);
@@ -4706,8 +4838,7 @@ static void sa_applyTrackMarkers(void)
                 }
             }
         } else if (va_searchComplete &&
-                   (va_searchSceneMask &
-                    VA_SEARCH_SCENE_TRACK_BIT(pos)) != 0u &&
+                   sa_searchHit(pos) &&
                    (va_underlineSuppressed & suppress_bit) == 0u) {
             /*
              * S078 P3 clicked-in name marker. What: underlines the first
@@ -4737,7 +4868,7 @@ static void sa_applyTrackMarkers(void)
             uint8_t start = (uint8_t)(4u * i);
             uint8_t value7;
             instrument_param_id_t target =
-                menu_seqCellToTrackTarget(pos, menu_activeVoice);
+                sa_cellTarget(pos);
             uint8_t suppress_bit = (uint8_t)(1u << (pos & 3u));
             uint8_t validity_bit = (uint8_t)(suppress_bit << 4u);
 
@@ -4749,7 +4880,7 @@ static void sa_applyTrackMarkers(void)
                 uint8_t display_val =
                     (va_underlineSuppressed & validity_bit)
                         ? va_workingValue[pos & 3u]
-                        : value7;
+                        : sa_storedToCell(pos, value7);
                 int8_t right;
 
                 va_formatValue3(&cell, display_val, val_text);
@@ -4766,8 +4897,7 @@ static void sa_applyTrackMarkers(void)
                     }
                 }
             } else if (va_searchComplete &&
-                       (va_searchSceneMask &
-                        VA_SEARCH_SCENE_TRACK_BIT(pos)) != 0u &&
+                       sa_searchHit(pos) &&
                        (va_underlineSuppressed & suppress_bit) == 0u) {
                 /*
                  * S078 P3 overview name marker. What: underlines the first
@@ -5413,6 +5543,163 @@ static uint8_t menu_genFullValue(const menu_cell_t *cell, uint16_t value)
     return 1u;
 }
 
+/*
+ * Generator-page held-step and target helpers (S106 P8; W4, W6, SD-9).
+ *
+ * What: the field logic the shared held-step, search, record and clamp
+ * paths need, kept free of va_* state so the host test extracts it:
+ *  - menu_genCellField(): the field descriptor of sub-page-0 cell pos
+ *    (1..7 = field 0..6) for the active track in the viewed Scene, or NULL
+ *    (the gen cell, a field beyond the type's count, type off);
+ *  - menu_genCellLaneTarget(): that field's lane target ID for track, or
+ *    INSTRUMENT_PARAM_INVALID;
+ *  - menu_genStoredToCell(): a stored lane byte as the cell's field value
+ *    (identity for a non-field cell);
+ *  - menu_genNormalCellValue(): the field's value in the viewed Scene's
+ *    stored Normal lane (the seed with no held entry, Q17);
+ *  - menu_genHeldLaneByte(): the byte a held write stores on one step: that
+ *    step's own lane byte (haveStep), else the stored Normal lane, with the
+ *    field's bits replaced (L10);
+ *  - menu_genSearchBit(): 1 << lane for a lane target of track, else 0;
+ *  - menu_genCellSearchHit(): does a lane mask mark cell pos's field?
+ *  - menu_genFieldMax(): the largest value of a field cell (SD-4).
+ * Why: one map from cell to field to lane, shared by the held write (W4),
+ * the underline (G32), the record/clear/erase resolver (W6) and the clamp.
+ * Fields that share a lane (oct+nln, dir+vel) map to the same target, so
+ * they underline together and a held write keeps the partner field.
+ * Inputs: cell positions, lane bytes, target IDs; reads the viewed Scene
+ * and active track. Context: foreground (menu). Affiliates: gen_fieldDesc(),
+ * gen_fieldGet(), gen_fieldMergeLane(), sceneModTarget_genLaneId(),
+ * sceneModTarget_genLaneOf(), scene_getGenSettings().
+ */
+static const gen_field_desc_t *menu_genCellField(uint8_t pos)
+{
+    if (pos < 1u || pos > GEN_FIELDS_MAX)
+        return 0;
+    return gen_fieldDesc(menu_getViewedPattern(), menu_getActiveVoice(),
+                         (uint8_t)(pos - 1u));
+}
+
+static uint16_t menu_genCellLaneTarget(uint8_t pos, uint8_t track)
+{
+    const gen_field_desc_t *f = menu_genCellField(pos);
+
+    return f ? sceneModTarget_genLaneId(track, f->lane)
+             : (uint16_t)INSTRUMENT_PARAM_INVALID;
+}
+
+static uint8_t menu_genStoredToCell(uint8_t pos, uint8_t laneByte)
+{
+    const gen_field_desc_t *f = menu_genCellField(pos);
+    uint8_t lanes[GEN_LANES];
+
+    if (!f || f->lane >= GEN_LANES)
+        return laneByte;
+    memset(lanes, 0, sizeof(lanes));
+    lanes[f->lane] = laneByte;
+    return gen_fieldGet(f, lanes);
+}
+
+static uint8_t menu_genNormalCellValue(uint8_t pos)
+{
+    const gen_field_desc_t *f = menu_genCellField(pos);
+    const scene_gen_settings_t *g =
+        scene_getGenSettings(menu_getViewedPattern());
+    const uint8_t track = menu_getActiveVoice();
+
+    if (!f || !g || track >= NUM_TRACKS)
+        return 0u;
+    return gen_fieldGet(f, g->lane[track]);
+}
+
+static uint8_t menu_genHeldLaneByte(uint8_t pos, uint8_t haveStep,
+                                    uint8_t stepLane, uint8_t value)
+{
+    const gen_field_desc_t *f = menu_genCellField(pos);
+    const scene_gen_settings_t *g =
+        scene_getGenSettings(menu_getViewedPattern());
+    const uint8_t track = menu_getActiveVoice();
+
+    if (!f || f->lane >= GEN_LANES || !g || track >= NUM_TRACKS)
+        return (uint8_t)(value & 0x7Fu);
+    return gen_fieldMergeLane(f, haveStep ? stepLane : g->lane[track][f->lane],
+                              value);
+}
+
+static uint8_t menu_genSearchBit(uint16_t target, uint8_t track)
+{
+    uint8_t t;
+    uint8_t lane;
+
+    if (!sceneModTarget_genLaneOf(target, &t, &lane) || t != track)
+        return 0u;
+    return (uint8_t)(1u << lane);
+}
+
+static uint8_t menu_genCellSearchHit(uint8_t pos, uint8_t laneMask)
+{
+    const gen_field_desc_t *f = menu_genCellField(pos);
+
+    return (uint8_t)(f != 0 && f->lane < GEN_LANES &&
+                     ((laneMask >> f->lane) & 1u) != 0u);
+}
+
+static uint8_t menu_genFieldMax(uint16_t p)
+{
+    const gen_field_desc_t *f = (p >= PAR_GEN_FIELD0 && p <= PAR_GEN_FIELD6)
+        ? menu_genCellField((uint8_t)(p - PAR_GEN_FIELD0 + 1u)) : 0;
+
+    return f ? (uint8_t)(f->count - 1u) : 0u;
+}
+
+/*
+ * Generator mode's SEQ/TRACK surface (S106 P8, Q3; contract in menu.h).
+ *
+ * What: menu_genHeldStepsAllowed() - held SEQ steps edit fields only on the
+ * Generator page, for a non-off type in the viewed Scene (type off: the row
+ * is STEP's view and presses do nothing). menu_genSeqRowShowsOutput() - the
+ * row shows the track's output while its played type is not off and no
+ * steps are held; otherwise STEP's Pattern view of the viewed Scene (SD-8).
+ * menu_genCycleScreens() - a TRACK re-press: sub-page 1 -> first half;
+ * first half -> second half (when field 3 is shown); second half -> ato's
+ * sub-page (when shown); else first half. Edit mode ends (a gen browse
+ * left this way is abandoned, P7 A2), and the pots remap.
+ * Why: SELECT now selects bars as in STEP (Q3), so the screens use STEP's
+ * TRACK re-press idiom (menu_toggleStepTrackSettingsHalf()) and scroll
+ * chain (menu_moveToMenuItem()). Accessors: buttonHandler.c (press flash,
+ * TRACK re-press), ledHandler.c (the row painter). Context: foreground.
+ */
+uint8_t menu_genHeldStepsAllowed(void)
+{
+    return (uint8_t)(menu_activePage == GENERATOR_PAGE &&
+                     gen_trackType(menu_getViewedPattern(),
+                                   menu_getActiveVoice()) != &gen_typeOff);
+}
+
+uint8_t menu_genSeqRowShowsOutput(uint8_t track)
+{
+    if (menu_activePage == GENERATOR_PAGE && va_overlayActive)
+        return 0u;
+    return (uint8_t)(gen_trackType(seq_getTrackPlayedScene(track), track) !=
+                     &gen_typeOff);
+}
+
+void menu_genCycleScreens(void)
+{
+    const uint8_t sub = (uint8_t)((menuIndex & MASK_PAGE) >> PAGE_SHIFT);
+
+    editModeActive = 0u;
+    if (sub != 0u)
+        menuIndex = 0u;
+    else if ((menuIndex & MASK_PARAMETER) < 4u &&
+             menu_genCellVisible(PAR_GEN_FIELD3))
+        menuIndex = 4u;
+    else if (menu_genSubPageVisible(1u))
+        menuIndex = (uint8_t)(1u << PAGE_SHIFT);
+    else
+        menuIndex = 0u;
+    menu_endlessPotMappingChanged();
+}
 
 static uint8_t menu_lfoTargetPairForKind(instrument_binding_kind_t kind,
                                          uint8_t *pair_out,
@@ -7334,6 +7621,20 @@ static void menu_clampCellValue(const menu_cell_t *cell, uint16_t *value)
             /* S080 G: 44 next-scene values, 0..43. */
             if (*value > SCENE_CHAIN_NEXT_MAX)
                 *value = SCENE_CHAIN_NEXT_MAX;
+            return;
+        case PAR_GEN_FIELD0: case PAR_GEN_FIELD1: case PAR_GEN_FIELD2:
+        case PAR_GEN_FIELD3: case PAR_GEN_FIELD4: case PAR_GEN_FIELD5:
+        case PAR_GEN_FIELD6:
+            /*
+             * S106 P8 (SD-4): a generator field clamps to its own count
+             * (menu_genFieldMax()), not the tagged DTYPE_0B127's 127. Why:
+             * the held-step edit keeps its working value in
+             * va_workingValue[]; past the field's range a turn back would
+             * need many detents. The ordinary commit already clamps
+             * (gen_fieldMergeLane()); this makes the edit agree.
+             */
+            if (*value > menu_genFieldMax(cell->static_param))
+                *value = menu_genFieldMax(cell->static_param);
             return;
         default:
             break;
@@ -15236,6 +15537,13 @@ static uint8_t menu_stepAutomationCurrentValue(
         case SCENE_MOD_TARGET_KIND_EFFECT_MORPH:
             /* `fxm` stores seven bits like voice Morph. */
             return menu_morphAutomationStore(scene_getEffectMorphAmount(scene));
+        case SCENE_MOD_TARGET_KIND_GEN_LANE:
+            /* S106 P8 (W2, Q5): a new lane entry starts from the viewed
+             * Scene's stored Normal lane byte, not 0. Lanes 3 and 4 are
+             * packed (oct + nln, dir + vel), so the seed keeps both fields.
+             * The clamp below passes it (lane rows have max_value 127). */
+            (void)gen_laneStoredValue(scene, target, &value);
+            break;
         default:
             value = 0u;
             break;
@@ -16295,9 +16603,9 @@ static void menu_repaintGeneric(void)
     /*
      * S078 P2 §B / P3: the STEP track-cell markers are applied after the
      * ordinary SEQ frame is formatted, mirroring the VOICE pass above. It
-     * returns immediately on any page but SEQ_PAGE; on SEQ_PAGE it reports
-     * held values when the overlay is active and stored-data name markers
-     * otherwise.
+     * returns immediately on any page but SEQ_PAGE and (S106 P8) the
+     * Generator page; there it reports held values when the overlay is
+     * active and stored-data name markers otherwise.
      */
     sa_applyTrackMarkers();
 }
@@ -16347,10 +16655,9 @@ static void menu_encoderChangeParameter(int8_t inc)
      * or an ordinary commit. Affiliates: menu_seqCellToTrackTarget(),
      * sa_writeAutomationFromKnob().
      */
-    if (va_overlayActive && menu_activePage == SEQ_PAGE &&
+    if (va_overlayActive && sa_pageActive() &&      /* S106 P8: + Generator */
         activePage == 0u &&
-        menu_seqCellToTrackTarget(activeParameter, menu_activeVoice) !=
-            INSTRUMENT_PARAM_INVALID) {
+        sa_cellTarget(activeParameter) != INSTRUMENT_PARAM_INVALID) {
         sa_writeAutomationFromKnob(activeParameter, inc);
         return;
     }
@@ -16614,6 +16921,29 @@ static void menu_moveToMenuItem(int8_t inc)
     if (menu_activePage == SEQ_PAGE &&
         activePage == (int8_t)MENU_SEQ_TRACK_SUS_SUBPAGE &&
         activeParameter == 0 && inc < 0) {
+        menuIndex = 7u;
+        return;
+    }
+
+    /*
+     * Generator chain (S106 P8; plan §4, Q3).
+     *
+     * What: scrolling right from the last field (cell 7, nln) enters
+     * sub-page 1 (ato), and scrolling left from ato returns to cell 7, when
+     * both are shown for the active track's type. Why: SELECT now selects
+     * bars as in STEP mode, so the sub-page needs STEP's own route to its
+     * third screen (the chain above). Type off shows gen alone, so neither
+     * arm fires. Affiliates: menu_genSubPageVisible(), menu_genCellVisible(),
+     * menu_genCycleScreens() (the TRACK re-press route).
+     */
+    if (menu_activePage == GENERATOR_PAGE && activePage == 0 &&
+        activeParameter == 7 && inc > 0 && menu_genSubPageVisible(1u)) {
+        menuIndex = (uint8_t)(1u << PAGE_SHIFT);
+        return;
+    }
+    if (menu_activePage == GENERATOR_PAGE && activePage == 1 &&
+        activeParameter == 0 && inc < 0 &&
+        menu_genCellVisible(PAR_GEN_FIELD6)) {
         menuIndex = 7u;
         return;
     }
@@ -17965,7 +18295,7 @@ void menu_parseEncoder(int8_t inc, uint8_t button)
      * clicked-in single-parameter view, so a stale underline must not carry
      * over. Affiliates: sa_refreshAutomationLeds().
      */
-    if (btnClicked && menu_activePage == SEQ_PAGE && va_overlayActive) {
+    if (btnClicked && sa_pageActive() && va_overlayActive) {   /* S106 P8 */
         va_underlineSuppressed = 0u;
         sa_refreshAutomationLeds();
     }
@@ -18405,6 +18735,27 @@ static uint8_t menu_cellClearTarget(uint8_t active_page, uint8_t position,
     }
     if (cell.kind == MENU_CELL_STATIC) {
         /*
+         * Generator field cells (S106 P8; W6, plan §6.3).
+         *
+         * What: on the Generator page's sub-page 0, a field cell resolves
+         * to its lane target for the active track
+         * (menu_genCellLaneTarget()); gen and ato (and any cell type off
+         * hides) resolve to nothing. Why: this resolver is the one map from
+         * a cell to a Pattern target for three paths - a field edit
+         * recorded in LATCH/OVERDUB (menu_liveRecRecordCell(), G30),
+         * SHIFT+COPY plus a pot (a whole-Scene lane clear), and live erase
+         * by pot. A lane write records the whole lane byte, so recording
+         * nln also stamps oct (they share lane 3; plan Q26). Inputs: the
+         * sub-page and position. Output: out->pattern_target; fx_lane stays
+         * 0xff. Affiliates: liveRec_targetValue7() (its GEN_LANE arm, W2),
+         * menu_automationTargetCleared() (the underline).
+         */
+        if (menu_activePage == GENERATOR_PAGE && active_page == 0u) {
+            out->pattern_target = menu_genCellLaneTarget(position,
+                                                         menu_activeVoice);
+            return (uint8_t)(out->pattern_target != INSTRUMENT_PARAM_INVALID);
+        }
+        /*
          * STEP track settings pot clear (S078 P3, Bug 2).
          *
          * What: on SEQ_PAGE subpage 0, maps the pot's cell (first half: 0
@@ -18535,7 +18886,10 @@ static void menu_liveRecRecordCell(uint8_t subPage, uint8_t position)
         return;
     if (menu_activePage == EFFECT_PAGE && menuEffects_showMorph())
         return;
-    if (menu_activePage == SEQ_PAGE &&
+    /* S106 P8 (W6, SD-2): the Generator page edits the viewed Scene, so it
+     * records only when that is the active Scene - STEP's F-1c rule, which
+     * liveRec_targetOwned() and the LATCH stamp (Scene A) rely on. */
+    if ((menu_activePage == SEQ_PAGE || menu_activePage == GENERATOR_PAGE) &&
         menu_getViewedPattern() != scene_getActiveIndex())
         return;
     if (!menu_cellClearTarget(subPage, position, &target))
@@ -18614,14 +18968,14 @@ void menu_parseKnobDelta(uint8_t knobNr, int8_t delta)
      * Affiliates: copyClear_isClearMode(), sa_writeAutomationFromKnob(),
      * sa_clearAutomationFromKnob(), menu_seqCellToTrackTarget().
      */
-    if (va_overlayActive && menu_activePage == SEQ_PAGE &&
+    if (va_overlayActive && sa_pageActive() &&      /* S106 P8: + Generator */
         (menuIndex & MASK_PAGE) == 0u && knobNr < ENDLESS_POT_COUNT) {
         const uint8_t seqActiveParameter = (uint8_t)(menuIndex & MASK_PARAMETER);
         const uint8_t seqIs2ndPage =
             (uint8_t)((seqActiveParameter > 3u) ? 4u : 0u);
         const uint8_t seqCellPos = (uint8_t)(knobNr + seqIs2ndPage);
         const uint8_t seqAutomatable =
-            (uint8_t)(menu_seqCellToTrackTarget(seqCellPos, menu_activeVoice) !=
+            (uint8_t)(sa_cellTarget(seqCellPos) !=
                       INSTRUMENT_PARAM_INVALID);
 
         if (copyClear_ownsPots()) {
@@ -18908,8 +19262,10 @@ void menu_serviceRuntimeWidgets(void)
     if (menu_storageBusy && !menu_backgroundLoadReleasesPanel())
         return;
 
-    /* S106 P7 (G29): repaint the SEQ row when the active track rebuilt. */
-    if (menu_activePage == GENERATOR_PAGE &&
+    /* S106 P7 (G29): repaint the SEQ row when the active track rebuilt.
+     * S106 P8 (R13): not while steps are held - the row then shows STEP's
+     * held view, and a held write rebuilds the track. */
+    if (menu_activePage == GENERATOR_PAGE && !va_overlayActive &&
         ((gen_takeUiChanged() >> menu_activeVoice) & 1u) != 0u)
         led_updatePatternTrackView(menu_activeVoice,
                                    seq_getTrackPlayedScene(menu_activeVoice),
@@ -18969,6 +19325,48 @@ void menu_serviceRuntimeWidgets(void)
     if (menu_activePage == SEQ_PAGE) {
         if (va_overlayActive)
             va_updateHeldState();
+        va_scanService();
+        if (va_overlayActive)
+            va_underlineService();
+    }
+
+    /*
+     * Generator-page held-step services (S106 P8; Q3, SD-3, SD11).
+     *
+     * What: the first non-zero physical held mask with a non-off type
+     * starts the held view: the shared overlay state is armed (as
+     * menu_enterStepTrackAutomationOverlay() arms it for STEP), the held
+     * order is built, and the SEQ row is repainted, which now shows STEP's
+     * Pattern view (menu_genSeqRowShowsOutput() is 0 while the overlay is
+     * active). While it is active the held order is polled, and the release
+     * of the last step exits it through va_updateHeldState(), whose exit
+     * repaint shows the output again - the restore on release. The search
+     * (seven tracks, Q16) runs whether or not steps are held, and the
+     * underline debounce runs while they are. Why: Q3 - the view is a hold,
+     * a tap does nothing, so no hold timer is needed; Menu owns the va_*
+     * state. Inputs: buttonHandler_seqHeldMask(), menu_genHeldStepsAllowed().
+     * Outputs: va_overlayActive and the held order, the SEQ row, repaints.
+     * Cost: as the SEQ_PAGE block above. Affiliates: va_updateHeldState(),
+     * va_scanService(), va_underlineService(), led_updatePatternTrackView().
+     */
+    if (menu_activePage == GENERATOR_PAGE) {
+        if (!va_overlayActive && buttonHandler_seqHeldMask() != 0u &&
+            menu_genHeldStepsAllowed()) {
+            va_overlayActive = 1u;
+            va_underlineSuppressed = 0u;
+            va_heldMask = 0u;
+            va_heldCount = 0u;
+            memset(va_workingValue, 0, sizeof(va_workingValue));
+            /* S106 P8: paint the held view's base row first. A clicked-in
+             * field's lane view (sa_refreshAutomationLeds(), through
+             * va_updateHeldState()) must win on this first press. */
+            led_updatePatternTrackView(menu_activeVoice, menu_shownPattern,
+                                       0u, 0u);
+            va_updateHeldState();
+            menu_repaint();
+        } else if (va_overlayActive) {
+            va_updateHeldState();
+        }
         va_scanService();
         if (va_overlayActive)
             va_underlineService();
@@ -20253,7 +20651,9 @@ void menu_switchPage(uint8_t pageNr)
      * the SEQ_PAGE exit, so a STEP overlay could survive a mode change.
      */
     if ((was_voice_page && !menu_isVoicePage(pageNr)) ||
-        (menu_activePage == SEQ_PAGE && pageNr != SEQ_PAGE))
+        (menu_activePage == SEQ_PAGE && pageNr != SEQ_PAGE) ||
+        /* S106 P8: the Generator page's held view ends with the page. */
+        (menu_activePage == GENERATOR_PAGE && pageNr != GENERATOR_PAGE))
         va_resetOverlay();
 
     /* Leaving the Effect page discards an open type candidate and Morph view. */

@@ -98,3 +98,83 @@ static uint8_t menu_genCellCommit(uint16_t p, uint16_t value)
     }
     return 1u;
 }
+
+static const gen_field_desc_t *menu_genCellField(uint8_t pos)
+{
+    if (pos < 1u || pos > GEN_FIELDS_MAX)
+        return 0;
+    return gen_fieldDesc(menu_getViewedPattern(), menu_getActiveVoice(),
+                         (uint8_t)(pos - 1u));
+}
+
+static uint16_t menu_genCellLaneTarget(uint8_t pos, uint8_t track)
+{
+    const gen_field_desc_t *f = menu_genCellField(pos);
+
+    return f ? sceneModTarget_genLaneId(track, f->lane)
+             : (uint16_t)INSTRUMENT_PARAM_INVALID;
+}
+
+static uint8_t menu_genStoredToCell(uint8_t pos, uint8_t laneByte)
+{
+    const gen_field_desc_t *f = menu_genCellField(pos);
+    uint8_t lanes[GEN_LANES];
+
+    if (!f || f->lane >= GEN_LANES)
+        return laneByte;
+    memset(lanes, 0, sizeof(lanes));
+    lanes[f->lane] = laneByte;
+    return gen_fieldGet(f, lanes);
+}
+
+static uint8_t menu_genNormalCellValue(uint8_t pos)
+{
+    const gen_field_desc_t *f = menu_genCellField(pos);
+    const scene_gen_settings_t *g =
+        scene_getGenSettings(menu_getViewedPattern());
+    const uint8_t track = menu_getActiveVoice();
+
+    if (!f || !g || track >= NUM_TRACKS)
+        return 0u;
+    return gen_fieldGet(f, g->lane[track]);
+}
+
+static uint8_t menu_genHeldLaneByte(uint8_t pos, uint8_t haveStep,
+                                    uint8_t stepLane, uint8_t value)
+{
+    const gen_field_desc_t *f = menu_genCellField(pos);
+    const scene_gen_settings_t *g =
+        scene_getGenSettings(menu_getViewedPattern());
+    const uint8_t track = menu_getActiveVoice();
+
+    if (!f || f->lane >= GEN_LANES || !g || track >= NUM_TRACKS)
+        return (uint8_t)(value & 0x7Fu);
+    return gen_fieldMergeLane(f, haveStep ? stepLane : g->lane[track][f->lane],
+                              value);
+}
+
+static uint8_t menu_genSearchBit(uint16_t target, uint8_t track)
+{
+    uint8_t t;
+    uint8_t lane;
+
+    if (!sceneModTarget_genLaneOf(target, &t, &lane) || t != track)
+        return 0u;
+    return (uint8_t)(1u << lane);
+}
+
+static uint8_t menu_genCellSearchHit(uint8_t pos, uint8_t laneMask)
+{
+    const gen_field_desc_t *f = menu_genCellField(pos);
+
+    return (uint8_t)(f != 0 && f->lane < GEN_LANES &&
+                     ((laneMask >> f->lane) & 1u) != 0u);
+}
+
+static uint8_t menu_genFieldMax(uint16_t p)
+{
+    const gen_field_desc_t *f = (p >= PAR_GEN_FIELD0 && p <= PAR_GEN_FIELD6)
+        ? menu_genCellField((uint8_t)(p - PAR_GEN_FIELD0 + 1u)) : 0;
+
+    return f ? (uint8_t)(f->count - 1u) : 0u;
+}

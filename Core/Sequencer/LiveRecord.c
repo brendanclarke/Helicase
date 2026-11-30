@@ -767,6 +767,21 @@ static uint8_t liveRec_targetValue7(uint16_t target)
                 return 0u;
             return r->track_scale[slot];
         }
+        case SCENE_MOD_TARGET_KIND_GEN_LANE: {
+            /*
+             * A generator lane (S106 P8; W2, plan Q5). What: the stored
+             * Normal lane byte of Scene A - the value the Generator page
+             * shows and a field edit writes - for LATCH's re-stamp and the
+             * first-change write. Why: like every arm above it, the stamp is
+             * the menu's value, never a Morph position or a step overlay
+             * (gen_effectiveLanes()). Reached once W6 (menu.c
+             * menu_cellClearTarget()) sends a field edit through
+             * liveRec_paramIn(). Affiliate: gen_laneStoredValue().
+             */
+            uint8_t v;
+
+            return gen_laneStoredValue(a, target, &v) ? v : 0u;
+        }
         default:
             return 0u;
         }

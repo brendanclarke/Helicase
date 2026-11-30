@@ -25,7 +25,8 @@
  * Contexts: TIM3 reads gen_readStep() and the masks. gen_tracksSwitched(),
  * gen_patternChanged() are any-context (PRIMASK, byte stores). Everything
  * else is foreground.
- * Affiliates: sequencer.c (seq_stepRead(), the ato gate, the switch hooks),
+ * Affiliates: GeneratorArp.c (the arp type),
+ * sequencer.c (seq_stepRead(), the ato gate, the switch hooks),
  * SceneModTargets.c (GEN_LANE rows), SceneData.c, PatternData.c
  * (pat_markSceneDirty()), menu.c (the Generator page cells), LiveRecord.c
  * (V6, V8), timebase.c (gen_service()).
@@ -52,7 +53,8 @@
 /* Stored type ids: the registry order is the storage schema. Append only. */
 enum {
     GEN_TYPE_OFF = 0u,
-    GEN_TYPE_COUNT          /* S106 P8 inserts GEN_TYPE_ARP before this */
+    GEN_TYPE_ARP = 1u,      /* S106 P8: the arpeggiator (GeneratorArp.c) */
+    GEN_TYPE_COUNT
 };
 
 /* Field flags (gen_field_desc_t.flags). */
@@ -82,6 +84,12 @@ typedef struct {
 #define GEN_F_WRAPS           0x02u /* the build depends on the effective length */
 #define GEN_F_LEGATO_INPUT    0x04u /* live record writes s-l for overlapping notes (V6) */
 #define GEN_F_SUSTAIN_ON      0x08u /* choosing the type sets sustain mode on (V9) */
+/*
+ * The type's ato default (S106 P8, Q12): gen_setType() writes bit 7 of the
+ * type byte from this flag at every type change, so ato resets with the
+ * lanes. A type without it starts with ato off; off never reads it.
+ */
+#define GEN_F_ATO_ON          0x10u
 
 /* What a build gets (S106 P7). trig is zeroed; spec rows hold the slot map. */
 typedef struct {
@@ -115,6 +123,8 @@ typedef struct {
 } gen_input_t;
 
 extern const gen_type_desc_t gen_typeOff;
+/* S106 P8: the arpeggiator's registry row (GeneratorArp.c). */
+extern const gen_type_desc_t gen_typeArp;
 
 /*
  * TIM3-visible masks (bit t = track t), written in the foreground under
@@ -141,6 +151,13 @@ uint8_t gen_fieldMergeLane(const gen_field_desc_t *f, uint8_t laneByte,
 void gen_fieldText3(const gen_field_desc_t *f, uint8_t value, char out[3]);
 uint8_t gen_fieldsOfTarget(uint8_t scene, uint8_t track, uint16_t target);
 uint8_t gen_laneInUse(uint8_t track, uint8_t lane);
+/*
+ * A lane target's stored Normal lane byte (S106 P8, W2). *value receives
+ * scene's lane[track][lane] (7-bit) and 1 is returned for a GEN_LANE ID;
+ * any other target returns 0 and leaves *value alone. Reads the Normal
+ * endpoint only (never the Morph view or a step overlay). Foreground.
+ */
+uint8_t gen_laneStoredValue(uint8_t scene, uint16_t target, uint8_t *value);
 uint8_t gen_trackRoutes(uint8_t track);
 uint8_t gen_typeFlags(uint8_t scene, uint8_t track);
 void gen_setType(uint8_t scene, uint8_t track, uint8_t type, uint8_t primary);

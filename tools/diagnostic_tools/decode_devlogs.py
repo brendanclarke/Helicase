@@ -1170,6 +1170,16 @@ def trace_record_text(index: int, stage: int, flags: int, tick: int,
                           f"(voiceControl_processPending + seq_rampService) "
                           f"{what} {value} cycles/block "
                           f"({100.0 * value / budget:.1f}% CPU)")
+            elif n in (26, 27, 28):
+                # S106 P8 (SD-6): generator build probe, GeneratorEngine.c
+                if n == 28:
+                    detail = (f"{enum_name} via {producer}: generator builds "
+                              f"in the window {value}")
+                else:
+                    what = ("largest single build" if n == 26
+                            else "largest switch-time build")
+                    detail = (f"{enum_name} via {producer}: generator {what} "
+                              f"{value} cycles ({value / 216.0:.1f} us)")
             else:
                 name = sections.get(flags >> 3, f"section {flags >> 3}")
                 detail = (f"{enum_name} via {producer}: mixer {name} average "

@@ -78,14 +78,16 @@ GEN_HOST_INC := -I. -I$(GEN) -I$(ROOT) -I$(ROOT)/Core \
         space space_cpu_check colloid colloid_tables colloid_cpu_check \
         tetrakt tetrakt_tables tetrakt_cpu_check katran katran_tables katran_cpu_check \
         distortion dist_makeup_table scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space \
-        seq_scenemask im_typeguard scene_targets scene_gen scene_replaced gen_engine menu_genfield
+        seq_scenemask im_typeguard scene_targets scene_gen scene_replaced gen_engine menu_genfield \
+        gen_arp
 all: oscillator modulation voice_control vc_strip sequencer seq_steplen seq_conditions seq_tempo seq_rollclass instrument_manager im_trigger samples \
      sampleoptimize run_modes special_tags stock_tables voicefold fold_tables pwm_tables \
      crumpbit crumpbit_tables alkaline alkaline_tables alk_post_tables lfo lfo_rate_table \
      space colloid colloid_tables distortion dist_makeup_table tetrakt tetrakt_tables \
      katran katran_tables \
      buscomp scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space \
-     seq_scenemask im_typeguard scene_targets scene_gen scene_replaced gen_engine menu_genfield
+     seq_scenemask im_typeguard scene_targets scene_gen scene_replaced gen_engine menu_genfield \
+     gen_arp
 
 # S101 P3: the Spc chain's spatializer and the Cymbal/HiHat LP (voiceSpace.c),
 # laws SP-RING .. LP1-STAB (modules/voice_space.c), and two breaks that must
@@ -560,6 +562,7 @@ scene_targets: | $(GEN)
 	  --func sceneModTarget_copyPadded \
 	  --func sceneModTarget_descriptor --func sceneModTarget_valid \
 	  --func sceneModTarget_genLaneOf --func sceneModTarget_genLaneId \
+	  --func sceneModTarget_genLaneRetarget \
 	  --func sceneModTarget_formatShort --func sceneModTarget_formatFull \
 	  --func sceneModTarget_step --func sceneModTarget_count \
 	  --out $(GEN)/scene_targets_funcs.c
@@ -588,6 +591,17 @@ scene_targets: | $(GEN)
 	@if ./build/scene_targets_break_inuse >/dev/null 2>&1; then \
 	  echo "scene_targets_break_inuse: FAILED (a lane valid without its type was not caught)"; \
 	  exit 1; else echo "scene_targets_break_inuse: caught (ST-5 fails as expected)"; fi
+	# S106 P8 (W3): the copied lane stays on its source track; ST-8 must fail.
+	mkdir -p build/break_scene_targets_retarget
+	sed 's/? sceneModTarget_genLaneId(dst_track, lane)/? id/' \
+	  $(GEN)/scene_targets_funcs.c > build/break_scene_targets_retarget/scene_targets_funcs.c
+	@grep -q 'moved = (track == src_track) ? id' build/break_scene_targets_retarget/scene_targets_funcs.c || \
+	  { echo "scene_targets_break_retarget: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_scene_targets_retarget -I$(GEN) $(HOSTFLAGS) \
+	  modules/scene_targets.c -o build/scene_targets_break_retarget -lm
+	@if ./build/scene_targets_break_retarget >/dev/null 2>&1; then \
+	  echo "scene_targets_break_retarget: FAILED (the unmoved lane was not caught)"; \
+	  exit 1; else echo "scene_targets_break_retarget: caught (ST-8 fails as expected)"; fi
 
 # S106 P7: the generator Scene block and its AutoSave cells, laws SG-1..SG-3
 # and SG-5..SG-7 in modules/scene_gen.c. Break: the cell base 76 -> 77;
@@ -676,16 +690,36 @@ gen_engine: | $(GEN)
 	@if ./build/gen_engine_break >/dev/null 2>&1; then \
 	  echo "gen_engine_break: FAILED (the inverted pass rule was not caught)"; \
 	  exit 1; else echo "gen_engine_break: caught (GE-9 fails as expected)"; fi
+	# S106 P8 (Q12): ato kept from the old byte; GE-11 must fail.
+	mkdir -p build/break_gen_engine_ato
+	sed 's/(uint8_t)(type | ((d->flags \& GEN_F_ATO_ON) ? GEN_ATO_BIT/(uint8_t)(type | ((g->type[track] \& GEN_ATO_BIT) ? GEN_ATO_BIT/' \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  > build/break_gen_engine_ato/GeneratorEngine.c
+	@grep -q 'g->type\[track\] & GEN_ATO_BIT) ? GEN_ATO_BIT' build/break_gen_engine_ato/GeneratorEngine.c || \
+	  { echo "gen_engine_break_ato: sed did not apply"; exit 1; }
+	$(HOSTCC) $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h modules/gen_engine.c \
+	  build/break_gen_engine_ato/GeneratorEngine.c \
+	  -o build/gen_engine_break_ato -lm
+	@if ./build/gen_engine_break_ato >/dev/null 2>&1; then \
+	  echo "gen_engine_break_ato: FAILED (ato kept was not caught)"; \
+	  exit 1; else echo "gen_engine_break_ato: caught (GE-11 fails as expected)"; fi
 
-# S106 P7: the Generator page's cell logic, laws MG-1 .. MG-7 in
-# modules/menu_genfield.c. Breaks: the field merge replaced by an assignment
-# (MG-3 must fail); the browse ignoring edit mode (MG-7 must fail; A2).
+# S106 P7: the Generator page's cell logic, laws MG-1 .. MG-12 in
+# modules/menu_genfield.c (S106 P8: MG-8..MG-12, the field helpers). Breaks:
+# the field merge replaced by an assignment (MG-3); the browse ignoring edit
+# mode (MG-7, A2); the held write losing the step's own bits (MG-9); the
+# field clamp at 127 (MG-12).
 menu_genfield: | $(GEN)
 	$(EX) --src $(ROOT)/Core/Bank/Scene/Preset/ParameterArray.h \
 	  --enum ParamEnums --out $(GEN)/menu_genfield_ids.h
 	$(EX) --src $(ROOT)/Core/Menu/menu.c \
 	  --func menu_isGenParam --func menu_genCellVisible \
 	  --func menu_genCellValue --func menu_genCellCommit \
+	  --func menu_genCellField --func menu_genCellLaneTarget \
+	  --func menu_genStoredToCell --func menu_genNormalCellValue \
+	  --func menu_genHeldLaneByte --func menu_genSearchBit \
+	  --func menu_genCellSearchHit --func menu_genFieldMax \
 	  --out $(GEN)/menu_genfield_funcs.c
 	$(HOSTCC) $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
 	  -include gen_host.h modules/menu_genfield.c \
@@ -719,6 +753,71 @@ menu_genfield: | $(GEN)
 	@if ./build/menu_genfield_break_browse >/dev/null 2>&1; then \
 	  echo "menu_genfield_break_browse: FAILED (an abandoned browse was not caught)"; \
 	  exit 1; else echo "menu_genfield_break_browse: caught (MG-7 fails as expected)"; fi
+	# S106 P8 (W4, L10): a held write ignores the step's own lane byte;
+	# MG-9 must fail.
+	mkdir -p build/break_menu_genfield_held
+	sed 's/haveStep ? stepLane : /haveStep ? 0u : /' \
+	  $(GEN)/menu_genfield_funcs.c > build/break_menu_genfield_held/menu_genfield_funcs.c
+	@grep -q 'haveStep ? 0u : ' build/break_menu_genfield_held/menu_genfield_funcs.c || \
+	  { echo "menu_genfield_break_held: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_menu_genfield_held $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h modules/menu_genfield.c \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  -o build/menu_genfield_break_held -lm
+	@if ./build/menu_genfield_break_held >/dev/null 2>&1; then \
+	  echo "menu_genfield_break_held: FAILED (the lost step bits were not caught)"; \
+	  exit 1; else echo "menu_genfield_break_held: caught (MG-9 fails as expected)"; fi
+	# S106 P8 (SD-4): the field clamp at 127; MG-12 must fail.
+	mkdir -p build/break_menu_genfield_clamp
+	sed 's/return f ? (uint8_t)(f->count - 1u) : 0u;/return f ? 127u : 0u;/' \
+	  $(GEN)/menu_genfield_funcs.c > build/break_menu_genfield_clamp/menu_genfield_funcs.c
+	@grep -q 'return f ? 127u : 0u;' build/break_menu_genfield_clamp/menu_genfield_funcs.c || \
+	  { echo "menu_genfield_break_clamp: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_menu_genfield_clamp $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h modules/menu_genfield.c \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  -o build/menu_genfield_break_clamp -lm
+	@if ./build/menu_genfield_break_clamp >/dev/null 2>&1; then \
+	  echo "menu_genfield_break_clamp: FAILED (the 127 clamp was not caught)"; \
+	  exit 1; else echo "menu_genfield_break_clamp: caught (MG-12 fails as expected)"; fi
+
+# S106 P8: the arpeggiator type, laws GA-1 .. GA-14 in modules/gen_arp.c
+# (GeneratorArp.c included over the firmware engine). Breaks: a rel step made
+# exclusive (GA-2 must fail); shf's step forced to 2 (GA-7 must fail).
+gen_arp: | $(GEN)
+	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.h \
+	  --macro SEQ_ROLL_SUS --macro SEQ_ROLL_LEG --macro SEQ_ROLL_SL \
+	  --macro SEQ_ROLL_HOLDS --macro SEQ_ROLL_LEGATO \
+	  --out $(GEN)/gen_arp_roll.h
+	$(HOSTCC) $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h -include gen_arp_roll.h modules/gen_arp.c \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  -o build/gen_arp -lm
+	./build/gen_arp
+	mkdir -p build/break_gen_arp
+	sed 's/endRel = t;            \/\* an empty rel: inclusive \*\//w--; endRel = t;/' \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorArp.c > build/break_gen_arp/GeneratorArp.c
+	@grep -q 'w--; endRel = t;' build/break_gen_arp/GeneratorArp.c || \
+	  { echo "gen_arp_break: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_gen_arp $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h -include gen_arp_roll.h modules/gen_arp.c \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  -o build/gen_arp_break -lm
+	@if ./build/gen_arp_break >/dev/null 2>&1; then \
+	  echo "gen_arp_break: FAILED (an exclusive rel was not caught)"; \
+	  exit 1; else echo "gen_arp_break: caught (GA-2 fails as expected)"; fi
+	mkdir -p build/break_gen_arp_shf
+	sed 's/q->shfA = a;/q->shfA = 2u;/' \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorArp.c > build/break_gen_arp_shf/GeneratorArp.c
+	@grep -q 'q->shfA = 2u;' build/break_gen_arp_shf/GeneratorArp.c || \
+	  { echo "gen_arp_break_shf: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_gen_arp_shf $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h -include gen_arp_roll.h modules/gen_arp.c \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  -o build/gen_arp_break_shf -lm
+	@if ./build/gen_arp_break_shf >/dev/null 2>&1; then \
+	  echo "gen_arp_break_shf: FAILED (a non-permutation shf was not caught)"; \
+	  exit 1; else echo "gen_arp_break_shf: caught (GA-7 fails as expected)"; fi
 
 # S104 P1: tempo in 1/100 BPM (laws in modules/seq_tempo.c). Break: the
 # integer 60000 / bpm period must fail TP-PERIOD at 133.00.

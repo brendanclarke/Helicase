@@ -1044,8 +1044,20 @@ uint8_t menu_areMuteLedsShown(void);
 uint8_t menu_getActiveVoice(void);
 void menu_setActiveVoice(uint8_t voiceNr);
 void menu_sendAllGlobals(void);
-/* S106 P7: SELECT in Generator mode - does sub-page 0/1 show a cell? */
+/* S106 P7: does Generator sub-page 0/1 show a cell? (S106 P8: the ato
+ * routes - the scroll chain and the TRACK re-press - not SELECT, Q3.) */
 uint8_t menu_genSubPageVisible(uint8_t subPage);
+/*
+ * Generator mode's SEQ/TRACK surface (S106 P8, Q3; menu.c "Generator page
+ * cells"). menu_genHeldStepsAllowed(): the page is shown and the active
+ * track's type in the viewed Scene is not off (held steps edit fields).
+ * menu_genSeqRowShowsOutput(): the SEQ row shows the track's output (a
+ * non-off type, no steps held) rather than STEP's Pattern view.
+ * menu_genCycleScreens(): a TRACK re-press - first half, second half, ato.
+ */
+uint8_t menu_genHeldStepsAllowed(void);
+uint8_t menu_genSeqRowShowsOutput(uint8_t track);
+void menu_genCycleScreens(void);
 
 void numtostrpu(char *buf, uint8_t num, char pad);
 void numtostrps(char *buf, int8_t num);

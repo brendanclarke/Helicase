@@ -252,8 +252,10 @@ static const Page menuStaticPages[MENU_STATIC_PAGE_COUNT][NUM_SUB_PAGES] = {
 /* GENERATOR_PAGE (S106 P7; SD8)
  * Sub-page 0: gen and the type's fields 0..6 as two halves of four; a
  * field beyond the type's count reads as empty (menu_genCellVisible()), so
- * off shows gen alone. Sub-page 1: ato (shown when the type is not
- * off); cell 1 is reserved for the commit cell (AQ8). Labels and values come
+ * off shows gen alone. Sub-page 1: ato (shown when the type is not off),
+ * reached by scrolling right from the last field or by re-pressing the active
+ * TRACK (S106 P8, Q3: SELECT selects bars as in STEP mode); cell 1 is
+ * reserved for the commit cell (AQ8). Labels and values come
  * from the generator registry, never from parameter_values[] (SD10).
  */
 {

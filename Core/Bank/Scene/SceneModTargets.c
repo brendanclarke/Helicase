@@ -389,6 +389,36 @@ uint16_t sceneModTarget_genLaneId(uint8_t track, uint8_t lane)
     return (uint16_t)(SCENE_MOD_TARGET_BASE + ((k < 6u) ? (8u + k) : (29u + k)));
 }
 
+uint8_t sceneModTarget_genLaneRetarget(uint16_t id, uint8_t src_track,
+                                       uint8_t dst_track, uint16_t *out)
+{
+    uint8_t track;
+    uint8_t lane;
+    uint16_t moved;
+
+    /*
+     * Move a copied lane to the destination track (S106 P8; W3, Q6).
+     *
+     * What: a lane of the copied track becomes the same lane of the
+     * destination track; a lane of any other track stays where it is (an
+     * entry on the copied steps may drive another track's arp, and keeps
+     * doing so). Why: a track copy carries the generator settings (P6
+     * §6.1), so its own-lane automation must drive the copy, as Voice
+     * Morph and FX send follow their slot. The lane's voice_slot is the
+     * track (0..6), not the instrument slot ccCopy_slotOf() gives (track 6
+     * shares slot 5). Inputs: a target ID, the copy's tracks. Output: 1 for
+     * a lane (with *out set), 0 otherwise. Accessor: ccCopy_retarget()
+     * (copyOps.c). Affiliates: sceneModTarget_genLaneOf(),
+     * sceneModTarget_genLaneId().
+     */
+    if (!out || !sceneModTarget_genLaneOf(id, &track, &lane))
+        return 0u;
+    moved = (track == src_track) ? sceneModTarget_genLaneId(dst_track, lane)
+                                 : id;
+    *out = (moved == INSTRUMENT_PARAM_INVALID) ? id : moved;
+    return 1u;
+}
+
 uint8_t sceneModTarget_count(void)
 {
     /*

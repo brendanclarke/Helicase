@@ -1515,13 +1515,26 @@ void led_updatePatternTrackView(uint8_t track, uint8_t pattern,
         return;
 
     start = (uint8_t)(menu_currentBar * NUM_STEPS_PER_BAR);
-    for (i = 0; i < NUM_STEPS_PER_BAR; i++) {
-        /* S106 P7 (G29): in Generator mode the row shows what the track
-         * plays (the generated triggers on a routed track). */
-        uint8_t on = (buttonHandler_getMode() == SELECT_MODE_GEN)
-            ? gen_outputBit(track, (uint8_t)(start + i))
-            : pat_isStepActive(track, (uint8_t)(start + i), pattern);
-        led_setValue(on, (uint8_t)(LED_STEP1 + i));
+    /*
+     * S106 P7 (G29) / S106 P8 (Q3, SD-8): in Generator mode the row shows
+     * the track's output (gen_outputBit()) while its type is not off and no
+     * steps are held; with type off, or while steps are held, it shows
+     * STEP's view - the viewed Scene's Pattern. Every other mode is
+     * unchanged. Affiliates: menu_genSeqRowShowsOutput(), gen_outputBit().
+     */
+    {
+        const uint8_t genMode =
+            (uint8_t)(buttonHandler_getMode() == SELECT_MODE_GEN);
+        const uint8_t genOut =
+            (uint8_t)(genMode && menu_genSeqRowShowsOutput(track));
+        const uint8_t rowScene = genMode ? menu_getViewedPattern() : pattern;
+
+        for (i = 0; i < NUM_STEPS_PER_BAR; i++) {
+            uint8_t on = genOut
+                ? gen_outputBit(track, (uint8_t)(start + i))
+                : pat_isStepActive(track, (uint8_t)(start + i), rowScene);
+            led_setValue(on, (uint8_t)(LED_STEP1 + i));
+        }
     }
 
     if (updateSelectRow)

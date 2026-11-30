@@ -83,6 +83,14 @@ typedef enum {
  */
 uint8_t sceneModTarget_genLaneOf(uint16_t id, uint8_t *track, uint8_t *lane);
 uint16_t sceneModTarget_genLaneId(uint8_t track, uint8_t lane);
+/*
+ * Retarget a lane for a track copy (S106 P8; W3, plan Q6).
+ * 1 for a lane ID: *out is the same lane of dst_track when the lane belongs
+ * to src_track, else the ID unchanged. 0 for any other target (*out
+ * untouched). Pure index arithmetic; any context.
+ */
+uint8_t sceneModTarget_genLaneRetarget(uint16_t id, uint8_t src_track,
+                                       uint8_t dst_track, uint16_t *out);
 
 typedef enum {
     SCENE_MOD_TARGET_USE_VELOCITY   = 1u << 0,

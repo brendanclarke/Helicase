@@ -1,5 +1,5 @@
 /*
- * gen_engine.c - host laws GE-1 .. GE-14 (HP7) and GR-1 .. GR-7 (HP6) for
+ * gen_engine.c - host laws GE-1 .. GE-15 (HP7) and GR-1 .. GR-7 (HP6) for
  * the type-agnostic generator engine and the routed step read (S106 P7).
  *
  * What:       compiles the firmware's GeneratorEngine.c with -DGEN_HOST_TEST
@@ -33,6 +33,7 @@ uint8_t host_trig[GEN_HOST_SCENES][NUM_TRACKS][NUM_STEPS];
 pat_step_specials_t host_spec[GEN_HOST_SCENES][NUM_TRACKS][NUM_STEPS];
 pat_scene_region_t host_region[GEN_HOST_SCENES];
 uint32_t host_tim2;
+uint32_t host_tim2_step;
 uint8_t host_sustain_calls;
 uint8_t host_release_calls;
 uint8_t host_release_brk;
@@ -90,7 +91,7 @@ static void tstBuild(const gen_build_ctx_t *ctx)
 
 const gen_type_desc_t gen_typeTst = {
     "tst", "Test    ", tstFields, 2u,
-    GEN_F_PASS_WHEN_EMPTY | GEN_F_SUSTAIN_ON,
+    GEN_F_PASS_WHEN_EMPTY | GEN_F_SUSTAIN_ON | GEN_F_ATO_ON,
     { PAT_SPECIAL_NOTE_BIT, PAT_SPECIAL_VEL_BIT, PAT_SPECIAL_COND_BIT,
       PAT_SPECIAL_ROLL_BIT },
     tstBuild
@@ -180,12 +181,14 @@ int main(void)
         host_gen[0].type[i] = 1u;
     gen_tracksSwitched(0x0Fu);
     host_tim2 = 0u;
+    host_tim2_step = (GEN_BUILD_BUDGET_US * 2u) / 3u;
     gen_buildNow(0x0Fu);
     expect(__builtin_popcount(gen_readyMask & 0x0Fu) == 1,
            "GE-3: the budget allows one build", gen_readyMask, 0u);
     gen_service();
     expect(__builtin_popcount(gen_readyMask & 0x0Fu) == 2,
            "GE-3: one more at the service pass", gen_readyMask, 0u);
+    host_tim2_step = 0u;
 
     /* GE-4: gen_relMask() marks empty rel steps only. */
     resetAll();
@@ -284,14 +287,15 @@ int main(void)
     expect(lane[2] == 1u, "GE-10: the transport clear restores the lane",
            lane[2], 0u);
 
-    /* GE-11: a type change resets both lane sets, keeps ato, sets sustain
-     * only in the primary Scene and releases holds only on the played Scene. */
+    /* GE-11: a type change resets both lane sets, takes ato from the new
+     * type's GEN_F_ATO_ON (S106 P8, Q12), sets sustain only in the
+     * primary Scene and releases holds only on the played Scene. */
     resetAll();
-    host_gen[0].type[0] = 0x80u;      /* off, ato set */
+    host_gen[0].type[0] = 0x00u;      /* off, ato clear */
     memset(host_gen[0].lane[0], 0x55, GEN_LANES);
     memset(host_gen[0].lane_morph[0], 0x55, GEN_LANES);
     gen_setType(0u, 0u, 1u, 1u);
-    expect(host_gen[0].type[0] == 0x81u, "GE-11: type keeps ato",
+    expect(host_gen[0].type[0] == 0x81u, "GE-11: ato comes from the type",
            host_gen[0].type[0], 0u);
     expect(host_gen[0].lane[0][0] == 0u &&
            host_gen[0].lane_morph[0][0] == 0u,
@@ -314,6 +318,10 @@ int main(void)
         expect(host_gen[0].type[0] == before,
                "GE-11: an unchanged type writes nothing", 0u, 0u);
     }
+    /* GE-11: off carries no ato; leaving a type clears it. */
+    gen_setType(0u, 0u, 0u, 1u);
+    expect(host_gen[0].type[0] == 0x00u, "GE-11: off clears ato",
+           host_gen[0].type[0], 0u);
 
     /* GE-12: laneInUse and fieldsOfTarget. */
     resetAll();
@@ -345,6 +353,24 @@ int main(void)
      * build; the engine dispatched it above. */
     expect(gen_typeCount() == 2u && gen_typeDesc(1u) == &gen_typeTst,
            "GE-14: the test type is data only", gen_typeCount(), 0u);
+
+    /* GE-15: gen_laneStoredValue() reads the stored Normal lane (W2), not
+     * the Morph lane or a step overlay; a non-lane target reads nothing. */
+    resetAll();
+    host_gen[0].lane[1][3] = 0x2Au;
+    host_gen[0].lane_morph[1][3] = 0x11u;
+    gen_setStepOverride(1u, 3u, 0x33u);
+    {
+        uint8_t v = 0u;
+        /* track 1 lane 3: k = 8 -> index 37 -> ID 421 */
+        expect(gen_laneStoredValue(0u, 421u, &v) == 1u && v == 0x2Au,
+               "GE-15: the stored Normal lane", v, 0u);
+        v = 0x77u;
+        expect(gen_laneStoredValue(0u, 384u + 21u, &v) == 0u && v == 0x77u,
+               "GE-15: a length target is not a lane", v, 0u);
+    }
+    gen_clearAllStepOverrides();
+    gen_service();
 
     /* GR-1: with only off registered the read is the Pattern bit and
      * specials (the inert-identity gate). */
@@ -435,6 +461,6 @@ int main(void)
         printf("gen_engine: %d failure(s)\n", failures);
         return 1;
     }
-    printf("gen_engine: GE-1..GE-14 and GR-1..GR-7 pass\n");
+    printf("gen_engine: GE-1..GE-15 and GR-1..GR-7 pass\n");
     return 0;
 }

@@ -2581,6 +2581,27 @@ static void buttonHandler_seqButtonPressed(uint8_t seqButtonPressed)
 {
     uint8_t ledNr = (uint8_t)(seqButtonPressed + LED_STEP1);
 
+    /*
+     * Generator mode (S106 P8, Q3).
+     *
+     * What: a SEQ press never edits the Pattern here. With a non-off type
+     * (menu_genHeldStepsAllowed()) the pressed step flashes while held, as
+     * STEP mode's held steps do (S099 P3); Menu's service starts the held
+     * view from the physical mask (menu.c, SD-3). With type off nothing
+     * happens: the row is STEP's read-only view. SHIFT changes nothing (the
+     * SHIFT Morph view is momentary; held writes store absolute lane
+     * values). Why: Q3 - a tap does nothing; the view is a hold. No hold
+     * timer is armed, so the legacy STEP automation arm at the timer's
+     * expiry is never reached in this mode. Affiliates:
+     * buttonHandler_seqButtonReleased() (the flash stop), menu.c
+     * "Generator-page held-step services".
+     */
+    if (bh_state.selectButtonMode == SELECT_MODE_GEN) {
+        if (menu_genHeldStepsAllowed())
+            led_setBlinkLed(ledNr, 1);
+        return;
+    }
+
     if (buttonHandler_getShift()) {
         switch (bh_state.selectButtonMode) {
         case SELECT_MODE_VOICE:
@@ -2723,6 +2744,12 @@ static void buttonHandler_seqButtonReleased(uint8_t seqButtonPressed)
      * stops flashing, and the last one closes the edit */
     if (bh_voiceStepEdit && bh_state.selectButtonMode == SELECT_MODE_VOICE) {
         buttonHandler_voiceStepEditRelease(ledNr, seqButtonPressed);
+        return;
+    }
+    /* S106 P8 (Q3): in Generator mode a release only stops its step's
+     * flash; the last release ends the held view in Menu's service. */
+    if (bh_state.selectButtonMode == SELECT_MODE_GEN) {
+        led_setBlinkLed(ledNr, 0);
         return;
     }
     /* S099 P3: in STEP mode every held step flashes; a released step that is
@@ -3024,16 +3051,17 @@ static void handleModeButtons(uint8_t mode)
          * What: the page edits the active track's generator in the viewed
          * Scene; the SEQ row shows what the track plays (G29). Why: mode
          * 0x06 has been free since S097. Outputs: page, sub-page 0, cursor
-         * reset, SEQ/SELECT rows.
+         * reset, SEQ row (the output, or STEP's view for type off) and SELECT
+         * row (the bar, S106 P8).
          */
         led_clearSequencerLeds();
         led_clearSelectLeds();
         menu_switchPage(GENERATOR_PAGE);
         menu_switchSubPage(0u);
         menu_resetActiveParameter();
-        led_setActiveSelectButton(0u);
+        /* S106 P8 (Q3): the SELECT row shows the viewed bar, as in STEP. */
         led_updatePatternTrackView(menu_getActiveVoice(),
-            seq_getTrackPlayedScene(menu_getActiveVoice()), 0u, 0u);
+            menu_getViewedPattern(), 0u, 1u);
         menu_repaintAll();
         break;
 
@@ -3063,6 +3091,7 @@ static void handleSelectButton(uint8_t selectNr)
     if (buttonHandler_getShift()) {
         switch (bh_state.selectButtonMode) {
         case SELECT_MODE_STEP:
+        case SELECT_MODE_GEN:   /* S106 P8 (Q3): SELECT works as in STEP */
             /*
              * SHIFT+SELECT in STEP mode: set the active track's pattern
              * length to the end of the bar represented by this SELECT button.
@@ -3093,6 +3122,8 @@ static void handleSelectButton(uint8_t selectNr)
              *             buttonHandler_selectBar() (buttonHandler.c:398),
              *             seq_advanceTrackStep() reads track_length at
              *             playback (sequencer.c:908).
+             * S106 P8: Generator mode shares this chord (Q3); the length
+             * change rebuilds a wrapping type (GEN_F_WRAPS).
              */
         {
             uint8_t newLen = (uint8_t)((selectNr + 1u) * NUM_STEPS_PER_BAR);
@@ -3139,18 +3170,11 @@ static void handleSelectButton(uint8_t selectNr)
 
     switch (bh_state.selectButtonMode) {
     case SELECT_MODE_STEP:
-        buttonHandler_selectBar(selectNr);
-        break;
-
     case SELECT_MODE_GEN:
-        /* S106 P7 (SD8): SELECT 1/2 pick the page's two sub-pages when the
-         * sub-page shows a cell for the active track's type. */
-        if (selectNr < 2u && menu_genSubPageVisible(selectNr)) {
-            menu_switchSubPage(selectNr);
-            menu_resetActiveParameter();
-            led_setActiveSelectButton(selectNr);
-            menu_repaintAll();
-        }
+        /* S106 P8 (Q3): SELECT selects the viewed bar in Generator mode as
+         * in STEP mode (it chose the page's two sub-pages in P7, SD8; those
+         * are now reached by the scroll chain and the TRACK re-press). */
+        buttonHandler_selectBar(selectNr);
         break;
 
     case SELECT_MODE_VOICE:
@@ -3743,6 +3767,20 @@ static void handleVoiceButton(uint8_t voiceNr)
             menu_switchPage(SEQ_PAGE);
             buttonHandler_updateSubSteps();
             led_setBlinkLed(selectedStepLed, 1);
+        }
+        /*
+         * Generator mode TRACK re-press (S106 P8, Q3).
+         *
+         * What: re-pressing the active track steps the Generator page's
+         * screens (first half -> second half -> ato -> first half,
+         * menu_genCycleScreens()), as STEP's re-press does. Why: SELECT now
+         * selects bars, so this and the scroll chain reach ato. A press of
+         * another track only changes the track (menu_setActiveVoice()).
+         */
+        else if (bh_state.selectButtonMode == SELECT_MODE_GEN &&
+                 wasSelectedVoice) {
+            menu_genCycleScreens();
+            menu_repaintAll();
         }
 #if ENABLE_EUKLID_PAGE
         if (menu_activePage == EUKLID_PAGE) {

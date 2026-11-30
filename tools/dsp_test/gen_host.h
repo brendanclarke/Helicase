@@ -98,6 +98,7 @@ extern uint8_t host_trig[GEN_HOST_SCENES][NUM_TRACKS][NUM_STEPS];
 extern pat_step_specials_t host_spec[GEN_HOST_SCENES][NUM_TRACKS][NUM_STEPS];
 extern pat_scene_region_t host_region[GEN_HOST_SCENES];
 extern uint32_t host_tim2;
+extern uint32_t host_tim2_step;
 
 /* Recorded calls. */
 extern uint8_t host_sustain_calls;
@@ -202,12 +203,14 @@ static inline void pat_setTrackSustain(uint8_t scene, uint8_t track, uint8_t on)
     host_sustain_calls++;
 }
 
-/* A scripted 1 us clock: each read advances 200 us, so gen_buildNow()'s
- * 300 us budget allows exactly one build per call (GE-3). */
+/* A scripted 1 us clock: each read advances host_tim2_step (default 200 us),
+ * so GEN_BUILD_BUDGET_US's 300 us budget allows exactly one build per call
+ * (GE-3 sets the step to two thirds of the budget, so the law does not
+ * encode the constant). */
 static inline uint32_t timebase_tim2Now(void)
 {
     uint32_t v = host_tim2;
-    host_tim2 += 200u;
+    host_tim2 += host_tim2_step ? host_tim2_step : 200u;
     return v;
 }
 static inline uint32_t timebase_tim2Delta(uint32_t newer, uint32_t older)

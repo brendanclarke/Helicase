@@ -352,6 +352,11 @@ typedef enum {
      * + seq_rampService() (outside the mixer, main.c); n = 25: their
      * largest block. Maxima saturate at 0xFFFF. 216 MHz / 1378.4 blocks per
      * second = 156,705 cycles per block. Producer: mixer_probeEnd().
+     * S106 P8 (SD-6): n = 26: the largest single generator build in the
+     * window (cycles); n = 27: the largest switch-time gen_buildNow()
+     * (cycles); n = 28: generator builds in the window. Producer:
+     * gen_service() (GeneratorEngine.c), every 2,048 passes, independent of
+     * the mixer window.
      * Consumer: tools/diagnostic_tools/decode_devlogs.py ('p' branch).
      */
     AUTOSAVE_TRACE_STAGE_CPU_PROBE = 'p',

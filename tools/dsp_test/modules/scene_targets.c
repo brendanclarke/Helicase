@@ -1,5 +1,5 @@
 /*
- * scene_targets.c - host laws ST-1 .. ST-7 for the Scene target table after
+ * scene_targets.c - host laws ST-1 .. ST-8 for the Scene target table after
  * S106 P7 (audio out and shuffle out, 35 generator lanes in, layout B).
  *
  * What:       compiles the extracted firmware table and lookups
@@ -232,10 +232,34 @@ int main(void)
 		       scene_mod_targets[i].long_name == 0,
 		       "ST-7: lane row has NULL names", i, 0u);
 
+	/* ST-8 (S106 P8, W3): a track copy moves its own lanes and keeps the
+	 * others; the lane index survives the layout-B boundary; a non-lane
+	 * target is not handled here. */
+	{
+		uint16_t out = 0u;
+		const uint16_t l23 = sceneModTarget_genLaneId(2u, 3u);
+		const uint16_t l53 = sceneModTarget_genLaneId(5u, 3u);
+		const uint16_t l41 = sceneModTarget_genLaneId(4u, 1u);
+		const uint16_t l04 = sceneModTarget_genLaneId(0u, 4u);
+		const uint16_t l34 = sceneModTarget_genLaneId(3u, 4u);
+
+		expect(sceneModTarget_genLaneRetarget(l23, 2u, 5u, &out) == 1u &&
+		       out == l53, "ST-8: own lane follows the copy", out, l53);
+		expect(sceneModTarget_genLaneRetarget(l41, 2u, 5u, &out) == 1u &&
+		       out == l41, "ST-8: another track's lane stays", out, l41);
+		expect(sceneModTarget_genLaneRetarget(l04, 0u, 3u, &out) == 1u &&
+		       out == l34, "ST-8: index 12 -> index 48 keeps lane 4", out,
+		       l34);
+		out = 0x1234u;
+		expect(sceneModTarget_genLaneRetarget(384u + 21u, 2u, 5u, &out) == 0u &&
+		       out == 0x1234u, "ST-8: a length target is not a lane", out,
+		       0x1234u);
+	}
+
 	if (failures) {
 		printf("scene_targets: %d failure(s)\n", failures);
 		return 1;
 	}
-	printf("scene_targets: ST-1..ST-7 pass\n");
+	printf("scene_targets: ST-1..ST-8 pass\n");
 	return 0;
 }
