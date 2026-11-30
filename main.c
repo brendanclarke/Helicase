@@ -85,6 +85,7 @@
 #include "memtest.h"
 #include "flashImage.h"
 #include <stdint.h>
+#include "AutosaveTrace.h"
 
 
 #define SCB_VTOR (*(volatile uint32_t*)0xE000ED08UL)
@@ -179,6 +180,125 @@ static inline uint32_t dsp_maskLowPriorityIrqs(void)
     irq_setBasepri(6u << 4);
     return old;
 }
+
+#if DEV_MODE_LOGGING
+/*
+ * Permanent fault capture (S106 P7, E3; DEV_MODE_LOGGING builds only).
+ *
+ * What: a HardFault stores one 56-word capsule in the 4 KB backup SRAM at
+ * 0x40024000 (it survives the software reset; SRAM2 does not on this device,
+ * S106 P5 revisions §9.8) and requests a reset. At the next boot the capsule
+ * is written to the AutoSave trace, word by word (stage 'y'), and consumed.
+ * Why: the S106 Scene-change crash was found only with a scratch image that
+ * did this; a future crash must never be silent (P5 question E3). MemManage,
+ * BusFault and UsageFault are not enabled separately, so every fault
+ * escalates here. No DWT watch, no DebugMonitor, no render cap (those were
+ * for one hunt). Layout: the P5 Appendix A word map minus the watch words.
+ * RAM: backup SRAM only (not SRAM1); r4..r11 are pushed on the faulting
+ * stack. A logging-off build compiles none of this, and the vector stays the
+ * startup file's weak Default_Handler.
+ * Rule S099 P3 §0: the emission appends to the RAM trace ring at boot and
+ * never blocks or reorders core work; the flush is the trace's own.
+ */
+#define FAULT_CAPSULE      ((volatile uint32_t *)0x40024000u)
+#define FAULT_MAGIC        0x44494147u   /* "DIAG" */
+#define FAULT_WORDS        56u
+#define FAULT_W_MAGIC      0u
+#define FAULT_W_KIND       1u   /* 1 = HardFault */
+#define FAULT_W_EXCRET     2u
+#define FAULT_W_SP         3u
+#define FAULT_W_R0         4u   /* r0 r1 r2 r3 r12 lr pc xpsr: 4..11 */
+#define FAULT_W_CFSR       12u
+#define FAULT_W_HFSR       13u
+#define FAULT_W_DFSR       14u
+#define FAULT_W_BFAR       15u
+#define FAULT_W_MMFAR      16u
+#define FAULT_W_TICK       28u
+#define FAULT_W_R4         29u  /* r4..r11: 29..36 */
+#define FAULT_W_STACK      37u  /* 16 words above the frame: 37..52 */
+#define FAULT_W_RCC_CSR    53u  /* the reset cause read at the next boot */
+
+__attribute__((used, noinline, externally_visible))
+void faultCapture_store(const uint32_t *frame, uint32_t exc_return,
+                        const uint32_t *r4_r11)
+{
+    volatile uint32_t *const c = FAULT_CAPSULE;
+    const uint32_t *above;
+    uint32_t k;
+
+    if (c[FAULT_W_MAGIC] != FAULT_MAGIC) {   /* keep the first fault */
+        for (k = 0u; k < FAULT_WORDS; k++)
+            c[k] = 0u;
+        c[FAULT_W_KIND] = 1u;
+        c[FAULT_W_EXCRET] = exc_return;
+        c[FAULT_W_SP] = (uint32_t)frame;
+        for (k = 0u; k < 8u; k++)
+            c[FAULT_W_R0 + k] = frame[k];
+        c[FAULT_W_CFSR]  = *(volatile uint32_t *)0xE000ED28u;
+        c[FAULT_W_HFSR]  = *(volatile uint32_t *)0xE000ED2Cu;
+        c[FAULT_W_DFSR]  = *(volatile uint32_t *)0xE000ED30u;
+        c[FAULT_W_BFAR]  = *(volatile uint32_t *)0xE000ED38u;
+        c[FAULT_W_MMFAR] = *(volatile uint32_t *)0xE000ED34u;
+        c[FAULT_W_TICK]  = (uint32_t)time_sysTick;
+        for (k = 0u; k < 8u; k++)
+            c[FAULT_W_R4 + k] = r4_r11[k];
+        /* the interrupted stack above the frame (26 words with FP state) */
+        above = frame + (((exc_return & 0x10u) != 0u) ? 8u : 26u);
+        if ((uint32_t)above >= 0x2007C000u &&
+            (uint32_t)above + 64u <= 0x20080000u)
+            for (k = 0u; k < 16u; k++)
+                c[FAULT_W_STACK + k] = above[k];
+        c[FAULT_W_MAGIC] = FAULT_MAGIC;
+    }
+    __asm volatile("dsb");
+    *(volatile uint32_t *)0xE000ED0Cu = 0x05FA0004u;   /* AIRCR SYSRESETREQ */
+    for (;;) { }
+}
+
+/*
+ * The vector (overrides the weak alias in startup_stm32f765xx.s:233).
+ * r0 = the stacked frame (MSP or PSP by EXC_RETURN bit 2), r1 = EXC_RETURN,
+ * r2 = the pushed r4..r11. movw/movt are not needed: no literal is loaded.
+ */
+__attribute__((naked)) void HardFault_Handler(void)
+{
+    __asm volatile(
+        "tst lr, #4          \n"
+        "ite eq              \n"
+        "mrseq r0, msp       \n"
+        "mrsne r0, psp       \n"
+        "push {r4-r11}       \n"
+        "mov r2, sp          \n"
+        "mov r1, lr          \n"
+        "b faultCapture_store\n");
+}
+
+/*
+ * Boot: enable backup SRAM, emit a capsule left by the last reset, consume it
+ * (S106 P7, E3). Called once in main() after sysclk_init().
+ * Inputs: the capsule and RCC_CSR. Outputs: up to 57 trace records (stage
+ * 'y'); RCC_CSR's reset flags cleared (RMVF). Context: boot, before audio.
+ */
+static void faultCapture_bootEmit(void)
+{
+    volatile uint32_t *const c = FAULT_CAPSULE;
+    uint32_t k;
+
+    *(volatile uint32_t *)0x40023840u |= (1u << 28);   /* RCC_APB1ENR PWREN */
+    (void)*(volatile uint32_t *)0x40023840u;
+    *(volatile uint32_t *)0x40007000u |= (1u << 8);    /* PWR_CR1 DBP */
+    *(volatile uint32_t *)0x40023830u |= (1u << 18);   /* RCC_AHB1ENR BKPSRAMEN */
+    (void)*(volatile uint32_t *)0x40023830u;
+    if (c[FAULT_W_MAGIC] == FAULT_MAGIC) {
+        c[FAULT_W_RCC_CSR] = *(volatile uint32_t *)0x40023874u;
+        for (k = 0u; k < FAULT_WORDS; k++)
+            autosaveTrace_record(AUTOSAVE_TRACE_STAGE_FAULT_CAPSULE,
+                                 (uint8_t)k, c[k]);
+        c[FAULT_W_MAGIC] = 0u;                          /* consumed */
+    }
+    *(volatile uint32_t *)0x40023874u |= (1u << 24);   /* RCC_CSR RMVF */
+}
+#endif
 
 static void audio_check_and_render(void)
 {
@@ -611,6 +731,10 @@ int main(void)
     EXTI_IMR = 0x00000000UL;
 
     sysclk_init();
+#if DEV_MODE_LOGGING
+    /* S106 P7 (E3): emit and consume a fault capsule from before the reset. */
+    faultCapture_bootEmit();
+#endif
     SCB_VTOR = APP_FLASH_ORIGIN;
     __asm volatile("cpsie i" ::: "memory");
     time_initSysTick();

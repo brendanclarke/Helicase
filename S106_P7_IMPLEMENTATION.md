@@ -3554,3 +3554,565 @@ extracted, so the device check is its proof.
 - `S106_P6_GENERATOR_MENU_ARP.md` §3.2 (three screens) is superseded by SD8.
 
 **Still owed from P4/P5:** `S106_P6_GENERATOR_MENU_ARP.md` §14's second list.
+
+---
+
+## 13. Implementation log (this session, 2026-11-30)
+
+Added at the user's request: notes are kept here as work proceeds (the schedule's
+R7 asked for a separate `S106_P7_NOTES.md`; the session instruction takes precedence).
+
+### P7-0 — baseline and housekeeping (B-1, H-1 .. H-3)
+
+- **B-1 (Measured, `make all && make img`):** `text` 715,864, `data` 464,
+  `bss` 422,720. Flash **716,328 / 753,664 B** (headroom **37,336 B**), ITCM
+  **15,424 / 16,384 B**, DTCM statics 4,392 B, FXBUF 126,656 B (margin 3,776).
+  Matches the schedule's expected base exactly.
+- **Recorded in `tools/dsp_test/baselines/s106p7/`:** `size_a.txt`,
+  `link_budget.txt`, `nm_size.txt` (`nm -S --size-sort`), `p4base/osc.txt`
+  + `p4base/mixer.txt` (`elf_p4_snapshot`), `s099/engines.txt`
+  (`elf_s099_snapshot`), `bodies.txt` (`elf_symdump` of
+  `mixer_calcNextSampleBlock`, `TIM3_IRQHandler`,
+  `audio_check_and_render.part.0`), `host_suite.txt`, `midi_suite.txt`.
+- **Host suite (`make -C tools/dsp_test -k all`):** only `voice_control
+  failures: 14` and `alkaline` AL-OD0 — exactly the two allowed. `colloid`
+  clean this run (see H-1).
+- **MIDI suite:** PASS, all three break lines caught.
+- **H-1 (F2) — root cause found, test-only fix:** the run-to-run flip is not
+  merely the group order. `Colloid_initVoice()` salts its initial oscillator
+  phase with the voice object's **address**
+  (`col_rngSeed((uint32_t)(uintptr_t)voice)`), and the position-independent
+  host binary randomises that address per process (ASLR). So even with a fixed
+  host RNG seed the trigger's `rnd[]` differed on every launch; the shared
+  RNG stream moved it with the group order too. Fix in
+  `tools/dsp_test/modules/colloid.c` only: `pwg_run()` now seeds
+  `host_rng = 0x1234567u` and sets the six `phase[]`/`motPhase[]` starts to
+  fixed values after `voice_init()`. Verified **15/15 identical clean runs**.
+  Firmware text untouched.
+- **H-2:** `S106_P4_IMPLEMENTATION.md` §10 moved verbatim to the new
+  `S106_P4_NOTES.md`; §10 is now a one-line pointer.
+- **H-3:** run-2 leftovers removed: `tools/dsp_test/baselines/s106p1/`, the
+  ten run-2 build outputs, `build/gen/{GeneratorEngine.host.c,.h,
+  seq_routing_funcs.c,seq_scenemask_funcs.c}` and the three
+  `build/break_{gen,routing,scenemask}/` directories. Run-2 sources stay until
+  the step that replaces each (§9.3).
+
+### P7-1 — flash recovery (R-1 .. R-3)
+
+- **R-1 (OD11, kept):** `ccCopy_runJob()`/`ccClear_runJob()` are
+  `noinline`. Flash **716,328 -> 715,504 B** (linked, **−824 B**; run 2
+  measured −792). `ccSvc_tick` 8,900 -> **1,552 B**, `ccCopy_runJob`
+  4,488 B, `ccClear_runJob` 3,500 B. `elf_p4_check` 84/84 exact, mixer
+  37/0/0; `elf_s099_check` 16/16; the three hot bodies unchanged.
+- **R-2 (`COLD_LAST` trials, one at a time):**
+
+  | Source | Flash | Hot bodies | Verdict |
+  |---|---:|---|---|
+  | `buttonHandler.c` | 715,504 (0 B) | `TIM3_IRQHandler` changed | **reverted** (not smaller) |
+  | `ledHandler.c` | 714,440 (**−1,064 B**) | `TIM3_IRQHandler` **+10 instructions**, `mixer_calcNextSampleBlock` changed (register allocation) | **reverted** (not layout-only; reported as an R-3 candidate) |
+  | `MidiLearn.c` | 715,344 (**−160 B**) | `TIM3_IRQHandler`: data offsets + two literal-pool words only; mixer unchanged; all loop gates exact | **kept** |
+
+  The Makefile `COLD_LAST` comment gained the R-2 line for the kept move.
+  **Recovered base = 715,344 B** (headroom 38,320 B); this is the reference
+  for every later step's line.
+- **R-3 (survey, report only; nothing applied):**
+
+  | Candidate | Size / measured | Risk / note |
+  |---|---:|---|
+  | `ledHandler.c` to `COLD_LAST` | −1,064 B (measured, reverted) | `TIM3_IRQHandler` gained 10 instructions and the mixer body was reshaped; not layout-only. A candidate for a later session that can price the TIM3 change. |
+  | `seq_clearPerTrackOverrides()` | 0 B | Already absent from the image: no symbol in `nm -S`, no call (LTO/gc dropped it). Nothing to remove. |
+  | Retired SOM cells (`PAR_SOM_*`, the four `TEXT_X`..`TEXT_FREQ` text rows) | not measured | They are Global ids and `valueNames[]` rows in `menu.c`; removing them is a menu refactor (PQ4). Estimate within a few hundred B of .rodata. |
+  | Shuffle step-override row (`PRESETMORPH_TRACK_SHUFFLE`) | not measured | The storage is shared with length/scale on the S078 timing path (SD3); removing one row is a timing-path change. |
+  | Scene-target descriptor's `id` field (`id == 384 + index` in all 64 rows) | ≈256 B of `.rodata` | Removing it touches the 42 `sceneModTarget_descriptor()` callers and both formatters; a refactor (candidate). |
+  | Four `filesystem_*Directory_tick` functions (16,928 B) | not measured | Near-duplicate bodies; storage refactor (PQ4), Load/Save watchdog and AutoSave mandates apply. |
+  | `menu_repaint` / `menu_repaintGeneric` (14,648 B) | not measured | Near-duplicate bodies; menu refactor (candidate). |
+  | `noinline` trials on single-call runners | none applicable found | The large single-call symbols in the >3 KB list (`menu_parseEncoder` 5,596 B) are already out of line; the OD11 pattern (inlined helpers) was addressed by R-1. |
+
+- **Gates after P7-1:** `make all && make img` -> image 715,344 B; host suite
+  only `voice_control` 14 and `alkaline` AL-OD0 (CO-PWG clean, 124 break
+  lines caught); MIDI suite PASS.
+
+### P7-2 — F1, the shared type guard, the DEV fault capture
+
+- **F-1 .. F-6:** `seq_scene_automation_dirty` is `uint64_t`; the only writer
+  is `seq_sceneAutoUpdate()` (PRIMASK, noinline; LTO emitted
+  `seq_sceneAutoUpdate.lto_priv.0` at 0x34 B and inlined the rest), with
+  `seq_sceneAutoRead()` and `seq_markSceneAutomationBit()`. Both walks use
+  `__builtin_ctzll`; `seq_clearSceneAutomationDirtyFor()` collects its drops
+  into `drop_bits` and writes once; `seq_clearSceneAutomationBit()` guards
+  64; all zeroings go through the guarded writer. The F1 grep laws hold
+  (`seq_scene_automation_dirty` appears only in the declaration and the two
+  helpers; no `(uint32_t)~(1u << index)`).
+- **G-1 .. G-3:** `instrumentManager_descriptorInEntry()` is one shared test
+  (inlined into both callers; no symbol). The read path returns 0 on a
+  mismatch (SD5); the write path calls the same helper.
+- **X-1 .. X-4:** trace stage `'y'`; `main.c` gains the DEV-only HardFault
+  capsule, `faultCapture_store()` (252 B) and the boot emission after
+  `sysclk_init()`. The vector at `0x0800800c` reads `0x0008b195` =
+  `HardFault_Handler` (0x0800b194) + Thumb. A logging-off build compiles none
+  of it.
+- **Build:** flash **715,944 B** (+600 vs the recovered base; line +1,000).
+  `.bss` 289,092 (+8: the 64-bit mask +4 and alignment +4); `.data` 464.
+- **Gates:** `elf_p4_check` 84/84 exact, mixer 37/0/0; `elf_s099_check`
+  16/16; `TIM3_IRQHandler` changed (call set unchanged; the 64-bit restore is
+  inside `seq_setStepIndexToStart`), `mixer_calcNextSampleBlock` unchanged.
+- **Host:** HP1 `seq_scenemask` SM-1..SM-6 pass; breaks caught (32 guard ->
+  SM-5, 32-bit shift -> SM-1). HP2 `im_typeguard` TG-1..TG-5 pass; break
+  caught (inclusive range -> TG-4). Full suite: only `voice_control` 14 and
+  `alkaline` AL-OD0; 124 -> 126 break lines.
+
+### P7-3 — the automatable set and the generic lane kind
+
+- **T-1/T-2:** `AUDIO_OUT` and `TRACK_SHUFFLE` kinds removed;
+  `SCENE_MOD_TARGET_KIND_GEN_LANE` appended (value 7).
+  `SCENE_MOD_GEN_LANES` 5, `SCENE_MOD_GEN_LANE_COUNT` 35,
+  `SCENE_MOD_GEN_LANE_ROW()`. The 13 audio-out/shuffle rows became lane rows
+  in place and 22 were appended: **64 rows exactly** (`_Static_assert`).
+  Lane rows have NULL names and 0..127; the formatters build `1g1`..`7g5`
+  and `Track` / `1 Gen 1`..`7 Gen 5`. `sceneModTarget_valid()` returns 0
+  for every lane until E-13.
+- **T-3 .. T-13:** the target view, the R12 clear, the VOICE `ou` display,
+  the underline/search bits, the shuffle timing sites, the MIDI/LiveRecord
+  value cases, copy retargeting and the InstrumentManager change test all
+  dropped their audio-out/shuffle arms. The audio-out step-overlay machinery
+  (5 functions + the 12 B table) is gone (SD2); `preset_setVoiceAudioOut()`
+  now just stores and calls `preset_applyKitAudioRouting()`. The
+  `KIND_AUDIO_OUT|KIND_TRACK_SHUFFLE|AudioOutStepOverride|VA_SEARCH_SCENE_AUDIO_OUT_BIT`
+  grep is empty.
+- **Build:** flash **716,112 B** (+768 vs the recovered base; line +1,700).
+  `.bss` **289,076** (-16: the -12 B overlay row and alignment); `.data`
+  464. DTCM statics 4,392 -> 4,396 (+4, alignment of a DTCM object, not an
+  SRAM1 row).
+- **Gates:** `elf_p4_check` 84/84, mixer 37/0/0; `elf_s099_check` 16/16;
+  `TIM3_IRQHandler` changed (restore loses the audio-out arm; call set
+  unchanged), mixer unchanged.
+- **Host:** HP3 `scene_targets` (rewritten for 64 rows / layout B) ST-1..ST-7
+  pass; break caught (`index - 29u` -> `- 28u`, ST-3). Full suite: only
+  `voice_control` 14 and `alkaline` AL-OD0; **128 break lines caught**.
+
+### P7-4 — the generator Scene data, AutoSave v4, `sceneset`, RE5
+
+- **S-1 .. S-4:** `scene_gen_settings_t` (`type[7]`, `lane[7][5]`,
+  `lane_morph[7][5]`, **77 B**, `_Static_assert`) added to
+  `scene_settings_t` after the chain bytes. `scene_setGenByte()`,
+  `scene_getGenSettings()` and `scene_settingsReplaced()` added;
+  `scene_commitSettings()` carries the block byte by byte through the setter.
+- **S-2:** `PRESET_TRACK_SETTINGS_FIELDS` gains `X(gen.type)`;
+  `PRESET_TRACK_SETTINGS_ROWS` (`gen.lane`, `gen.lane_morph`) feeds new
+  memcmp/memcpy expansions in `preset_trackMatches()`/
+  `preset_copyBackgroundTrack()`. The struct assert is now 152.
+- **S-5/S-6:** AutoSave **v4**: Scene parameter alloc 182, live 153, Effect at
+  192 (448 B, 437 parameter cells). The getter and the apply gain one range
+  arm for cells 76..152; the chain-next assert now ends at `GEN_BASE` and a
+  new assert ties 77 cells to `SCENE_GEN_BYTES`.
+- **S-7/S-8:** the `sceneset` parser gains `gen_type` (max 0xFF),
+  `gen_lane` and `gen_lane_morph` (35 x 127); the writer gains cases 20..22;
+  the longest line (`gen_lane_morph`, 155 chars + NUL) fits
+  `FS_TEXT_LINE_MAX` (static assert).
+- **S-9 (measured, not the plan's number):** `FS_STAGE_CACHE_BYTES` must be
+  **2,128 B**, not 2,122: `sizeof(filesystem_stage_workspace_t)` grows by 80 B
+  (the 77 B block plus alignment), and 2,125 still failed the workspace
+  assert. **+80 vs 2,048**, 6 B over the approved +74 row — within R4's 8 B
+  tolerance, so kept and recorded. `filesystem_stage_workspace.lto_priv.0` =
+  0x850 = 2,128 B.
+- **S-11:** RE5 calls added after the two `settings =` assignments in
+  `filesystem.c` (Scene Load, boot reader) and after the Scene 17
+  `*dst = *src;`.
+- **Build:** flash **716,592 B** (+1,248 vs the recovered base; line +2,800).
+  `.bss` **290,452** (+1,376: `scenes` +1,292, stage cache +80, 4 B
+  padding); `.data` 464. `scenes` = 0x6CA0 = 27,808 B.
+- **Gates:** `elf_p4_check` 84/84, mixer 37/0/0; `elf_s099_check` 16/16.
+  `mixer_calcNextSampleBlock`: **same 3,487 instructions**, the only two
+  changes are the `scene_t` stride immediates `movw r2, #1662` ->
+  `#1738` (+76 B per Scene), exactly the expected layout change.
+  `TIM3_IRQHandler` changed by data offsets only.
+- **Host:** HP4 `scene_gen` SG-1..SG-3, SG-5..SG-7 pass (SG-4 needs
+  `gen_sceneSettingChanged()` and lands at P7-5); break caught (cell base
+  76 -> 77). HP5 `scene_replaced` (source scan) pass; break caught (the
+  filesystem notices deleted). Full suite: only `voice_control` 14 and
+  `alkaline` AL-OD0; **130 break lines caught**. The first boot after this
+  image rejects the v3 AutoSave record (no migration).
+
+### P7-5 — the engine, the routed read, the switch hooks
+
+- **E-1/E-2:** `GeneratorEngine.h/.c` replaced with the type-agnostic engine
+  (store, masks, rebuild/service/budget, fields, Morph, seeded random, the
+  routed read, the lane overlays, `gen_setType()`). The firmware registry
+  holds only `off`; `gen_hostRegistry` is the host's (`off` + `tst`).
+- **E-4 .. E-14, Q-1 .. Q-9:** Makefile source; `scene_setGenByte()` notifies
+  the engine and `scene_settingsReplaced()` calls `gen_sceneReplaced()`;
+  `pat_markSceneDirty()` calls `gen_patternChanged()`;
+  `seq_getEffectiveTrackLength()` added; the five switch paths call
+  `gen_tracksSwitched()`/`gen_buildNow()`; `sceneModTarget_valid()` asks
+  `gen_laneInUse()`; `timebase.c` calls `gen_service()` after
+  `patSvc_tick()`. The routed read is `seq_stepRead()`; the `ato` gate is
+  `seq_stepAutoCount()` plus the first line of `seq_queueStepAutomations()`;
+  `seq_fireDeferred()` re-reads through `seq_stepRead()`;
+  `seq_rampPredict()` uses the same helpers; `GEN_LANE` is applied and
+  restored (the restore only sets the one-byte pending clear).
+- **PQ7 deviation (kept):** with only `off` registered LTO proves the store
+  is never written and dropped both arrays (bss +116 only). `gen_trig` and
+  `gen_spec` are marked `__attribute__((used))` so the 3,696 B store is
+  allocated now, as PQ7 approved. Measured: `gen_spec` 0xE00 = 3,584,
+  `gen_trig` 0x70 = 112.
+- **Build:** flash **716,964 B** (+1,620 vs the recovered base; line +7,000).
+  `.bss` 427,904 (+3,812: the store 3,696 + state); `.data` 468 (+4,
+  `gen_requestMask` initialised to 0x7F).
+- **Gates:** `elf_p4_check` 84/84, mixer 37/0/0; `elf_s099_check` 16/16;
+  `mixer_calcNextSampleBlock` = the same 3,487 instructions with the
+  `scene_t` stride immediates only; `TIM3_IRQHandler` 662 instructions
+  (the routed mask test), call set unchanged.
+- **Host:** `gen_engine` (HP6 + HP7 in one binary; both need the same engine
+  object) GE-1..GE-14 and GR-1..GR-7 pass, with the host-only `tst`; break
+  caught (inverted pass rule -> GE-9). HP4's SG-4 now passes.
+
+### P7-6 — hooks on registry flags
+
+- **V-1:** `seq_releaseTrackHolds()` added and `seq_setMute()` now uses it
+  (behaviour identical). **V-2:** `liveRec_commitHit()` returns before the
+  echo mark and the pending cancel on `gen_trackRoutes()`. **V-3:**
+  `liveRec_holdValue()` (extractable) returns `s-l` for a sounding note or
+  `GEN_F_LEGATO_INPUT`, else `sus`. **V-4:** `gen_setType()` (field
+  defaults in both lane sets, ato kept, sustain auto-on on the primary Scene,
+  `seq_releaseTrackHolds()` only on the played Scene). V-1/V-4 were
+  implemented with P7-5 because HP7's GE-11 exercises them and the engine
+  links them.
+- **Build:** flash **716,972 B** (+1,628; line +7,300); `.bss` 427,912.
+- **Host:** `seq_rollclass` KH-7 pass; `liverec_hold` LH-16 pass; full
+  suite only `voice_control` 14 and `alkaline` AL-OD0.
+
+### P7-7 — the Generator page
+
+- **M-1 .. M-15 applied:** `SELECT_MODE_GEN` 0x06; `SOM_PAGE` renamed
+  `GENERATOR_PAGE` (same value); the S097 no-action return removed so
+  SHIFT+MODE STEP lands on mode 6; the mode case, SELECT 1/2 sub-pages and
+  the SHIFT Morph view in mode 6; MODE3 blinks in mode 6; the SEQ row shows
+  `gen_outputBit()` in mode 6; nine `PAR_GEN_*` ids (0 B mirror,
+  NUM_PARAMS stays 384); three label rows; the tagged `DTYPE_0B127` tags;
+  the seventh static page block (sub-page 0: `gen` + 7 field cells,
+  sub-page 1: `ato`); the cell logic block in `menu.c`; one hook in
+  each of the label, value, commit, visibility, value-text, click and
+  settings-replay paths; the Morph-view predicate; the SEQ-row follow and
+  refresh; `menu_genSubPageVisible()`.
+- **M-16:** the run-2 `menuGenerator.c/.h` deleted (the private-owner
+  design W8 rejects).
+- **R-4 (measured in-tree instead of a scratch worktree; deviation noted):**
+  the page increment is **+1,948 B linked** (716,972 -> 718,920), not the
+  plan's ~9.9 KB private-owner design. The reuse rule held at every path:
+  no new dispatcher intercept, no private cell kind, no copied family.
+- **Build:** flash **718,920 B** (headroom **34,744 B**), **+3,576 B** from
+  the recovered base vs the +9,600 step line. ITCM 15,424. `.bss`
+  **427,896** (`gen_trig` 0x70 = 112, `gen_spec` 0xE00 = 3,584,
+  `menu_genBrowsing`/`menu_genCandidate` 1 B each); `.data`
+  464.
+- **Gates:** `elf_p4_check` 84/84, mixer 37/0/0; `elf_s099_check`
+  16/16; `TIM3_IRQHandler` unchanged from P7-6 (662 instructions);
+  `mixer_calcNextSampleBlock` the same 3,487 instructions with the
+  `scene_t` stride only. `nm -S` changes over 256 B: `ccSvc_tick`
+  -7,348 (R-1), `scenes` +1,216 (the generator block),
+  `scene_mod_targets` +528 (the 22 appended lane rows),
+  `menu_parseEncoder` +596 (the click hook), `seq_processSchedulerTick`
+  -496 (the routed step event), `ccSvc_runPatternPaste` +420 and
+  `menu_repaintGeneric` -340 (LTO shape), all named by an entry.
+- **Host:** HP9 `menu_genfield` (MG-1..MG-6) pass; break caught (the
+  field merge replaced by an assignment -> MG-3). Full suite: only
+  `voice_control` 14 and `alkaline` AL-OD0; **131 break lines
+  caught**.
+
+### Final gates (all steps)
+
+- Flash **718,920 / 753,664 B** (headroom **34,744 B**); ITCM 15,424; SRAM1
+  `.bss` 427,896; `.data` 464; DTCM statics 4,396; FXBUF 126,656.
+- `elf_p4_check` 84/84, mixer 37/0/0; `elf_s099_check` 16/16, exact
+  at every step.
+- Host suite: only `voice_control` 14 (known) and `alkaline` AL-OD0
+  (golden file); CO-PWG deterministic. The new laws: SM-1..SM-6, TG-1..TG-5,
+  ST-1..ST-7, SG-1..SG-7, SR-1/SR-2, GE-1..GE-14, GR-1..GR-7, KH-7, LH-16,
+  MG-1..MG-6, each with its break caught.
+- MIDI suite: PASS, all break lines caught.
+- Device checks (§11) are handed over; nothing in this session can run them.
+
+---
+
+## 14. Assessment of the implementation (2026-11-30)
+
+**Scope:** the working tree on 2026-11-30 (uncommitted, on `272b0384`), checked against this
+schedule (§0–§12) and the implementation log (§13). Every figure below was re-measured for this
+assessment unless marked "log".
+
+**Method:**
+- the tree copied to the session scratchpad (without `.git`, `SD_CARD*`, `knowledge_files/`
+  and `build/`), then `make all && make img`;
+- the committed base (`git archive HEAD`, the same sources as `c22a5607`) built the same way,
+  for the per-symbol RAM, the bodies and the warnings;
+- `make -C tools/dsp_test -k all`, `make -C tools/midi_test run`, `elf_p4_check` and
+  `elf_s099_check` (against `baselines/s106p7/`), `elf_symdump` and a direct `objdump` of the
+  three hot bodies;
+- a read of every source diff against its entry. The engine files were diffed mechanically
+  against E-1/E-2's code blocks.
+
+### 14.1 Verdict
+
+- **P7 is implemented as scheduled.** Every entry from B-1 to M-18 is present and in the shape
+  the schedule gives, with the deviations the log records (§14.4).
+- **The image reproduces:** the scratch rebuild of the tree is **byte-identical** to
+  `build/LXRV2_lxr02.img` (718,920 B).
+- **One gate is broken:** the HP3 host module `scene_targets` **does not compile** on the
+  delivered tree (§14.3 A1). The log's "full suite: only `voice_control` 14 and `alkaline`
+  AL-OD0" is therefore not true after P7-5.
+- **Everything else reproduces:** the loop gates, the bodies, RAM by symbol, the other new host
+  laws and their breaks, the MIDI suite, and no new compiler warnings.
+- **Flash came in below the plan's estimate.** P7 cost **+3,576 B** against the recovered base,
+  against the plan's +4.3..8.7 KB (§9.2) and the +9,600 B line. The page cost +1,948 B (log,
+  R-4), under W8's 0.8–1.6 KB estimate plus churn. The reuse rule held at every path.
+
+### 14.2 Measured results
+
+| Gate | Result | Agrees with §13 |
+|---|---|---|
+| `make all && make img` (scratch) | flash **718,920 / 753,664 B**, headroom **34,744 B**; `text` 718,456, `data` 464, `bss` 427,896; image byte-identical to the tree's | yes |
+| Against B-1 (716,328 B) | **+2,592 B**; against the recovered base (715,344 B, log) **+3,576 B** | yes |
+| Compiler warnings | the same 19 unique warnings as the base build; **none new** | — |
+| `elf_p4_check` (`P4BASE=baselines/s106p7/p4base`) | oscillator loops **84/84 exact**; mixer **37 equal / 0 / 0** | yes |
+| `elf_s099_check` (`S099BASE=baselines/s106p7/s099`) | **16/16 exact** | yes |
+| `mixer_calcNextSampleBlock` | 3,487 → 3,487 instructions, the same 134 calls; the only change is two `movw r2, #1662` → `#1738` (the `scene_t` stride, +76 B) | yes (§10 P7-4) |
+| `TIM3_IRQHandler` | 659 → 662 instructions, the same 20 calls; data offsets and branch targets moved | yes (§10 P7-2/P7-5) |
+| `audio_check_and_render.part.0` (vs the base build; B-1's `bodies.txt` does not hold it) | 1,493 → 1,540 instructions; calls 44 → 45: **`seq_sceneAutoUpdate` is new** (the F1 guarded writer that the drain's set reaches; the `GEN_LANE` arm is inlined) | named by §10 P7-2 |
+| Host suite (scratch) | failures: `voice_control` 14 and `alkaline` AL-OD0 (known); **`scene_targets` compile error** (A1); `special_tags` failed in the scratch copy only, because the copy excluded `SD_CARD/` (in the tree `make_init_alk.py --check` matches 31 + 35 rows) | **no** (A1) |
+| New laws (scratch) | SM-1..SM-6, TG-1..TG-5, SG-1..SG-7, SR-1/SR-2, GE-1..GE-14, GR-1..GR-7, KH-7, LH-16, MG-1..MG-6 pass; each break caught (`seq_scenemask_break_guard`/`_shift`, `im_typeguard_break`, `scene_gen_break`, `scene_replaced_break`, `gen_engine_break`, `menu_genfield_break`); `colloid` CO-PWG 0 failures, its two breaks caught | yes, except ST-* (A1) |
+| MIDI suite | PASS; `notemode_break_hold`, `notemode_break_count` caught | yes |
+
+**RAM by symbol** (`nm -S`, `.bss`/`.data`, base build vs tree, LTO suffixes folded):
+
+| Object | Δ | §0.3 row |
+|---|---:|---|
+| `scenes` +1,216, `scene_background` +76 | +1,292 (17 × 76; one byte of old `scene_t` padding absorbed the 77th) | C (+1,309 approved) |
+| `gen_spec` 3,584, `gen_trig` 112 | +3,696 | S |
+| `gen_builtLane` 35, `gen_stepOverride` 35, `gen_overrideMask` 8, `gen_patSceneDirty` 4, eight 1 B masks and flags | +90 (`gen_builtType`/`gen_builtLen` dropped by LTO: nothing builds) | R (≈ 140) |
+| `fs_stage_workspace` 2,048 → 2,128 | +80 | K (+74; **6 B over**, within R4's 8 B) |
+| `seq_scene_automation_dirty` 4 → 8 | +4 | F1 |
+| `audio_out_step_override` | −12 | AO |
+| `menu_genBrowsing`, `menu_genCandidate` | +2 | M |
+| **SRAM1 `.bss` 289,084 → 294,256** | **+5,172** | ≈ 5,221 approved |
+
+### 14.3 Findings
+
+**A1 — defect (test): HP3 `scene_targets` no longer compiles.**
+- **Code:** E-13 (P7-5) made `sceneModTarget_valid()` call `sceneModTarget_genLaneOf()` and
+  `gen_laneInUse()`. `extract.py` emits the functions in `--func` order, so `valid()` comes
+  before `genLaneOf()`. `modules/scene_targets.c` declares neither function before it
+  includes `scene_targets_funcs.c`. Clang rejects the implicit declaration (three errors), so
+  the module, its laws and its break do not run.
+- **Evidence:** the tree's `tools/dsp_test/build/scene_targets` binary (12:14) is older than
+  its extracted source `build/gen/scene_targets_funcs.c` (12:37). The module was last built at
+  P7-3, before E-13.
+- **Also:** ST-5 as written tests only "no lane is valid with no type". HP3's scheduled law is
+  "a lane is valid only while `gen_laneInUse()` says so", which needs a switchable stub.
+- **Fix (test only, 0 B firmware):** in `modules/scene_targets.c`, before the include:
+  - a prototype `uint8_t sceneModTarget_genLaneOf(uint16_t, uint8_t *, uint8_t *);`;
+  - a host `gen_laneInUse()` returning a test-controlled flag.
+
+  Then ST-5 asserts both states: with the flag clear no lane is valid; with it set, lanes are
+  valid for automation and never for velocity or LFO. Re-run the module and
+  `scene_targets_break`.
+
+**A2 — minor (P8): leaving the page mid-browse leaves the browse open.**
+- **Code:** `menu_switchPage()` clears `editModeActive` in each of its page cases (`menu.c:20329`,
+  `:20363`, `:20493`), and `menu_switchSubPage()` (`:19967`) and `menu_restoreMenuIndex()`
+  (`:21329`) clear it too. None calls `menu_genEditModeChanged(0)`, so `menu_genBrowsing` stays
+  1. (Corrected 2026-11-30: the first version of this finding placed `:19967` in
+  `menu_switchPage()`; it is `menu_switchSubPage()`.)
+- **Effect:** back on the page, `gen` shows the uncommitted candidate instead of the stored
+  type, until the next click-in reseeds it. Nothing is committed and nothing breaks.
+- **Not visible in P7:** only `off` exists, so the candidate always equals the stored type.
+- **Fix:** applied, §14.6.
+
+**A3 — test strength (accepted, recorded).**
+- HP6 is merged into the `gen_engine` module, because both need the same engine object.
+- GR-3/GR-4 check that `seq_stepRead()` (extracted firmware text) returns the store's specials
+  with `rlt` 0. The schedule asked for them to go through `seq_firePlainStep()` /
+  `seq_stepNoTrigger()`. The law is sound because a routed step can carry no `sus`/`rel`, but
+  it does not exercise the dispatch.
+- The step event's erase/trigger restructure (Q-4 (4)) is not extractable. It has no host law,
+  as §10 says. Device check 1 is its proof.
+
+**A4 — baseline gaps (records).**
+- B-1's `bodies.txt` holds `TIM3_IRQHandler` and `mixer_calcNextSampleBlock` only, not
+  `audio_check_and_render.part.0`. This assessment compared it against a base build (§14.2).
+- `tools/dsp_test/Makefile:1949` defaults `P4BASE` to `baselines/s096p1/p4base`. Against that
+  default, `elf_p4_check` fails at this tree (89 baseline loops, 68 exact), and it predates P7.
+  The P7 figures hold only with `P4BASE=baselines/s106p7/p4base` (and
+  `S099BASE=baselines/s106p7/s099`). The defaults should point at the newest baseline, or the
+  schedule's gate lines should name the variable.
+
+**A5 — deviations the log records (accepted as recorded):**
+- the notes are §13 of this schedule, not `S106_P7_NOTES.md` (R7), at the user's instruction;
+- R-4 was measured in the tree instead of a scratch worktree. The page's figure (+1,948 B) is
+  real, but P7-7's line was not reset before the step;
+- V-1 and V-4 landed with P7-5 (GE-11 needs them);
+- `__attribute__((used))` on `gen_trig`/`gen_spec`. Without it LTO drops the never-written
+  store, and PQ7 asked for it allocated;
+- `FS_STAGE_CACHE_BYTES` is 2,128, not 2,122, because the workspace assert needs it (+6 B over
+  row K);
+- R-2 kept only `MidiLearn.c` (−160 B). `ledHandler.c` (−1,064 B) was reverted because it
+  changed TIM3 and the mixer's register allocation; it is in the R-3 table;
+- comments in the engine files lost their backticks. No code difference.
+
+**A6 — observations for P8 (no change needed now):**
+- **Mode 6 SEQ buttons fall to `default:` and do nothing** (`buttonHandler.c:2623`, `:2769`), so
+  SD11 option (a) is today's behaviour.
+- Two paths return 0 for a lane target:
+  - `liveRec_targetValue7()` (LATCH stamping);
+  - `menu_stepAutomationCurrentValue()` (the step editor's seed).
+
+  Both have a `default: 0` arm. P8 needs a `GEN_LANE` arm in each, reading the track's
+  effective lane, before lanes are recordable or editable.
+- `ccCopy_retarget()` keeps a lane target on its source track, as it does for length and scale.
+  A track copy therefore carries automation that still drives the source track's lanes. That is
+  consistent with today's timing targets; P8 decides whether lanes follow the destination.
+- `gen_service()` with no type registered: each Pattern edit requests the tracks that play it,
+  and each request is one trivial `gen_rebuildTrack()` (masks only) per 500 Hz pass.
+
+### 14.4 Entry-by-entry check (summary)
+
+| Step | Entries | Matches the schedule | Notes |
+|---|---|---|---|
+| P7-0 | B-1, H-1..H-3 | yes | H-1's cause: the Colloid seeds per-voice phase from the object's address (ASLR on the host); fixed in the test |
+| P7-1 | R-1..R-4 | yes | R-4 in-tree (A5) |
+| P7-2 | F-1..F-6, G-1..G-3, X-1..X-4 | yes | every F1 site; the F1 grep laws hold; E3's register writes, the reset request and the boot call after `sysclk_init()` are present |
+| P7-3 | T-1..T-14 | yes, except HP3 (A1) | the `KIND_AUDIO_OUT`/`KIND_TRACK_SHUFFLE`/`AudioOutStepOverride`/`VA_SEARCH_SCENE_AUDIO_OUT_BIT` grep is empty |
+| P7-4 | S-1..S-12 | yes | S-9 at 2,128 (A5) |
+| P7-5 | E-1..E-14, Q-1..Q-9 | yes | E-1/E-2 differ from the code blocks only by `used` and stripped backticks; the TIM3 clear is the pending byte |
+| P7-6 | V-1..V-5 | yes | `liveRec_holdValue()` as §9.1 |
+| P7-7 | M-1..M-18 | yes | A2 |
+
+### 14.5 What closes P7
+
+1. **A1:** fix and re-run `scene_targets` (test-only). Until then, the "only the known failures"
+   gate does not hold.
+2. **Your device check** (§11, items 1–8) on `build/LXRV2_lxr02.img` (718,920 B). Item 4: the
+   first boot rejects the v3 AutoSave record.
+3. **Your answers** to §0.4 SD1–SD15, above all SD11 (mode 6 SEQ taps; today they do nothing,
+   A6).
+4. **A4:** point the ELF gate defaults at `baselines/s106p7/`, or keep passing them explicitly.
+5. §12's statements made out of date, and P6 §14's second list, are still yours to act on.
+
+### 14.6 Fixes applied after the assessment (2026-11-30, at your request)
+
+Three findings fixed directly: A1, A2 and A4. A3, A5 and A6 are records and P8 items, unchanged.
+
+**A1 — `scene_targets` compiles again, and ST-5 tests both engine answers (test only).**
+- `tools/dsp_test/modules/scene_targets.c`: before the extracted text it declares
+  `sceneModTarget_genLaneOf()` (`valid()` is extracted before it) and defines a host
+  `gen_laneInUse()` returning the test's `host_laneInUse`. ST-5 now runs the 35 lanes with the
+  flag 0 and 1: automatable exactly while in use, never velocity or LFO. The header comment
+  states the law.
+- `tools/dsp_test/Makefile` (the `scene_targets` rule): a second break,
+  `scene_targets_break_inuse`, seds `gen_laneInUse(track, lane))` → `1u)` in the extracted
+  `valid()` (with a `grep` proving it applied) and must fail ST-5. The rule's header and the
+  `DSP_TEST.md` row name both breaks.
+- **Result:** `scene_targets: ST-1..ST-7 pass`; `scene_targets_break: caught (ST-3 …)`;
+  `scene_targets_break_inuse: caught (ST-5 fails as expected)` (35 failures in the break).
+
+**A2 — a browse left without a click-out is over (firmware, `menu.c`).**
+- **Change:** the browse is live only while edit mode is too: `menu_genCellValue()` shows the
+  candidate only when `menu_genBrowsing && editModeActive`, and `menu_genCellCommit()` moves it
+  only then. The comment above `menu_genBrowsing` says why.
+- **Why this form, not a hook per reset:** edit mode is cleared at five sites (the three page
+  cases of `menu_switchPage()`, `menu_switchSubPage()`, `menu_restoreMenuIndex()`). Tying the
+  browse to the flag ends it at all of them with no new call site. A stale `menu_genBrowsing`
+  is harmless: commit happens only at a click-out, and every click-out on `gen` follows a
+  click-in that reseeds the candidate (`menu_genEditModeChanged(1)`).
+- **Behaviour:** leaving the page, or changing sub-page, mid-browse abandons the candidate;
+  nothing is committed and the cell shows the stored type. No change while `off` is the only
+  type.
+- **Test (HP9):** `menu_genfield.c` gains `editModeActive` beside the two page statics, MG-5
+  sets it with the browse, and **MG-7** checks that an abandoned browse shows the stored type
+  and moves no candidate. A second break, `menu_genfield_break_browse`, removes
+  `&& editModeActive` from the value read and must fail MG-7. The rule's header and the
+  `DSP_TEST.md` row name both breaks.
+- **Result:** `menu_genfield: MG-1..MG-7 pass`; both breaks caught.
+
+**A4 — the loop-gate defaults follow the newest baseline (`tools/dsp_test/Makefile`).**
+- `P4BASE ?= baselines/s106p7/p4base` (was `s096p1/p4base`) and
+  `S099BASE ?= baselines/s106p7/s099` (was `s099p1/pre`), each with a comment.
+- **Measured before the change:** both old defaults already failed on the base build at
+  `c22a5607` (89 loops, 68 exact; 15 loops, 14 exact), so the bare targets were failing before
+  P7.
+- **Result:** the bare `make -C tools/dsp_test elf_p4_check elf_s099_check` now passes:
+  84/84, 37 equal / 0 / 0, 16/16.
+
+**Gates after the fixes (Measured, in the tree):**
+
+| Gate | Result |
+|---|---|
+| `make all && make img` | flash **718,944 / 753,664 B** (headroom **34,720 B**), **+24 B** against §14.2 (A2's two `&& editModeActive` tests); ITCM 15,424; `text` 718,480, `data` 464, `bss` 427,896 (unchanged); image 718,944 B written to `build/LXRV2_lxr02.img`. No new compiler warning |
+| `elf_p4_check` / `elf_s099_check` (new defaults) | 84/84 exact, mixer 37 equal / 0 / 0; 16/16 exact |
+| Hot bodies | `TIM3_IRQHandler` 662, `mixer_calcNextSampleBlock` 3,487, `audio_check_and_render.part.0` 1,540 instructions: unchanged from §14.2 |
+| `make -C tools/dsp_test -k all` | only `voice_control` 14 and `alkaline` AL-OD0 (known); **134** break lines caught (§14.2's 131, plus `scene_targets_break` running again, plus the two new breaks) |
+| `make -C tools/midi_test run` | PASS; both breaks caught |
+
+**§14.5 after the fixes:** item 1 (A1) and item 4 (A4) are done. P7 closes with your device check
+(§11, on the 718,944 B image) and your answers to §0.4. §12's statements made out of date gain
+one: `DSP_TEST.md`/Makefile now default the loop gates to `baselines/s106p7/`.
+
+---
+
+## 15. Device result (2026-11-30)
+
+**Image:** `build/LXRV2_lxr02.img`, 718,944 B (§14.6).
+
+### 15.1 What happened
+
+1. **The first boot froze.** It then came up with a different set of Scenes that sounded wrong.
+   A Scene loaded from a save sounded correct.
+2. **The wrong Scenes are AutoSave v4 rejecting the v3 records, as designed** (S-5, §11 item 4,
+   P7 plan R3). With no valid record, the device starts without the live state, and every
+   unsaved live edit is lost once. The rule is no backward compatibility, so this is expected.
+   **But you should have been warned before you flashed**, not left to find it in the schedule.
+   §15.4 makes that a rule.
+3. **The freeze is not by design, and its cause is not established.**
+4. **You cleared the card and re-tested: "seems ok".**
+
+### 15.2 Evidence (the card copy `SD_CARD_P7/`, `asavetrc.bin`)
+
+- The P7 sessions start at trace record 1,388,729.
+- **The frozen boot left no trace records.** Yet the next boot validated a v4 winner at
+  **generation 13**. A fresh record starts at generation 1, so the frozen boot read the old
+  records, found none valid, and then wrote about 13 v4 records before power was removed.
+- Later boots validated v4 winners at generations **18** and **23**. They settled normally, with
+  no stall.
+- **There are no stage-`'y'` records**, so the E3 capture (DEV) recorded no HardFault.
+
+### 15.3 Reading (hypothesis, not confirmed)
+
+- **The read of the old records is not the hang.** A boot stuck reading would have written
+  nothing.
+- **The likeliest fit is the "no valid record" recovery path.** It rebuilds AutoSave from
+  nothing, and if those writes run back to back:
+  - the panel stays locked, because it is locked while storage is busy;
+  - the trace never flushes, because diagnostics wait behind core work (S099 P3 §0).
+  That looks exactly like a freeze that leaves no trace.
+- **What the re-test shows:** after the card was cleared, the device ran normally (your
+  report). A cleared card takes the same "no valid record" path on its first boot as a rejected
+  record does. So either:
+  - the path completed on that boot within the time you waited; or
+  - the freeze needs the old records present.
+  The card cannot tell which.
+- **Not reproduced.** You chose to clear the card rather than reproduce the freeze (put the v3
+  `.hcprms1`/`.hcprms2` back, boot, wait untouched).
+
+### 15.4 Carried forward (into `S106_P8_GEN_ARP_COMPLETION.md`)
+
+- **Rule:** any change to the AutoSave format, the `sceneset` keys or the Scene target IDs is
+  announced to you **before** you flash, with what is lost.
+- **If a freeze recurs:**
+  - leave the device running for about a minute before power-cycling;
+  - copy the card straight after;
+  - the trace, and the AutoSave generation the next boot validates, show whether it was
+    writing the whole time.
+- **The §11 device checks were not reported item by item.** "Seems ok" is recorded as a general
+  result, not as a pass of items 1–8. P8's device test repeats the ones that P8 depends on
+  (P8 §9).
+
+**P7 closes** on this result, apart from your answers to §0.4 (SD1–SD15), which P8 carries.

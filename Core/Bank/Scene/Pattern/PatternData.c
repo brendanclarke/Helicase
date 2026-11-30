@@ -25,6 +25,7 @@
  * owner. Affiliate: pat_poolAlloc() and pat_tryAppendAutomation().
  */
 #include "PatternStackService.h"
+#include "GeneratorEngine.h"     /* S106 P7: the Pattern change notice */
 
 #include <string.h>
 
@@ -100,6 +101,9 @@ static void pat_markSceneDirty(uint8_t scene_index)
 {
     bank_invalidateSdCleanScene(scene_index);
     autosave_markPatternDirty(scene_index);
+    /* S106 P7: every Pattern edit reaches the generator engine (G9); any
+     * context, it only sets a bit (gen_patternChanged()). */
+    gen_patternChanged(scene_index);
 }
 
 /*

@@ -2401,8 +2401,8 @@ static uint8_t instrumentManager_installedTouches(
         if (!descriptor)
             return 1u;
         switch (descriptor->kind) {
+        /* S106 P7 (D1): audio out / shuffle are no longer Scene targets. */
         case SCENE_MOD_TARGET_KIND_VOICE_MORPH:
-        case SCENE_MOD_TARGET_KIND_AUDIO_OUT:
         case SCENE_MOD_TARGET_KIND_FX_SEND:
             return (descriptor->voice_slot < INSTRUMENT_SLOT_COUNT)
                 ? (uint8_t)((changed_slots >> descriptor->voice_slot) & 1u)
@@ -5940,6 +5940,30 @@ uint8_t instrumentManager_specialTagSelfCheck(void)
 }
 #endif
 
+/*
+ * Does this descriptor belong to the slot's live runtime? (S106 P7, E6/E8)
+ *
+ * What: nonzero when `descriptor` lies inside the registry table of the type
+ * that owns the slot's runtime now (runtime_slot_type). An Advanced type
+ * shares its Basic type's table with a longer count, so a Basic row on an
+ * Advanced runtime passes. Why: during a deferred Scene switch the active
+ * Scene's image can be of another type than the runtime still playing; G2
+ * (S106 P5 revisions §9.4) refuses such writes. The test is one helper so the
+ * read path (E6) and the write path use the same rule, and so a host law can
+ * extract it (E8). Inputs: `own` = the registry entry of the slot's runtime
+ * type (NULL refuses), the descriptor. Output: 1/0. Pure; no state.
+ * Accessors: instrumentManager_readRuntimeByte(),
+ * instrumentManager_writeRuntimeInternal(). Affiliates:
+ * instrumentManager_registryEntry(), instrumentManager_slotType().
+ */
+static uint8_t instrumentManager_descriptorInEntry(
+    const instrument_registry_entry_t *own, const ParamDescriptor *descriptor)
+{
+    return (uint8_t)(own && descriptor &&
+                     descriptor >= own->descriptors &&
+                     descriptor < own->descriptors + own->descriptor_count);
+}
+
 /* The current runtime byte of one instance-offset row (0 when unreadable). */
 static uint8_t instrumentManager_readRuntimeByte(uint8_t slot,
                                                  const ParamDescriptor *descriptor)
@@ -5948,6 +5972,16 @@ static uint8_t instrumentManager_readRuntimeByte(uint8_t slot,
 
     if (!instance || !descriptor ||
         descriptor->runtime.kind != INSTRUMENT_BIND_INSTANCE_OFFSET)
+        return 0u;
+    /*
+     * S106 P7 (E6, SD5): read only a row of the slot's live runtime type. In
+     * the Scene-switch window a descriptor of the incoming type would read an
+     * offset of another struct. 0 is the existing "unreadable" answer.
+     */
+    if (slot < INSTRUMENT_SLOT_COUNT &&
+        !instrumentManager_descriptorInEntry(
+            instrumentManager_registryEntry(instrumentManager_slotType(slot)),
+            descriptor))
         return 0u;
     switch (descriptor->runtime.parameter_type) {
     case TYPE_UINT8:
@@ -6080,14 +6114,13 @@ static uint8_t instrumentManager_writeRuntimeInternal(
      * Cost:       one registry lookup and two pointer compares per write
      *             (control rate; no render loop).
      */
-    if (slot < INSTRUMENT_SLOT_COUNT) {
-        const instrument_registry_entry_t *own =
-            instrumentManager_registryEntry(instrumentManager_slotType(slot));
-
-        if (!own || descriptor < own->descriptors ||
-            descriptor >= own->descriptors + own->descriptor_count)
-            return 0u;
-    }
+    /* S106 P7: the range test is instrumentManager_descriptorInEntry(),
+     * shared with the read path. */
+    if (slot < INSTRUMENT_SLOT_COUNT &&
+        !instrumentManager_descriptorInEntry(
+            instrumentManager_registryEntry(instrumentManager_slotType(slot)),
+            descriptor))
+        return 0u;
 
     /*
      * S096 P3 C4: the delta overlay rides on every write of this slot's row.

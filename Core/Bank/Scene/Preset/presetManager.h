@@ -493,33 +493,17 @@ uint8_t preset_applyInstrumentRuntimeValueForced(uint8_t scene_index,
                                                  instrument_param_value_t value);
 uint8_t preset_applyKitAudioRouting(uint8_t scene_index, uint8_t slot);
 /*
- * Apply one voice's output route without retaining it in SceneData.
+ * Runtime-only Scene-setting step overlay used by the live VOICE superpage.
  *
- * Inputs: zero-based instrument slot and mixer route enum value. Output: the
- * active mixer route is updated without AutoSave or Bank-clean side effects.
- * Scene-target step automation uses this transient path; restore calls
- * preset_applyKitAudioRouting() so the retained Scene route remains the base.
- */
-void preset_applyVoiceAudioOutRuntime(uint8_t slot, uint8_t route);
-/*
- * Runtime-only Scene-setting step overlays used by the live VOICE superpage.
- *
- * Inputs: setters receive a zero-based voice slot and route/amount. Outputs:
+ * Inputs: the setter receives a zero-based voice slot and an amount. Outputs:
  * effective getters return the transient step value while active, otherwise
  * retained SceneData. These APIs never mark AutoSave or alter retained Scene
- * settings; audio-out DSP restore remains owned by preset_applyKitAudioRouting.
- * The audio/FX tables are six-entry runtime state and are cleared at transport
- * restore and preset_init(). The mixer pulls the effective FX-send getter each
- * block; it reads the step override, otherwise the Normal/Morph endpoints
+ * settings. The FX table is six-entry runtime state and is cleared at
+ * transport restore and preset_init(). The mixer pulls the effective FX-send
+ * getter each block; it reads the step override, otherwise the Normal/Morph endpoints
  * interpolated by the voice's resolved Morph amount (S075 F2-H). The display
  * getter returns the step override or Normal endpoint, never interpolation.
  */
-void preset_setAudioOutStepOverride(uint8_t slot, uint8_t route);
-void preset_clearAllAudioOutStepOverrides(uint8_t scene_index);
-/* Clear one slot's audio-out step override and re-apply the Scene route
-** (S081 §5.2). Called by the AudioOut menu-edit R12 clear. */
-void preset_clearAudioOutStepOverride(uint8_t slot);
-uint8_t preset_getEffectiveAudioOut(uint8_t scene_index, uint8_t slot);
 void preset_setFxSendStepOverride(uint8_t slot, uint8_t amount);
 void preset_clearAllFxSendStepOverrides(void);
 /* Clear one slot's FX-send step override (S081 §5.2). Called by the FX-send

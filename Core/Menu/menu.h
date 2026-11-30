@@ -90,10 +90,12 @@ enum PageNames {
     PATTERN_SETTINGS_PAGE,
     RECORDING_PAGE,
     /*
-     * Unused since S097: the SOM generator is archived (archive/som/) and no
-     * button opens this page. The id stays so EFFECT_PAGE keeps its value.
+     * The Generator page (S106 P7; SHIFT+MODE STEP). It took SOM_PAGE's slot,
+     * so EFFECT_PAGE keeps its value. Cells: menuPages.h's static block, with
+     * labels and values from the generator registry (menu.c "Generator page
+     * cells").
      */
-    SOM_PAGE,
+    GENERATOR_PAGE,
     /*
      * Effect page (SHIFT+PERF, Session 072 step 7). Cells are resolved by
      * menuEffects.c, not by the static page table (menuPages.h). Appended so
@@ -191,6 +193,8 @@ enum NamesEnum {
     /* S106 P4: the STEP track-settings `sus` cell (Track / Sustain), on
      * SEQ_PAGE sub-page 3. Reuses SHORT_SUS / LONG_SUSTAIN (no new label). */
     TEXT_TRACK_SUSTAIN,
+    /* S106 P7: the Generator page: type, field placeholder, ato. */
+    TEXT_GEN_TYPE, TEXT_GEN_FIELD, TEXT_GEN_ATO,
     NUM_NAMES
 };
 
@@ -323,6 +327,8 @@ enum longNamesEnum {
     LONG_SYNCTHR, LONG_TRACK, LONG_INTERMOD, LONG_SIDEBAND,
     /* S104 P1: "Omni Ch" (MenuLabels.c, same position). */
     LONG_OMNI_CH,
+    /* S106 P7 */
+    LONG_READ_AUTO,
     LONG_LABEL_COUNT
 };
 
@@ -436,6 +442,8 @@ enum shortNamesEnum {
     SHORT_EXC, SHORT_SLF, SHORT_RFM, SHORT_SDB,
     /* S104 P1: "omn" (MenuLabels.c, same position). */
     SHORT_OMN,
+    /* S106 P7 */
+    SHORT_GEN, SHORT_ATO,
     SHORT_LABEL_COUNT
 };
 
@@ -569,6 +577,15 @@ enum Datatypes {
  */
 #define DTYPE_TAG_KAT_RATE   2u
 #define DTYPE_0B127_KAT_RATE ((uint8_t)(DTYPE_0B127 | (DTYPE_TAG_KAT_RATE << 4)))
+
+/*
+ * Tagged DTYPE_0B127 for the Generator page (S106 P7, SD9): tag 7 = the type
+ * cell (value = type id, shown by its 3-char name); tags 8..14 = field cell
+ * 0..6 (value = the field's value, shown by gen_fieldText3()). Every dtype
+ * switch masks the low nibble, so they behave as 0..127 elsewhere.
+ */
+#define DTYPE_TAG_GEN_TYPE     7u
+#define DTYPE_TAG_GEN_FIELD0   8u
 
 typedef struct PageStruct {
     uint8_t  top1, top2, top3, top4, top5, top6, top7, top8;
@@ -1027,6 +1044,8 @@ uint8_t menu_areMuteLedsShown(void);
 uint8_t menu_getActiveVoice(void);
 void menu_setActiveVoice(uint8_t voiceNr);
 void menu_sendAllGlobals(void);
+/* S106 P7: SELECT in Generator mode - does sub-page 0/1 show a cell? */
+uint8_t menu_genSubPageVisible(uint8_t subPage);
 
 void numtostrpu(char *buf, uint8_t num, char pad);
 void numtostrps(char *buf, int8_t num);

@@ -53,6 +53,7 @@
 #include "SceneData.h"
 #include "BankData.h"
 #include "SceneModTargets.h"
+#include "GeneratorEngine.h"   /* S106 P7: the Generator page cells */
 #include "config.h"
 #include "Autosave.h"
 #include "AutosaveTrace.h"
@@ -952,8 +953,10 @@ static uint8_t menu_patternTrackMorphEndpoint = 0;
  */
 static uint8_t menu_patternTrackMorphViewActive(void)
 {
+    /* S106 P7: the Generator page shares the STEP page's momentary view. */
     return (uint8_t)(menu_patternTrackMorphEndpoint != 0u &&
-                     menu_activePage == SEQ_PAGE &&
+                     (menu_activePage == SEQ_PAGE ||
+                      menu_activePage == GENERATOR_PAGE) &&
                      buttonHandler_getShift() != 0u);
 }
 
@@ -1361,6 +1364,17 @@ const enum Datatypes parameter_dtypes[NUM_PARAMS] = {
     [PAR_BPM_FINE] = DTYPE_0B127,
     /* S106 P4: the STEP track page's sus cell (off/on). */
     [PAR_TRACK_SUSTAIN] = DTYPE_ON_OFF,
+    /* S106 P7 (SD9): the Generator page; labels and values come from the
+     * registry (menu.c "Generator page cells"). */
+    [PAR_GEN_TYPE]   = (uint8_t)(DTYPE_0B127 | (DTYPE_TAG_GEN_TYPE << 4)),
+    [PAR_GEN_FIELD0] = (uint8_t)(DTYPE_0B127 | ((DTYPE_TAG_GEN_FIELD0 + 0u) << 4)),
+    [PAR_GEN_FIELD1] = (uint8_t)(DTYPE_0B127 | ((DTYPE_TAG_GEN_FIELD0 + 1u) << 4)),
+    [PAR_GEN_FIELD2] = (uint8_t)(DTYPE_0B127 | ((DTYPE_TAG_GEN_FIELD0 + 2u) << 4)),
+    [PAR_GEN_FIELD3] = (uint8_t)(DTYPE_0B127 | ((DTYPE_TAG_GEN_FIELD0 + 3u) << 4)),
+    [PAR_GEN_FIELD4] = (uint8_t)(DTYPE_0B127 | ((DTYPE_TAG_GEN_FIELD0 + 4u) << 4)),
+    [PAR_GEN_FIELD5] = (uint8_t)(DTYPE_0B127 | ((DTYPE_TAG_GEN_FIELD0 + 5u) << 4)),
+    [PAR_GEN_FIELD6] = (uint8_t)(DTYPE_0B127 | ((DTYPE_TAG_GEN_FIELD0 + 6u) << 4)),
+    [PAR_GEN_ATO]    = DTYPE_ON_OFF,
 };
 
 /* -----------------------------------------------------------------------
@@ -1513,6 +1527,12 @@ static const Name valueNames[NUM_NAMES] = {
     /* S106 P4: TEXT_TRACK_SUSTAIN, `sus` / Track / Sustain (the Colloid
      * descriptor pool's sus and Sustain strings, plan §4.6). */
     {SHORT_SUS,CAT_TRACK,LONG_SUSTAIN},
+    /* S106 P7: TEXT_GEN_TYPE `gen` / Generatr / Type; TEXT_GEN_FIELD is a
+     * placeholder (the registry names each field cell); TEXT_GEN_ATO `ato` /
+     * Generatr / ReadAuto. */
+    {SHORT_GEN,CAT_GENERATOR,LONG_TYPE},
+    {SHORT_GEN,CAT_GENERATOR,LONG_TYPE},
+    {SHORT_ATO,CAT_GENERATOR,LONG_READ_AUTO},
 };
 
 /* -----------------------------------------------------------------------
@@ -1681,7 +1701,7 @@ static uint8_t va_searchTargetMask[8];
  * va_sceneSearchBitForCell(), va_seqTrackSearchBit().
  */
 #define VA_SEARCH_SCENE_VOICE_MORPH_BIT 0x01u
-#define VA_SEARCH_SCENE_AUDIO_OUT_BIT   0x02u
+/* 0x02 was the audio-out bit (S106 P7, D1: no longer automatable). */
 #define VA_SEARCH_SCENE_FX_SEND_BIT     0x04u
 /* Effect page only: `fxm` Pattern automation for the `mrp` cell (S074). */
 #define VA_SEARCH_SCENE_EFFECT_MORPH_BIT 0x08u
@@ -2322,6 +2342,15 @@ static uint8_t menu_cellCommitValueEx(const menu_cell_t *cell, uint16_t value,
 /* S081 P1B item 14: recordable-cell hook (defined near menu_cellClearTarget). */
 static void menu_liveRecRecordCell(uint8_t subPage, uint8_t position);
 static uint8_t menu_cellIsEmpty(const menu_cell_t *cell);
+/* S106 P7: the Generator page cells (defined near menu_cellIsEmpty()). */
+static uint8_t menu_isGenParam(uint16_t p);
+static uint8_t menu_genCellVisible(uint16_t p);
+static uint16_t menu_genCellValue(uint16_t p);
+static uint8_t menu_genCellCommit(uint16_t p, uint16_t value);
+static uint8_t menu_genCellLabels(const menu_cell_t *cell, const char **sh,
+                                  const char **cat, const char **lng);
+static uint8_t menu_genFullValue(const menu_cell_t *cell, uint16_t value);
+static void menu_genEditModeChanged(uint8_t edit);
 static uint8_t menu_lfoTargetPairForKind(instrument_binding_kind_t kind,
                                          uint8_t *pair_out,
                                          uint8_t *is_voice_out,
@@ -2519,8 +2548,6 @@ static uint8_t va_sceneSearchBitForCell(const menu_cell_t *cell)
     switch (cell->scene_setting) {
     case MENU_SCENE_SETTING_VOICE_MORPH:
         return VA_SEARCH_SCENE_VOICE_MORPH_BIT;
-    case MENU_SCENE_SETTING_AUDIO_OUT:
-        return VA_SEARCH_SCENE_AUDIO_OUT_BIT;
     case MENU_SCENE_SETTING_FX_SEND_AMOUNT:
         return VA_SEARCH_SCENE_FX_SEND_BIT;
     default:
@@ -2567,8 +2594,6 @@ static uint8_t va_seqTrackSearchBit(uint16_t target, uint8_t track)
         return VA_SEARCH_SCENE_TRACK_BIT(0u);
     case SCENE_MOD_TARGET_KIND_TRACK_SCALE:
         return VA_SEARCH_SCENE_TRACK_BIT(1u);
-    case SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE:
-        return VA_SEARCH_SCENE_TRACK_BIT(2u);
     default:
         return 0u;
     }
@@ -2702,9 +2727,6 @@ static void va_searchRecordTarget(uint16_t target)
             switch (descriptor->kind) {
             case SCENE_MOD_TARGET_KIND_VOICE_MORPH:
                 va_searchSceneMask |= VA_SEARCH_SCENE_VOICE_MORPH_BIT;
-                break;
-            case SCENE_MOD_TARGET_KIND_AUDIO_OUT:
-                va_searchSceneMask |= VA_SEARCH_SCENE_AUDIO_OUT_BIT;
                 break;
             case SCENE_MOD_TARGET_KIND_FX_SEND:
                 va_searchSceneMask |= VA_SEARCH_SCENE_FX_SEND_BIT;
@@ -3052,10 +3074,6 @@ void menu_automationTargetCleared(uint16_t target)
                 case SCENE_MOD_TARGET_KIND_VOICE_MORPH:
                     va_searchSceneMask &=
                         (uint8_t)~VA_SEARCH_SCENE_VOICE_MORPH_BIT;
-                    break;
-                case SCENE_MOD_TARGET_KIND_AUDIO_OUT:
-                    va_searchSceneMask &=
-                        (uint8_t)~VA_SEARCH_SCENE_AUDIO_OUT_BIT;
                     break;
                 case SCENE_MOD_TARGET_KIND_FX_SEND:
                     va_searchSceneMask &=
@@ -3486,6 +3504,20 @@ menu_formatDtype3(uint8_t dtype, uint8_t value, char *out)
 {
     switch (dtype & 0x0fu) {
     case DTYPE_0B127:
+        /* S106 P7 (SD9): the Generator page's type and field cells. */
+        if ((uint8_t)(dtype >> 4) == DTYPE_TAG_GEN_TYPE) {
+            memcpy(out, gen_typeDesc(value)->short3, 3);
+            return 1u;
+        }
+        if ((uint8_t)(dtype >> 4) >= DTYPE_TAG_GEN_FIELD0 &&
+            (uint8_t)(dtype >> 4) < DTYPE_TAG_GEN_FIELD0 + GEN_FIELDS_MAX) {
+            gen_fieldText3(gen_fieldDesc(menu_getViewedPattern(),
+                                         menu_getActiveVoice(),
+                                         (uint8_t)((dtype >> 4) -
+                                                   DTYPE_TAG_GEN_FIELD0)),
+                           value, out);
+            return 1u;
+        }
         /* S099 P2: the Effect Depth (dpt) names 0..2, the Juno modes; S105
          * P1 A2: Katran's rte names its step / bar stops; every other
          * 0..127 value, and every untagged row, prints its number */
@@ -4357,9 +4389,10 @@ static instrument_param_id_t menu_seqCellToTrackTarget(
     if (track >= NUM_TRACKS)
         return INSTRUMENT_PARAM_INVALID;
     switch (cell_position) {
+    /* S106 P7 (D1): cell 2 `shf` has no target; its former IDs are
+     * generator lanes. */
     case 0u: base = INSTRUMENT_VOICE_ID_COUNT + 21u; break; /* length  */
     case 1u: base = INSTRUMENT_VOICE_ID_COUNT + 28u; break; /* scale   */
-    case 2u: base = INSTRUMENT_VOICE_ID_COUNT + 35u; break; /* shuffle */
     default: return INSTRUMENT_PARAM_INVALID;
     }
     id = (instrument_param_id_t)(base + track);
@@ -4369,9 +4402,7 @@ static instrument_param_id_t menu_seqCellToTrackTarget(
     if ((cell_position == 0u &&
          descriptor->kind != SCENE_MOD_TARGET_KIND_TRACK_LENGTH) ||
         (cell_position == 1u &&
-         descriptor->kind != SCENE_MOD_TARGET_KIND_TRACK_SCALE) ||
-        (cell_position == 2u &&
-         descriptor->kind != SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE))
+         descriptor->kind != SCENE_MOD_TARGET_KIND_TRACK_SCALE))
         return INSTRUMENT_PARAM_INVALID;
     return id;
 }
@@ -4987,6 +5018,14 @@ static menu_cell_t menu_resolveCellAbsolute(uint8_t subPage, uint8_t position)
     if (cell.text_id == TEXT_EMPTY || cell.static_param == PAR_NONE)
         return cell;
 
+    /* S106 P7: a Generator cell the active track's type does not have is
+     * empty, so traversal, display and pots skip it (SD8). */
+    if (menu_isGenParam(cell.static_param) &&
+        !menu_genCellVisible(cell.static_param)) {
+        cell.text_id = TEXT_EMPTY;
+        cell.static_param = PAR_NONE;
+        return cell;
+    }
     cell.kind = MENU_CELL_STATIC;
     return cell;
 }
@@ -5155,6 +5194,225 @@ static uint8_t menu_cellIsEmpty(const menu_cell_t *cell)
 {
     return (uint8_t)(!cell || cell->kind == MENU_CELL_EMPTY);
 }
+/* -----------------------------------------------------------------------
+** Generator page cells (S106 P7; S106 P6 §3, P7 plan W8)
+**
+** The page is a static block (menuPages.h) whose cells take their names,
+** visibility, values and commits from the generator registry through the
+** hooks below - one per existing menu path (the W8 reuse rule). Values are
+** read from and written to the viewed Scene's generator block for the
+** active track (SD10). The type cell browses on click-in and commits on
+** click-out (G13). Affiliates: GeneratorEngine.h, menuPages.h
+** GENERATOR_PAGE, buttonHandler.c SELECT_MODE_GEN.
+** --------------------------------------------------------------------- */
+
+/*
+ * The type cell's browse: the candidate type while clicked in (RAM row M).
+ * S106 P7 (assessment A2): the browse is live only while edit mode is too
+ * (menu_genBrowsing && editModeActive). Every page, sub-page or cursor reset
+ * clears editModeActive without calling menu_genEditModeChanged(), so a browse
+ * left that way ends there: the cell shows the stored type again and no
+ * candidate is committed. A later click-in reseeds the candidate.
+ */
+static uint8_t menu_genBrowsing;
+static uint8_t menu_genCandidate;
+
+static uint8_t menu_isGenParam(uint16_t p)
+{
+    return (uint8_t)(p >= PAR_GEN_TYPE && p <= PAR_GEN_COMMIT);
+}
+
+/* Is the cell shown for the active track's type in the viewed Scene? */
+static uint8_t menu_genCellVisible(uint16_t p)
+{
+    const uint8_t scene = menu_getViewedPattern();
+    const uint8_t track = menu_getActiveVoice();
+
+    if (p == PAR_GEN_TYPE)
+        return 1u;
+    if (p >= PAR_GEN_FIELD0 && p <= PAR_GEN_FIELD6)
+        return (uint8_t)(gen_fieldDesc(scene, track,
+                                       (uint8_t)(p - PAR_GEN_FIELD0)) != 0);
+    if (p == PAR_GEN_ATO)
+        return (uint8_t)(gen_trackType(scene, track) != &gen_typeOff);
+    return 0u;   /* PAR_GEN_COMMIT: later (AQ8) */
+}
+
+/* SELECT 1/2 in mode 6: does the sub-page show any cell? (SD8) */
+uint8_t menu_genSubPageVisible(uint8_t subPage)
+{
+    return menu_genCellVisible(subPage == 0u ? PAR_GEN_TYPE : PAR_GEN_ATO);
+}
+
+/*
+ * A field cell's labels (short / category / long) from the registry.
+ * Output: 1 with the three pointers set for a field cell, else 0 (the
+ * caller keeps valueNames[]). Accessors: the compact and full views.
+ */
+static uint8_t menu_genCellLabels(const menu_cell_t *cell, const char **sh,
+                                  const char **cat, const char **lng)
+{
+    const gen_field_desc_t *f;
+
+    if (!cell || cell->kind != MENU_CELL_STATIC ||
+        cell->static_param < PAR_GEN_FIELD0 ||
+        cell->static_param > PAR_GEN_FIELD6)
+        return 0u;
+    f = gen_fieldDesc(menu_getViewedPattern(), menu_getActiveVoice(),
+                      (uint8_t)(cell->static_param - PAR_GEN_FIELD0));
+    if (!f)
+        return 0u;
+    if (sh)  *sh = f->name3;
+    if (cat) *cat = catNames[CAT_GENERATOR];
+    if (lng) *lng = f->long8;
+    return 1u;
+}
+
+/*
+ * A generator cell's value (SD10): the type (or the browse candidate), a
+ * field of the Normal lanes (the Morph lanes while SHIFT shows the Morph
+ * view, menu_patternTrackMorphViewActive()), or ato.
+ */
+static uint16_t menu_genCellValue(uint16_t p)
+{
+    const scene_gen_settings_t *g = scene_getGenSettings(menu_getViewedPattern());
+    const uint8_t track = menu_getActiveVoice();
+
+    if (!g || track >= NUM_TRACKS)
+        return 0u;
+    if (p == PAR_GEN_TYPE)
+        return (menu_genBrowsing && editModeActive) ? menu_genCandidate
+                                : (uint16_t)(g->type[track] & GEN_TYPE_MASK);
+    if (p == PAR_GEN_ATO)
+        return (uint16_t)((g->type[track] & GEN_ATO_BIT) != 0u);
+    if (p >= PAR_GEN_FIELD0 && p <= PAR_GEN_FIELD6)
+        return gen_fieldGet(
+            gen_fieldDesc(menu_getViewedPattern(), track,
+                          (uint8_t)(p - PAR_GEN_FIELD0)),
+            menu_patternTrackMorphViewActive() ? g->lane_morph[track]
+                                               : g->lane[track]);
+    return 0u;
+}
+
+/*
+ * Commit a generator cell (SD10). The type cell only moves the browse
+ * candidate (clamped to the registered types); click-out commits it
+ * (menu_genEditModeChanged()); a pot turn outside the browse changes
+ * nothing (G13). A field writes its bits into the Normal lane (or the Morph
+ * lane in the Morph view) of the viewed Scene and of every edit-mask Scene
+ * whose type is the same (a field means nothing in another type), then
+ * drops its lane's step overlay and restore bit (R12). ato flips bit 7 the
+ * same way. Output: 1 (handled).
+ */
+static uint8_t menu_genCellCommit(uint16_t p, uint16_t value)
+{
+    const uint8_t viewed = menu_getViewedPattern();
+    const uint8_t track = menu_getActiveVoice();
+    const scene_gen_settings_t *gv = scene_getGenSettings(viewed);
+    const uint32_t mask = bank_editTargetMask() |
+                          (uint32_t)(1ul << viewed);
+    const gen_field_desc_t *f = 0;
+    uint8_t type;
+    uint8_t s;
+
+    if (!gv || track >= NUM_TRACKS)
+        return 1u;
+    if (p == PAR_GEN_TYPE) {
+        if (menu_genBrowsing && editModeActive)
+            menu_genCandidate = (uint8_t)((value < gen_typeCount())
+                                          ? value : gen_typeCount() - 1u);
+        return 1u;
+    }
+    type = (uint8_t)(gv->type[track] & GEN_TYPE_MASK);
+    if (p >= PAR_GEN_FIELD0 && p <= PAR_GEN_FIELD6) {
+        f = gen_fieldDesc(viewed, track, (uint8_t)(p - PAR_GEN_FIELD0));
+        if (!f)
+            return 1u;
+    } else if (p != PAR_GEN_ATO) {
+        return 1u;
+    }
+    for (s = 0u; s <= SCENE_BACKGROUND_INDEX; s++) {
+        const scene_gen_settings_t *g = scene_getGenSettings(s);
+
+        if (((mask >> s) & 1u) == 0u || !g ||
+            (g->type[track] & GEN_TYPE_MASK) != type)
+            continue;
+        if (f) {
+            const uint8_t morph = menu_patternTrackMorphViewActive();
+            const uint8_t off = (uint8_t)((morph ? SCENE_GEN_OFFSET_MORPH
+                                                 : SCENE_GEN_OFFSET_LANE) +
+                                          track * GEN_LANES + f->lane);
+            const uint8_t old = morph ? g->lane_morph[track][f->lane]
+                                      : g->lane[track][f->lane];
+
+            scene_setGenByte(s, off, gen_fieldMergeLane(f, old, (uint8_t)value));
+        } else {
+            scene_setGenByte(s, (uint8_t)(SCENE_GEN_OFFSET_TYPE + track),
+                             (uint8_t)((g->type[track] & GEN_TYPE_MASK) |
+                                       (value ? GEN_ATO_BIT : 0u)));
+        }
+    }
+    if (f) {
+        uint8_t index;
+
+        gen_clearStepOverride(track, f->lane);
+        if (sceneModTarget_indexFromId(
+                sceneModTarget_genLaneId(track, f->lane), &index))
+            seq_clearSceneAutomationBit(index);
+    }
+    return 1u;
+}
+
+/*
+ * The type cell's click (G13): click-in starts the browse from the current
+ * type; click-out commits a changed candidate to the viewed Scene (primary)
+ * and the edit-mask Scenes (gen_setType(): defaults, sustain auto-on, hold
+ * release), then resets the cursor because the cell set changed.
+ */
+static void menu_genEditModeChanged(uint8_t edit)
+{
+    const uint8_t viewed = menu_getViewedPattern();
+    const uint8_t track = menu_getActiveVoice();
+    const scene_gen_settings_t *g = scene_getGenSettings(viewed);
+    const menu_cell_t cell = menu_resolveCell(menu_getSubPage(),
+                                              menuIndex & MASK_PARAMETER);
+    uint32_t mask;
+    uint8_t s;
+
+    if (cell.kind != MENU_CELL_STATIC || cell.static_param != PAR_GEN_TYPE ||
+        !g || track >= NUM_TRACKS)
+        return;
+    if (edit) {
+        menu_genBrowsing = 1u;
+        menu_genCandidate = (uint8_t)(g->type[track] & GEN_TYPE_MASK);
+        return;
+    }
+    if (!menu_genBrowsing)
+        return;
+    menu_genBrowsing = 0u;
+    if (menu_genCandidate == (g->type[track] & GEN_TYPE_MASK))
+        return;
+    mask = bank_editTargetMask() | (uint32_t)(1ul << viewed);
+    for (s = 0u; s <= SCENE_BACKGROUND_INDEX; s++)
+        if ((mask >> s) & 1u)
+            gen_setType(s, track, menu_genCandidate, (uint8_t)(s == viewed));
+    menu_resetActiveParameter();
+    led_updatePatternTrackView(track, seq_getTrackPlayedScene(track), 0u, 0u);
+}
+
+/* The type's 8-character name on the full view's value row (G13). */
+static uint8_t menu_genFullValue(const menu_cell_t *cell, uint16_t value)
+{
+    const gen_type_desc_t *d;
+
+    if (cell->kind != MENU_CELL_STATIC || cell->static_param != PAR_GEN_TYPE)
+        return 0u;
+    d = gen_typeDesc((uint8_t)value);
+    memcpy(&editDisplayBuffer[1][0], d->full8, 8);
+    memcpy(&editDisplayBuffer[1][13], d->short3, 3);
+    return 1u;
+}
+
 
 static uint8_t menu_lfoTargetPairForKind(instrument_binding_kind_t kind,
                                          uint8_t *pair_out,
@@ -5300,11 +5558,10 @@ static void menu_sceneSettingShortName(const menu_cell_t *cell, char *dst)
  * Resolve one VOICE mix Scene-setting cell to a step-automation target.
  *
  * Inputs: resolved Menu cell and its zero-based voice slot. Output: canonical
- * Scene target ID for audio_out, fx_send, or Voice Morph; fader_setting and
- * malformed cells return INSTRUMENT_PARAM_INVALID because fader mode is not
- * currently automatable. The table offsets are part of SceneModTargets'
- * documented 384..403 namespace and keep overlay, marker, and LED paths on
- * the same target identity.
+ * Scene target ID for fx_send or Voice Morph. S106 P7 (D1): audio out has no
+ * target any more - its former IDs 392..397 are generator lanes, so this arm
+ * must not exist; fader_setting, audio_out and malformed cells return
+ * INSTRUMENT_PARAM_INVALID.
  * Affiliates: va_writeAutomationFromKnob(), va_applyVoiceMarkers(), and
  * va_refreshAutomationLeds().
  */
@@ -5318,9 +5575,6 @@ static instrument_param_id_t menu_sceneSettingAutomationTarget(
     switch (cell->scene_setting) {
     case MENU_SCENE_SETTING_VOICE_MORPH:
         return sceneModTarget_voiceMorphId(cell->slot);
-    case MENU_SCENE_SETTING_AUDIO_OUT:
-        return (instrument_param_id_t)(INSTRUMENT_VOICE_ID_COUNT +
-                                       8u + cell->slot);
     case MENU_SCENE_SETTING_FX_SEND_AMOUNT:
         return (instrument_param_id_t)(INSTRUMENT_VOICE_ID_COUNT +
                                        14u + cell->slot);
@@ -5478,8 +5732,6 @@ static uint16_t menu_cellDisplayValue(const menu_cell_t *cell)
          */
         uint8_t scene_index = scene_getActiveIndex();
         switch (cell->scene_setting) {
-        case MENU_SCENE_SETTING_AUDIO_OUT:
-            return preset_getEffectiveAudioOut(scene_index, cell->slot);
         case MENU_SCENE_SETTING_FX_SEND_AMOUNT:
             return voiceModeShowMorph
                 ? scene_getVoiceFxSendMorph(scene_index, cell->slot)
@@ -5506,6 +5758,9 @@ static uint16_t menu_cellDisplayValue(const menu_cell_t *cell)
          */
         if (cell->static_param == PAR_AUTOM_TRACK)
             return liveRec_recordTrack();
+        /* S106 P7 (SD10): Generator cells read the Scene, not a mirror. */
+        if (menu_isGenParam(cell->static_param))
+            return menu_genCellValue(cell->static_param);
         return menu_getParameterDisplayValue(cell->static_param);
     }
     return 0u;
@@ -5805,18 +6060,17 @@ static uint8_t menu_cellCommitValueEx(const menu_cell_t *cell, uint16_t value,
          * Scene-setting menu edit clears that slot's override (S081 §5.2).
          *
          * What: after the Scene-setting commit, calls the per-slot clear
-         * (preset_clearAudioOutStepOverride or preset_clearFxSendStepOverride)
-         * and seq_clearSceneAutomationBit(index). Why: §5.2 says a menu edit of
+         * (preset_clearFxSendStepOverride) and
+         * seq_clearSceneAutomationBit(index). Why: §5.2 says a menu edit of
          * these parameters clears the automation override so the menu value takes
          * effect immediately. Voice Morph needs no clear (its override rule is
          * unchanged), and fader mode is not automatable. Inputs: slot, Scene
          * automation index. Outputs: override cleared, dirty bit cleared.
-         * Affiliates: preset_clearAudioOutStepOverride,
-         * preset_clearFxSendStepOverride, seq_clearSceneAutomationBit.
+         * Affiliates: preset_clearFxSendStepOverride,
+         * seq_clearSceneAutomationBit. S106 P7 (D1): audio out has no step
+         * override any more.
          */
-        if (cell->scene_setting == MENU_SCENE_SETTING_AUDIO_OUT) {
-            preset_clearAudioOutStepOverride(cell->slot);
-        } else if (cell->scene_setting == MENU_SCENE_SETTING_FX_SEND_AMOUNT) {
+        if (cell->scene_setting == MENU_SCENE_SETTING_FX_SEND_AMOUNT) {
             preset_clearFxSendStepOverride(cell->slot);
         } else {
             return changed;
@@ -5900,6 +6154,10 @@ static uint8_t menu_cellCommitValueEx(const menu_cell_t *cell, uint16_t value,
             seq_keyHoldEnd(menu_getActiveVoice());
         return 1u;
     }
+    /* S106 P7 (SD10): Generator cells commit to the Scene's generator block
+     * (the edit-mask Scenes of the same type), never to parameter_values[]. */
+    if (cell->kind == MENU_CELL_STATIC && menu_isGenParam(cell->static_param))
+        return menu_genCellCommit(cell->static_param, value);
     /*
      * S074 bus compressor cells are Scene-owned, not Global-owned mirrors.
      * Fan out the clamped value through Preset and refresh from the active
@@ -6014,19 +6272,13 @@ static uint8_t menu_commitTrackTimingTarget(
         return 0u;
     if (value < d->min_value) value = (uint8_t)d->min_value;
     if (value > d->max_value) value = (uint8_t)d->max_value;
-    switch (d->kind) {
-    case SCENE_MOD_TARGET_KIND_TRACK_LENGTH:
+    if (d->kind == SCENE_MOD_TARGET_KIND_TRACK_LENGTH) {
         pat_setTrackLength(scene, track, value);
         menu_clearTrackTimingOverrideFor(track, 0u, PRESETMORPH_TRACK_LENGTH);
-        break;
-    case SCENE_MOD_TARGET_KIND_TRACK_SCALE:
+    } else {
+        /* S106 P7 (D1): length and scale only; shuffle has no target. */
         pat_setTrackScale(scene, track, value);
         menu_clearTrackTimingOverrideFor(track, 1u, PRESETMORPH_TRACK_SCALE);
-        break;
-    default:
-        pat_setTrackShuffle(scene, track, value);
-        menu_clearTrackTimingOverrideFor(track, 2u, PRESETMORPH_TRACK_SHUFFLE);
-        break;
     }
     if (scene == menu_getViewedPattern() && track == menu_getActiveVoice())
         pat_applyTrackSettingsToMenu(scene, track);
@@ -6113,12 +6365,6 @@ uint8_t menu_commitTargetEdit(uint16_t id, uint8_t value, uint8_t origin)
             cell.static_param = PAR_EFFECT_MORPH;
             v = menu_morphFrom7(value);
             break;
-        case SCENE_MOD_TARGET_KIND_AUDIO_OUT:
-            cell.kind = MENU_CELL_SCENE_SETTING;
-            cell.scene_setting = MENU_SCENE_SETTING_AUDIO_OUT;
-            cell.slot = d->voice_slot;
-            v = value;
-            break;
         case SCENE_MOD_TARGET_KIND_FX_SEND:
             cell.kind = MENU_CELL_SCENE_SETTING;
             cell.scene_setting = MENU_SCENE_SETTING_FX_SEND_AMOUNT;
@@ -6132,7 +6378,6 @@ uint8_t menu_commitTargetEdit(uint16_t id, uint8_t value, uint8_t origin)
             break;
         case SCENE_MOD_TARGET_KIND_TRACK_LENGTH:
         case SCENE_MOD_TARGET_KIND_TRACK_SCALE:
-        case SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE:
             (void)menu_commitTrackTimingTarget(d, value);
             break;
         default:
@@ -14985,9 +15230,6 @@ static uint8_t menu_stepAutomationCurrentValue(
             /* S104 P1: `7dc` addresses layer 0. */
             value = scene_getSlot6Track7Decay(scene, 0u);
             break;
-        case SCENE_MOD_TARGET_KIND_AUDIO_OUT:
-            value = scene_getVoiceAudioOut(scene, descriptor->voice_slot);
-            break;
         case SCENE_MOD_TARGET_KIND_FX_SEND:
             value = scene_getVoiceFxSendAmount(scene, descriptor->voice_slot);
             break;
@@ -15351,26 +15593,29 @@ static void menu_repaintStepAutomation(void)
             if (menu_stepAutomationTargetOff(target)) {
                 menu_copyPaddedField(&editDisplayBuffer[1][2], "---", 3u);
             } else if (sceneModTarget_isSceneTarget(target)) {
-                const scene_mod_target_descriptor_t *scene_descriptor =
-                    sceneModTarget_descriptor(target);
-                if (scene_descriptor) {
+                /*
+                 * S106 P7 (SD1): Scene target labels come from the formatter,
+                 * because generator lane rows carry no strings. Category, a
+                 * space, then the long name, trimmed of the formatter's
+                 * padding, in 14 columns as before.
+                 */
+                if (sceneModTarget_descriptor(target)) {
+                    char cat8[8];
+                    char lng8[8];
                     uint8_t i = 0u;
-                    uint8_t j = 0u;
+                    uint8_t j;
+                    uint8_t n;
 
-                    while (i < 14u && scene_descriptor->category &&
-                           scene_descriptor->category[i]) {
-                        editDisplayBuffer[1][2u + i] =
-                            scene_descriptor->category[i];
-                        i++;
-                    }
-                    if (i < 14u)
-                        editDisplayBuffer[1][2u + i++] = ' ';
-                    while (i < 14u && scene_descriptor->long_name &&
-                           scene_descriptor->long_name[j]) {
-                        editDisplayBuffer[1][2u + i] =
-                            scene_descriptor->long_name[j++];
-                        i++;
-                    }
+                    sceneModTarget_formatFull(target, cat8, lng8);
+                    for (n = 8u; n > 0u && cat8[n - 1u] == ' '; n--)
+                        ;
+                    for (j = 0u; j < n; j++)
+                        editDisplayBuffer[1][2u + i++] = cat8[j];
+                    editDisplayBuffer[1][2u + i++] = ' ';
+                    for (n = 8u; n > 0u && lng8[n - 1u] == ' '; n--)
+                        ;
+                    for (j = 0u; j < n && i < 14u; j++)
+                        editDisplayBuffer[1][2u + i++] = lng8[j];
                 } else {
                     label = "Invalid";
                     label_width = 7u;
@@ -15765,6 +16010,8 @@ static void menu_repaintGeneric(void)
                 const char *cat = catNames[valueNames[cell.text_id].category];
                 const char *lng = longNames[valueNames[cell.text_id].longName];
                 uint8_t ci;
+                /* S106 P7: a Generator field is named by its type. */
+                (void)menu_genCellLabels(&cell, 0, &cat, &lng);
                 for (ci = 0u; ci < 8u && cat[ci]; ci++)
                     editDisplayBuffer[0][ci] = cat[ci];
                 for (ci = 0u; ci < 8u && lng[ci]; ci++)
@@ -15869,6 +16116,9 @@ static void menu_repaintGeneric(void)
                 numtostrpu(&editDisplayBuffer[1][13], (uint8_t)(value+1), ' ');
                 break;
             case DTYPE_0B127:
+                /* S106 P7 (G13): the type's long and short names. */
+                if (menu_genFullValue(&cell, value))
+                    break;
                 /* S080 E6/F10: overlay/scene-global static-param names. */
                 if (menu_getS080StaticName(&cell, value,
                                            &editDisplayBuffer[1][13]))
@@ -15986,8 +16236,12 @@ static void menu_repaintGeneric(void)
                     editDisplayBuffer[0][4u * i + 2u] = (char)('A' + cell.bit_plus1 - 1u);
                 }
             } else if (cell.kind == MENU_CELL_STATIC) {
-                memcpy(&editDisplayBuffer[0][4u * i],
-                       shortNames[valueNames[cell.text_id].shortName], 3);
+                const char *sh =
+                    shortNames[valueNames[cell.text_id].shortName];
+
+                /* S106 P7: a Generator field is named by its type. */
+                (void)menu_genCellLabels(&cell, &sh, 0, 0);
+                memcpy(&editDisplayBuffer[0][4u * i], sh, 3);
             } else {
                 memcpy(&editDisplayBuffer[0][4u * i], menuText_blank, 3);
             }
@@ -17677,6 +17931,10 @@ void menu_parseEncoder(int8_t inc, uint8_t button)
     if (btnClicked)
         editModeActive = (uint8_t)(1 - editModeActive);
 
+    /* S106 P7 (G13): the gen cell browses while clicked in. */
+    if (btnClicked && menu_activePage == GENERATOR_PAGE)
+        menu_genEditModeChanged(editModeActive);
+
     if (btnClicked && menu_activePage == EFFECT_PAGE) {
         menu_cell_t fx_cell = menu_resolveCell(
             menu_getSubPage(), menuIndex & MASK_PARAMETER);
@@ -18649,6 +18907,13 @@ void menu_serviceRuntimeWidgets(void)
      * (menu_backgroundLoadReleasesPanel()). */
     if (menu_storageBusy && !menu_backgroundLoadReleasesPanel())
         return;
+
+    /* S106 P7 (G29): repaint the SEQ row when the active track rebuilt. */
+    if (menu_activePage == GENERATOR_PAGE &&
+        ((gen_takeUiChanged() >> menu_activeVoice) & 1u) != 0u)
+        led_updatePatternTrackView(menu_activeVoice,
+                                   seq_getTrackPlayedScene(menu_activeVoice),
+                                   0u, 0u);
 
     /*
      * S104 P1: the DJ screen's position follows the master clock. A repaint
@@ -20614,6 +20879,16 @@ void menu_parseGlobalParam(uint16_t paramNr, uint8_t value)
          */
         break;
 
+    /* S106 P7: Generator ids carry no value (SD10); the bulk replay must not
+     * write anything. */
+    case PAR_GEN_TYPE:
+    case PAR_GEN_FIELD0: case PAR_GEN_FIELD1: case PAR_GEN_FIELD2:
+    case PAR_GEN_FIELD3: case PAR_GEN_FIELD4: case PAR_GEN_FIELD5:
+    case PAR_GEN_FIELD6:
+    case PAR_GEN_ATO:
+    case PAR_GEN_COMMIT:
+        break;
+
     case PAR_QUANTISATION:
         /*
          * Quantisation affects recording/playback timing, so it remains a
@@ -21024,6 +21299,9 @@ void menu_setActiveVoice(uint8_t v)
         menu_stepAutomationReset();
         va_resetOverlay();
         menu_activeVoice = v;
+        /* S106 P7 (G29): the Generator page's SEQ row shows the new track. */
+        if (menu_activePage == GENERATOR_PAGE)
+            led_updatePatternTrackView(v, seq_getTrackPlayedScene(v), 0u, 0u);
         /*
          * Active-track change updates rtk (S081 §11, §19.6, B-5a).
          *

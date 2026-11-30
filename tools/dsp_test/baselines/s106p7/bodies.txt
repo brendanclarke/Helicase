@@ -1,0 +1,4148 @@
+== TIM3_IRQHandler
+mov.w r3, #1073741824 @ ADDR
+ldr.w r2, [r3, #1040] @ 0x410
+lsls r1, r2, #31
+bmi.n <TIM3_IRQHandler+0xe>
+bx lr
+movs r2, #0
+stmdb sp!, {r4, r5, r6, r7, r8, r9, sl, fp, lr}
+movs r4, #32
+sub sp, #28
+ldr r5, [pc, #700] @ (<TIM3_IRQHandler+0x2d8>)
+ldr.w fp, [pc, #788] @ <TIM3_IRQHandler+0x330>
+ldr.w sl, [pc, #788] @ <TIM3_IRQHandler+0x334>
+ldr.w r9, [pc, #788] @ <TIM3_IRQHandler+0x338>
+str.w r2, [r3, #1040] @ 0x410
+b.n <TIM3_IRQHandler+0xa8>
+ldrb r3, [r5, #0]
+add r6, sp, #24
+add.w r3, sl, r3, lsl #3
+ldmia.w r3, {r0, r1}
+ldrb r3, [r5, #0]
+mov r7, r1
+adds r3, #1
+and.w r3, r3, #31
+stmdb r6, {r0, r1}
+strb r3, [r5, #0]
+ldrb.w r6, [sp, #16]
+ldrb.w r8, [sp, #17]
+msr PRIMASK, r2
+sub.w r2, r8, #1
+movs r3, #0
+add r0, sp, #8
+strb.w r6, [sp, #8]
+clz r2, r2
+str.w r3, [sp, #9]
+strb.w r3, [sp, #13]
+lsrs r2, r2, #5
+ldrb.w r3, [sp, #11]
+bfi r3, r2, #0, #1
+strb.w r3, [sp, #11]
+bl <midiOut_forward>
+ldrb.w r3, [r9, #1]
+lsls r2, r3, #30
+bpl.n <TIM3_IRQHandler+0xa0>
+ldr r3, [pc, #596] @ (<TIM3_IRQHandler+0x2dc>)
+ldrb r0, [r3, #0]
+cmp r0, #2
+beq.w <TIM3_IRQHandler+0x1c2>
+cmp r0, #4
+beq.n <TIM3_IRQHandler+0x182>
+cmp r0, #1
+bne.n <TIM3_IRQHandler+0xa0>
+cmp.w r8, #1
+beq.w <TIM3_IRQHandler+0x5da>
+subs r4, #1
+ands.w r4, r4, #255 @ 0xff
+beq.n <TIM3_IRQHandler+0xbc>
+mrs r2, PRIMASK
+cpsid i
+ldrb r1, [r5, #0]
+ldrb.w r3, [fp]
+cmp r1, r3
+bne.n <TIM3_IRQHandler+0x2c>
+msr PRIMASK, r2
+movs r4, #16
+ldr.w r8, [pc, #636] @ <TIM3_IRQHandler+0x33c>
+ldr.w sl, [pc, #636] @ <TIM3_IRQHandler+0x340>
+ldr r5, [pc, #536] @ (<TIM3_IRQHandler+0x2e0>)
+add.w r6, sp, r4
+ldr r7, [pc, #532] @ (<TIM3_IRQHandler+0x2e4>)
+ldr.w fp, [pc, #628] @ <TIM3_IRQHandler+0x344>
+ldr.w r9, [pc, #520] @ <TIM3_IRQHandler+0x2dc>
+b.n <TIM3_IRQHandler+0x10a>
+ldrb r3, [r5, #0]
+add.w r3, fp, r3, lsl #3
+ldmia.w r3, {r0, r1}
+ldrb r3, [r5, #0]
+adds r3, #1
+and.w r3, r3, #15
+stmia.w r6, {r0, r1}
+strb r3, [r5, #0]
+ldr r1, [sp, #20]
+ldrb.w r3, [sp, #16]
+msr PRIMASK, ip
+cmp r3, #1
+beq.n <TIM3_IRQHandler+0x146>
+cmp r3, #2
+beq.n <TIM3_IRQHandler+0x1f4>
+subs r4, #1
+ands.w r4, r4, #255 @ 0xff
+beq.n <TIM3_IRQHandler+0x11c>
+mrs ip, PRIMASK
+cpsid i
+ldrb r2, [r5, #0]
+ldrb r3, [r7, #0]
+cmp r2, r3
+bne.n <TIM3_IRQHandler+0xd8>
+msr PRIMASK, ip
+ldr.w r3, [r8]
+ldr.w r2, [sl]
+ldr r1, [pc, #448] @ (<TIM3_IRQHandler+0x2e8>)
+subs r3, r3, r2
+vldr s14, [r1]
+vmov s15, r3
+vcvt.f32.u32 s15, s15
+vcmpe.f32 s15, s14
+vmrs APSR_nzcv, fpscr
+bge.w <TIM3_IRQHandler+0x4fc>
+add sp, #28
+ldmia.w sp!, {r4, r5, r6, r7, r8, r9, sl, fp, pc}
+ldrb.w r2, [r9]
+subs r2, #3
+cmp r2, #1
+bhi.n <TIM3_IRQHandler+0x102>
+movs r0, #3
+str r3, [sp, #4]
+bl <seq_noteExtSyncActivity>
+ldr r2, [pc, #400] @ (<TIM3_IRQHandler+0x2ec>)
+ldrb.w r0, [r2, #87] @ 0x57
+cmp r0, #0
+bne.n <TIM3_IRQHandler+0x23c>
+ldr r3, [sp, #4]
+str.w r1, [r2, #192] @ 0xc0
+strb.w r3, [r2, #87] @ 0x57
+ldr r3, [pc, #384] @ (<TIM3_IRQHandler+0x2f0>)
+ldrb r3, [r3, #0]
+cmp r3, #0
+beq.n <TIM3_IRQHandler+0x102>
+ldr r3, [pc, #380] @ (<TIM3_IRQHandler+0x2f4>)
+ldrb r0, [r3, #19]
+add.w r0, r0, r0, lsl #1
+bl <seq_extClockTicks>
+b.n <TIM3_IRQHandler+0x102>
+ldr r3, [pc, #372] @ (<TIM3_IRQHandler+0x2f8>)
+ldrb r3, [r3, #0]
+cbz r3, <TIM3_IRQHandler+0x194>
+ldr r3, [pc, #368] @ (<TIM3_IRQHandler+0x2fc>)
+ldr r2, [pc, #372] @ (<TIM3_IRQHandler+0x300>)
+ldr r3, [r3, #0]
+subs r3, r7, r3
+cmp r3, r2
+bls.n <TIM3_IRQHandler+0xa0>
+cmp.w r8, #0
+beq.w <TIM3_IRQHandler+0x5c0>
+cmp.w r8, #1
+bne.w <TIM3_IRQHandler+0xa0>
+ldr r3, [pc, #348] @ (<TIM3_IRQHandler+0x304>)
+ldrb r3, [r3, #0]
+cbz r3, <TIM3_IRQHandler+0x1b8>
+ldr r3, [pc, #348] @ (<TIM3_IRQHandler+0x308>)
+ldr r2, [pc, #336] @ (<TIM3_IRQHandler+0x300>)
+ldr r3, [r3, #0]
+subs r3, r7, r3
+cmp r3, r2
+bls.w <TIM3_IRQHandler+0xa0>
+mov r1, r7
+movs r0, #1
+bl <seq_noteExtSyncActivity>
+b.n <TIM3_IRQHandler+0x1d0>
+cmp.w r8, #0
+bne.w <TIM3_IRQHandler+0xa0>
+mov r1, r7
+bl <seq_noteExtSyncActivity>
+subs r6, #248 @ 0xf8
+cmp r6, #4
+bhi.w <TIM3_IRQHandler+0xa0>
+add r3, pc, #4 @ (adr r3, <TIM3_IRQHandler+0x1e0>)
+ldr.w pc, [r3, r6, lsl #2]
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+ldrb.w r3, [r9]
+subs r3, #3
+cmp r3, #1
+bhi.n <TIM3_IRQHandler+0x102>
+movs r0, #3
+bl <seq_noteExtSyncActivity>
+movs r3, #0
+ldr r2, [pc, #228] @ (<TIM3_IRQHandler+0x2ec>)
+strb.w r3, [r2, #87] @ 0x57
+ldr r2, [pc, #252] @ (<TIM3_IRQHandler+0x30c>)
+strb r3, [r2, #0]
+ldr r2, [pc, #252] @ (<TIM3_IRQHandler+0x310>)
+strb r3, [r2, #0]
+bl <seq_setStepIndexToStart.lto_priv.0>
+movs r3, #0
+ldr r2, [pc, #248] @ (<TIM3_IRQHandler+0x314>)
+movs r1, #1
+str r3, [r2, #0]
+ldr r2, [pc, #244] @ (<TIM3_IRQHandler+0x318>)
+strh r3, [r2, #0]
+ldr r2, [pc, #244] @ (<TIM3_IRQHandler+0x31c>)
+strb r1, [r2, #0]
+ldr r2, [pc, #244] @ (<TIM3_IRQHandler+0x320>)
+strb r3, [r2, #0]
+movs r3, #0
+ldr r2, [pc, #184] @ (<TIM3_IRQHandler+0x2e8>)
+str r3, [r2, #0]
+ldr.w r3, [r8]
+str.w r3, [sl]
+b.n <TIM3_IRQHandler+0x102>
+ldr.w r3, [r2, #192] @ 0xc0
+str.w r1, [r2, #192] @ 0xc0
+subs r3, r1, r3
+cmp r3, #199 @ 0xc7
+bls.n <TIM3_IRQHandler+0x16c>
+vmov s15, r3
+ldr r3, [pc, #164] @ (<TIM3_IRQHandler+0x2f4>)
+vldr s10, [pc, #208] @ <TIM3_IRQHandler+0x324>
+vmov.f32 s12, #112 @ ADDR 1.0
+ldrb r3, [r3, #19]
+vcvt.f32.u32 s15, s15
+vldr s11, [pc, #200] @ <TIM3_IRQHandler+0x328>
+vmov s13, r3
+vcvt.f32.u32 s13, s13
+vdiv.f32 s14, s10, s13
+vmul.f32 s15, s14, s15
+vdiv.f32 s14, s11, s15
+vcmpe.f32 s14, s12
+vmrs APSR_nzcv, fpscr
+bmi.w <TIM3_IRQHandler+0x5de>
+vldr s15, [pc, #168] @ <TIM3_IRQHandler+0x32c>
+vmov.f32 s13, #96 @ ADDR 0.5
+movw r2, #655 @ 0x28f
+vcmpe.f32 s14, s15
+vmrs APSR_nzcv, fpscr
+vselgt.f32 s15, s15, s14
+vadd.f32 s15, s15, s13
+vcvt.u32.f32 s15, s15
+vmov r3, s15
+uxth r3, r3
+cmp r3, r2
+it cs
+movcs r3, r2
+cmp r3, #1
+it cc
+movcc r3, #1
+add.w r3, r3, r3, lsl #2
+add.w r3, r3, r3, lsl #2
+lsls r0, r3, #2
+uxth r0, r0
+bl <seq_setTempoCenti>
+b.n <TIM3_IRQHandler+0x16c>
+movs r1, #0
+mov r0, r1
+bl <seq_setRunningEx>
+ldr r3, [pc, #28] @ (<TIM3_IRQHandler+0x2ec>)
+movs r2, #0
+strb.w r2, [r3, #150] @ 0x96
+b.n <TIM3_IRQHandler+0xa0>
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+movs r3, #0
+ldr.w r8, [pc, #800] @ <TIM3_IRQHandler+0x66c>
+ldr r6, [pc, #728] @ (<TIM3_IRQHandler+0x628>)
+strb.w r3, [r6, #189] @ 0xbd
+ldrb.w r3, [r8]
+cmp r3, #0
+bne.n <TIM3_IRQHandler+0x3d6>
+ldr r1, [pc, #716] @ (<TIM3_IRQHandler+0x62c>)
+mov.w ip, #255 @ 0xff
+ldr r2, [pc, #716] @ (<TIM3_IRQHandler+0x630>)
+mov r7, r3
+strb r3, [r2, #0]
+ldrb r2, [r1, #0]
+adds r2, #1
+uxtb r2, r2
+strb r2, [r1, #0]
+ldr r1, [pc, #704] @ (<TIM3_IRQHandler+0x634>)
+ldr r2, [pc, #708] @ (<TIM3_IRQHandler+0x638>)
+ldr r1, [r1, #0]
+str r1, [sp, #4]
+mrs r1, PRIMASK
+cpsid i
+add.w r0, r2, r3, lsl #2
+strb.w ip, [r2, r3, lsl #2]
+strb r7, [r0, #1]
+msr PRIMASK, r1
+adds r3, #1
+cmp r3, #7
+bne.n <TIM3_IRQHandler+0x378>
+ldr r2, [pc, #680] @ (<TIM3_IRQHandler+0x63c>)
+movs r1, #1
+ldr r3, [pc, #680] @ (<TIM3_IRQHandler+0x640>)
+strb r1, [r2, #0]
+ldr r1, [pc, #680] @ (<TIM3_IRQHandler+0x644>)
+ldr r0, [pc, #680] @ (<TIM3_IRQHandler+0x648>)
+strb r7, [r1, #0]
+ldr r1, [pc, #680] @ (<TIM3_IRQHandler+0x64c>)
+str r7, [r3, #0]
+strb r7, [r1, #16]
+ldr r1, [pc, #680] @ (<TIM3_IRQHandler+0x650>)
+strh r7, [r0, #0]
+strb r7, [r1, #0]
+ldr r1, [pc, #676] @ (<TIM3_IRQHandler+0x654>)
+strb.w r7, [r6, #87] @ 0x57
+strb r7, [r1, #0]
+ldr r1, [pc, #672] @ (<TIM3_IRQHandler+0x658>)
+strb r7, [r1, #0]
+bl <seq_setStepIndexToStart.lto_priv.0>
+ldr r1, [sp, #4]
+ldr r2, [pc, #636] @ (<TIM3_IRQHandler+0x63c>)
+ldr r0, [pc, #644] @ (<TIM3_IRQHandler+0x648>)
+ldr r3, [pc, #636] @ (<TIM3_IRQHandler+0x640>)
+cmp r1, #0
+bne.w <TIM3_IRQHandler+0x610>
+movs r3, #0
+ldr r2, [pc, #612] @ (<TIM3_IRQHandler+0x634>)
+str r3, [r2, #0]
+movs r3, #1
+strb.w r3, [r8]
+mov.w r3, #1073741824 @ ADDR
+ldr r3, [r3, #36] @ 0x24
+str.w r3, [r6, #152] @ 0x98
+movs r3, #0
+strb.w r3, [r6, #150] @ 0x96
+b.n <TIM3_IRQHandler+0xa0>
+movs r7, #0
+ldr r6, [pc, #572] @ (<TIM3_IRQHandler+0x628>)
+movs r0, #1
+mov r1, r7
+strb.w r7, [r6, #189] @ 0xbd
+bl <seq_setRunningEx>
+mov.w r3, #1073741824 @ ADDR
+strb.w r7, [r6, #150] @ 0x96
+ldr r3, [r3, #36] @ 0x24
+str.w r3, [r6, #152] @ 0x98
+b.n <TIM3_IRQHandler+0xa0>
+ldr r6, [pc, #540] @ (<TIM3_IRQHandler+0x628>)
+ldrb.w r3, [r6, #150] @ 0x96
+cmp r3, #0
+bne.n <TIM3_IRQHandler+0x4de>
+movs r3, #1
+ldr r2, [pc, #564] @ (<TIM3_IRQHandler+0x64c>)
+str.w r7, [r6, #152] @ 0x98
+strb.w r3, [r6, #150] @ 0x96
+ldrh r3, [r2, #8]
+uxth r3, r3
+adds r3, #50 @ 0x32
+cmp r3, #99 @ 0x63
+bhi.w <TIM3_IRQHandler+0x5e8>
+vldr s15, [pc, #560] @ <TIM3_IRQHandler+0x65c>
+movs r2, #1
+movs r3, #0
+vstr s15, [r6, #156] @ 0x9c
+vstr s15, [r6, #160] @ 0xa0
+vstr s15, [r6, #164] @ 0xa4
+vstr s15, [r6, #168] @ 0xa8
+vstr s15, [r6, #172] @ 0xac
+vstr s15, [r6, #176] @ 0xb0
+vstr s15, [r6, #180] @ 0xb4
+vstr s15, [r6, #184] @ 0xb8
+add.w r3, r6, r3, lsl #2
+strb.w r2, [r6, #188] @ 0xbc
+vstr s15, [r3, #156] @ 0x9c
+ldr r3, [pc, #512] @ (<TIM3_IRQHandler+0x660>)
+vldr s15, [pc, #512] @ <TIM3_IRQHandler+0x664>
+add.w r2, r3, #32
+vldmia r3!, {s14}
+cmp r3, r2
+vadd.f32 s15, s15, s14
+bne.n <TIM3_IRQHandler+0x468>
+vmov.f32 s12, #64 @ ADDR 0.125
+vldr s13, [pc, #492] @ <TIM3_IRQHandler+0x668>
+vmov.f32 s14, #56 @ ADDR 24.0
+vmul.f32 s15, s15, s12
+vmul.f32 s15, s15, s14
+vdiv.f32 s14, s13, s15
+vcmpe.f32 s14, #0.0
+vmrs APSR_nzcv, fpscr
+ble.w <TIM3_IRQHandler+0x5bc>
+vcvt.u32.f32 s14, s14
+movw r2, #655 @ 0x28f
+vmov r3, s14
+uxth r3, r3
+cmp r3, r2
+it cs
+movcs r3, r2
+cmp r3, #1
+it cc
+movcc r3, #1
+add.w r3, r3, r3, lsl #2
+add.w r0, r3, r3, lsl #2
+lsls r0, r0, #2
+uxth r0, r0
+bl <seq_setTempoCenti>
+ldr r3, [pc, #424] @ (<TIM3_IRQHandler+0x66c>)
+ldrb r2, [r3, #0]
+ldrb.w r3, [r6, #189] @ 0xbd
+adds r3, #1
+strb.w r3, [r6, #189] @ 0xbd
+cmp r2, #0
+beq.w <TIM3_IRQHandler+0xa0>
+movs r0, #4
+bl <seq_extClockTicks>
+b.n <TIM3_IRQHandler+0xa0>
+ldr.w r3, [r6, #152] @ 0x98
+str.w r7, [r6, #152] @ 0x98
+subs r3, r7, r3
+vmov s15, r3
+ldrb.w r3, [r6, #188] @ 0xbc
+adds r2, r3, #1
+vcvt.f32.u32 s15, s15
+and.w r2, r2, #7
+b.n <TIM3_IRQHandler+0x452>
+ldr.w r3, [r8]
+vldr s13, [pc, #364] @ <TIM3_IRQHandler+0x670>
+subs r3, r3, r2
+ldr.w r2, [r8]
+vmov s15, r3
+ldr r3, [pc, #316] @ (<TIM3_IRQHandler+0x64c>)
+str.w r2, [sl]
+vldr s12, [r3, #12]
+vcvt.f32.u32 s15, s15
+vcmpe.f32 s12, s13
+vsub.f32 s15, s15, s14
+vmrs APSR_nzcv, fpscr
+ble.n <TIM3_IRQHandler+0x5d4>
+vldr s14, [r3, #12]
+vmov.f32 s13, #16 @ ADDR 4.0
+vldr s10, [pc, #320] @ <TIM3_IRQHandler+0x674>
+vldr s12, [pc, #320] @ <TIM3_IRQHandler+0x678>
+vdiv.f32 s11, s10, s14
+vdiv.f32 s14, s11, s12
+vmul.f32 s14, s14, s13
+ldr r4, [pc, #308] @ (<TIM3_IRQHandler+0x67c>)
+vsub.f32 s15, s14, s15
+ldr r2, [pc, #304] @ (<TIM3_IRQHandler+0x680>)
+ldrb r3, [r4, #0]
+vstr s15, [r2]
+cmp r3, #4
+beq.w <TIM3_IRQHandler+0x698>
+cmp r3, #0
+beq.w <TIM3_IRQHandler+0x6c2>
+ldr r5, [pc, #264] @ (<TIM3_IRQHandler+0x66c>)
+ldrb r3, [r5, #0]
+cmp r3, #0
+beq.n <TIM3_IRQHandler+0x5e2>
+ldr r2, [pc, #196] @ (<TIM3_IRQHandler+0x630>)
+ldrb r3, [r2, #0]
+cmp r3, #0
+beq.w <TIM3_IRQHandler+0x140>
+ldrb r3, [r2, #0]
+subs r3, #1
+uxtb r3, r3
+strb r3, [r2, #0]
+mov.w r2, #1073741824 @ ADDR
+ldr r3, [pc, #168] @ (<TIM3_IRQHandler+0x628>)
+ldr r1, [r2, #36] @ 0x24
+ldr r2, [r3, #72] @ 0x48
+subs r2, r1, r2
+str r2, [r3, #76] @ 0x4c
+str r1, [r3, #72] @ 0x48
+bl <seq_processLiveTicks>
+ldrb r3, [r5, #0]
+cbz r3, <TIM3_IRQHandler+0x596>
+bl <seq_processSchedulerTick.part.0>
+ldrb r3, [r4, #0]
+cmp r3, #4
+beq.w <TIM3_IRQHandler+0x6e8>
+cmp r3, #0
+bne.w <TIM3_IRQHandler+0x140>
+ldr r4, [pc, #156] @ (<TIM3_IRQHandler+0x644>)
+ldrb r3, [r4, #0]
+cmp r3, #0
+beq.w <TIM3_IRQHandler+0x71a>
+adds r3, #1
+uxtb r3, r3
+cmp r3, #3
+it hi
+movhi r3, #0
+strb r3, [r4, #0]
+b.n <TIM3_IRQHandler+0x140>
+movs r0, #100 @ 0x64
+b.n <TIM3_IRQHandler+0x4be>
+ldr r3, [pc, #192] @ (<TIM3_IRQHandler+0x684>)
+movs r2, #1
+mov r1, r7
+movs r0, #2
+str r7, [r3, #0]
+ldr r3, [pc, #188] @ (<TIM3_IRQHandler+0x688>)
+strb r2, [r3, #0]
+bl <seq_noteExtSyncActivity>
+b.n <TIM3_IRQHandler+0x1d0>
+vldr s14, [pc, #180] @ <TIM3_IRQHandler+0x68c>
+b.n <TIM3_IRQHandler+0x546>
+mov r0, r8
+b.n <TIM3_IRQHandler+0x1ca>
+movs r0, #100 @ 0x64
+b.n <TIM3_IRQHandler+0x2c0>
+bl <seq_processLiveTicks>
+b.n <TIM3_IRQHandler+0x596>
+ldrh r3, [r2, #8]
+vmov.f32 s14, #56 @ ADDR 24.0
+ldr r2, [pc, #160] @ (<TIM3_IRQHandler+0x690>)
+uxth r3, r3
+vldr s12, [pc, #116] @ <TIM3_IRQHandler+0x668>
+adds r3, #50 @ 0x32
+umull r2, r3, r2, r3
+lsrs r3, r3, #5
+vmov s15, r3
+vcvt.f32.s32 s15, s15
+vdiv.f32 s13, s12, s15
+vdiv.f32 s15, s13, s14
+b.n <TIM3_IRQHandler+0x42e>
+strb r7, [r2, #0]
+subs r2, r1, #1
+str r2, [r3, #0]
+ldr r3, [pc, #124] @ (<TIM3_IRQHandler+0x694>)
+umull r2, r3, r3, r2
+lsrs r3, r3, #4
+strh r3, [r0, #0]
+bl <seq_realignActivePatternToMasterClock>
+b.n <TIM3_IRQHandler+0x3ca>
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+ldr r3, [pc, #188] @ (<TIM3_IRQHandler+0x758>)
+ldrb r2, [r3, #0]
+cbz r2, <TIM3_IRQHandler+0x6c2>
+mov.w r2, #1073741824 @ ADDR
+ldr r1, [pc, #184] @ (<TIM3_IRQHandler+0x75c>)
+ldr r2, [r2, #36] @ 0x24
+ldr r1, [r1, #0]
+subs r2, r2, r1
+ldr r1, [pc, #180] @ (<TIM3_IRQHandler+0x760>)
+cmp r2, r1
+bls.n <TIM3_IRQHandler+0x730>
+movs r2, #0
+strb r2, [r3, #0]
+movs r3, #0
+ldr r2, [pc, #172] @ (<TIM3_IRQHandler+0x764>)
+str r3, [r2, #0]
+ldr.w r3, [r8]
+str.w r3, [sl]
+ldr r2, [pc, #164] @ (<TIM3_IRQHandler+0x768>)
+movs r1, #0
+ldr r3, [pc, #164] @ (<TIM3_IRQHandler+0x76c>)
+strb r1, [r2, #0]
+mov.w r2, #1073741824 @ ADDR
+ldr r1, [r2, #36] @ 0x24
+ldr r2, [r3, #72] @ 0x48
+subs r2, r1, r2
+str r2, [r3, #76] @ 0x4c
+str r1, [r3, #72] @ 0x48
+bl <seq_processLiveTicks>
+ldr r3, [pc, #144] @ (<TIM3_IRQHandler+0x770>)
+ldrb r3, [r3, #0]
+cmp r3, #0
+bne.w <TIM3_IRQHandler+0x592>
+b.n <TIM3_IRQHandler+0x596>
+ldr r3, [pc, #108] @ (<TIM3_IRQHandler+0x758>)
+ldrb r2, [r3, #0]
+cmp r2, #0
+beq.w <TIM3_IRQHandler+0x5a4>
+mov.w r2, #1073741824 @ ADDR
+ldr r1, [pc, #100] @ (<TIM3_IRQHandler+0x75c>)
+ldr r2, [r2, #36] @ 0x24
+ldr r1, [r1, #0]
+subs r2, r2, r1
+ldr r1, [pc, #96] @ (<TIM3_IRQHandler+0x760>)
+cmp r2, r1
+bls.w <TIM3_IRQHandler+0x140>
+ldr.w r2, [r8]
+movs r1, #0
+str.w r2, [sl]
+strb r1, [r3, #0]
+movs r3, #0
+ldr r2, [pc, #76] @ (<TIM3_IRQHandler+0x764>)
+str r3, [r2, #0]
+b.n <TIM3_IRQHandler+0x5a4>
+ldr r2, [pc, #88] @ (<TIM3_IRQHandler+0x774>)
+str.w r3, [sp, #17]
+strb.w r3, [sp, #21]
+ldrb r3, [r2, #1]
+lsls r3, r3, #26
+bmi.n <TIM3_IRQHandler+0x744>
+movs r3, #1
+strb r3, [r4, #0]
+b.n <TIM3_IRQHandler+0x140>
+ldr r5, [pc, #60] @ (<TIM3_IRQHandler+0x770>)
+ldrb r2, [r5, #0]
+cmp r2, #0
+beq.w <TIM3_IRQHandler+0x5e2>
+ldr r2, [pc, #44] @ (<TIM3_IRQHandler+0x768>)
+ldrb r1, [r2, #0]
+cmp r1, #0
+beq.n <TIM3_IRQHandler+0x6ea>
+b.n <TIM3_IRQHandler+0x572>
+movs r3, #248 @ 0xf8
+movs r1, #3
+add r0, sp, #16
+strb.w r3, [sp, #16]
+bl <midiOut_sendMsg>
+ldrb r3, [r4, #0]
+b.n <TIM3_IRQHandler+0x5ae>
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+== mixer_calcNextSampleBlock
+stmdb sp!, {r4, r5, r6, r7, r8, r9, sl, fp, lr}
+vpush {d8-d11}
+sub sp, #188 @ 0xbc
+strd r0, r1, [sp, #36] @ 0x24
+bl <mixer_probeBegin.lto_priv.0>
+ldr r3, [pc, #448] @ (<mixer_calcNextSampleBlock+0x1d4>)
+ldrb r3, [r3, #0]
+cmp r3, #3
+bhi.w <mixer_calcNextSampleBlock+0x2b82>
+tbh [pc, r3, lsl #1]
+.word ADDR
+.word ADDR
+ldr r1, [pc, #428] @ (<mixer_calcNextSampleBlock+0x1d8>)
+ldrb.w r2, [r1, #518] @ 0x206
+ldr r3, [pc, #420] @ (<mixer_calcNextSampleBlock+0x1d4>)
+ldrb r3, [r3, #1]
+cmp r3, #3
+bhi.n <mixer_calcNextSampleBlock+0x4a>
+tbh [pc, r3, lsl #1]
+.short 0x054b
+.word ADDR
+.short 0x0004
+ldrb.w r3, [r1, #1782] @ 0x6f6
+add r3, r2
+uxtb r2, r3
+ldr r3, [pc, #392] @ (<mixer_calcNextSampleBlock+0x1d4>)
+ldrb r3, [r3, #2]
+cmp r3, #3
+bhi.n <mixer_calcNextSampleBlock+0x66>
+tbh [pc, r3, lsl #1]
+.short 0x052b
+.word ADDR
+.short 0x0004
+ldrb.w r3, [r1, #3046] @ 0xbe6
+add r3, r2
+uxtb r2, r3
+ldr r3, [pc, #364] @ (<mixer_calcNextSampleBlock+0x1d4>)
+ldrb r3, [r3, #3]
+cmp r3, #3
+bhi.n <mixer_calcNextSampleBlock+0x84>
+tbh [pc, r3, lsl #1]
+.short 0x0509
+.word ADDR
+.short 0x0004
+ldr r3, [pc, #352] @ (<mixer_calcNextSampleBlock+0x1dc>)
+ldrb.w r3, [r3, #214] @ 0xd6
+add r3, r2
+uxtb r2, r3
+ldr r3, [pc, #332] @ (<mixer_calcNextSampleBlock+0x1d4>)
+ldrb r3, [r3, #4]
+cmp r3, #3
+bhi.n <mixer_calcNextSampleBlock+0xa2>
+tbh [pc, r3, lsl #1]
+.word ADDR
+.word ADDR
+ldr r3, [pc, #320] @ (<mixer_calcNextSampleBlock+0x1dc>)
+ldrb.w r3, [r3, #1478] @ 0x5c6
+add r3, r2
+uxtb r2, r3
+ldr r3, [pc, #304] @ (<mixer_calcNextSampleBlock+0x1d4>)
+ldrb r3, [r3, #5]
+cmp r3, #3
+bhi.n <mixer_calcNextSampleBlock+0xc0>
+tbh [pc, r3, lsl #1]
+.short 0x04c1
+.word ADDR
+.short 0x0004
+ldr r3, [pc, #292] @ (<mixer_calcNextSampleBlock+0x1dc>)
+ldrb.w r3, [r3, #2742] @ 0xab6
+add r3, r2
+uxtb r2, r3
+ldr r0, [pc, #284] @ (<mixer_calcNextSampleBlock+0x1e0>)
+ldr r3, [pc, #288] @ (<mixer_calcNextSampleBlock+0x1e4>)
+ldr r1, [r0, #0]
+strb r2, [r3, #0]
+ldr r3, [pc, #284] @ (<mixer_calcNextSampleBlock+0x1e8>)
+ldr r6, [pc, #288] @ (<mixer_calcNextSampleBlock+0x1ec>)
+umull r5, r3, r3, r1
+ldr r4, [pc, #284] @ (<mixer_calcNextSampleBlock+0x1f0>)
+lsrs r3, r3, #7
+ldrb r5, [r4, #0]
+rsb r3, r3, r3, lsl #8
+subs r3, r1, r3
+adds r1, #1
+cmp r1, #1
+add.w r3, r3, #1
+it cc
+movcc r1, #1
+str r1, [r0, #0]
+ldr r1, [pc, #264] @ (<mixer_calcNextSampleBlock+0x1f4>)
+ldrb r0, [r6, #0]
+strb r3, [r1, #0]
+ldr r3, [pc, #260] @ (<mixer_calcNextSampleBlock+0x1f8>)
+ldrb r3, [r3, #3]
+and.w r1, r3, #1
+cmp r0, r1
+mov r3, r1
+bls.n <mixer_calcNextSampleBlock+0x104>
+subs r0, r0, r1
+add r2, r0
+uxtb r2, r2
+rsb r0, r1, #2
+uxtb r0, r0
+cmp r0, r2
+bcs.n <mixer_calcNextSampleBlock+0x114>
+cmp r3, #0
+it ne
+movne r2, r0
+ldr r3, [pc, #228] @ (<mixer_calcNextSampleBlock+0x1fc>)
+cmp r5, #63 @ 0x3f
+strb r1, [r6, #0]
+strb r2, [r3, #0]
+bhi.w <mixer_calcNextSampleBlock+0xe08>
+lsls r3, r5, #31
+bmi.w <mixer_calcNextSampleBlock+0xd92>
+lsls r7, r5, #30
+bmi.w <mixer_calcNextSampleBlock+0xd7a>
+lsls r6, r5, #29
+bmi.w <mixer_calcNextSampleBlock+0xd62>
+lsls r0, r5, #28
+bmi.w <mixer_calcNextSampleBlock+0xd4a>
+lsls r1, r5, #27
+bmi.w <mixer_calcNextSampleBlock+0xd32>
+lsrs r5, r5, #5
+bne.w <mixer_calcNextSampleBlock+0xd1a>
+ldr r6, [pc, #184] @ (<mixer_calcNextSampleBlock+0x200>)
+ldrb r5, [r6, #0]
+cbz r5, <mixer_calcNextSampleBlock+0x1a2>
+movs r0, #0
+bl <instrumentManager_runtimeLfo.lto_priv.0>
+cbz r0, <mixer_calcNextSampleBlock+0x158>
+lsls r2, r5, #31
+bmi.w <mixer_calcNextSampleBlock+0x18e4>
+movs r0, #1
+bl <instrumentManager_runtimeLfo.lto_priv.0>
+cbz r0, <mixer_calcNextSampleBlock+0x166>
+lsls r3, r5, #30
+bmi.w <mixer_calcNextSampleBlock+0x18a8>
+movs r0, #2
+bl <instrumentManager_runtimeLfo.lto_priv.0>
+cbz r0, <mixer_calcNextSampleBlock+0x174>
+lsls r7, r5, #29
+bmi.w <mixer_calcNextSampleBlock+0x189e>
+movs r0, #3
+bl <instrumentManager_runtimeLfo.lto_priv.0>
+cbz r0, <mixer_calcNextSampleBlock+0x182>
+lsls r1, r5, #28
+bmi.w <mixer_calcNextSampleBlock+0x1894>
+movs r0, #4
+bl <instrumentManager_runtimeLfo.lto_priv.0>
+cbz r0, <mixer_calcNextSampleBlock+0x190>
+lsls r2, r5, #27
+bmi.w <mixer_calcNextSampleBlock+0x18f8>
+movs r0, #5
+bl <instrumentManager_runtimeLfo.lto_priv.0>
+cbz r0, <mixer_calcNextSampleBlock+0x19e>
+lsls r3, r5, #26
+bmi.w <mixer_calcNextSampleBlock+0x18ee>
+movs r3, #0
+strb r3, [r6, #0]
+movs r3, #128 @ 0x80
+ldr.w r8, [pc, #44] @ <mixer_calcNextSampleBlock+0x1d4>
+ldr r5, [pc, #88] @ (<mixer_calcNextSampleBlock+0x204>)
+ldr.w fp, [pc, #44] @ <mixer_calcNextSampleBlock+0x1d8>
+add.w r6, r8, #6
+strb r3, [r4, #0]
+mov r7, r5
+mov r4, fp
+ldr r0, [pc, #76] @ (<mixer_calcNextSampleBlock+0x208>)
+bl <mixer_probeAdd.lto_priv.0>
+ldrb.w r3, [r8], #1
+cmp r3, #3
+bhi.n <mixer_calcNextSampleBlock+0x26a>
+tbh [pc, r3, lsl #1]
+.short 0x0122
+.word ADDR
+.short 0x0023
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+vldr s14, [r4, #240] @ 0xf0
+vmov.f32 s11, #0 @ ADDR 2.0
+vmov.f32 s13, #148 @ ADDR -5.0
+vldr s10, [pc, #-20] @ <mixer_calcNextSampleBlock+0x20c>
+vcvt.f64.f32 d7, s14
+ldrb.w r3, [r4, #482] @ 0x1e2
+vmov.f32 s12, #46 @ ADDR 15.0
+vldr d4, [pc, #576] @ <mixer_calcNextSampleBlock+0x470>
+vmul.f64 d7, d7, d4
+vcvt.f32.f64 s14, d7
+vmul.f32 s15, s14, s14
+vmul.f32 s14, s14, s10
+vfma.f32 s13, s15, s11
+vsub.f32 s15, s15, s12
+vmul.f32 s15, s14, s15
+vdiv.f32 s14, s15, s13
+cmp r3, #0
+beq.w <mixer_calcNextSampleBlock+0x3ac>
+vldr s15, [r4, #244] @ 0xf4
+vldr s13, [pc, #540] @ <mixer_calcNextSampleBlock+0x478>
+vsub.f32 s14, s14, s15
+vfma.f32 s15, s14, s13
+vstr s15, [r4, #244] @ 0xf4
+mov r0, r7
+add.w r4, r4, #1264 @ 0x4f0
+bl <mixer_probeAdd.lto_priv.0>
+cmp r6, r8
+add.w r7, r7, #4
+bne.n <mixer_calcNextSampleBlock+0x1be>
+movs r4, #0
+uxtb r0, r4
+adds r4, #1
+bl <instrumentManager_calcSlotAsync>
+mov r0, r5
+bl <mixer_probeAdd.lto_priv.0>
+cmp r4, #6
+add.w r5, r5, #4
+bne.n <mixer_calcNextSampleBlock+0x27e>
+bl <effects_service>
+ldr r0, [pc, #480] @ (<mixer_calcNextSampleBlock+0x47c>)
+bl <mixer_probeAdd.lto_priv.0>
+ldr r4, [pc, #480] @ (<mixer_calcNextSampleBlock+0x480>)
+add r3, sp, #84 @ 0x54
+adds r5, r4, #6
+mov r6, r3
+str r3, [sp, #20]
+ldrb.w r0, [r4], #1
+bl <mixer_checkOutJackAvailable>
+strb.w r0, [r6], #1
+cmp r5, r4
+bne.n <mixer_calcNextSampleBlock+0x2a8>
+mov.w r2, #256 @ 0x100
+movs r1, #0
+ldr r0, [sp, #36] @ 0x24
+bl <memset>
+mov.w r2, #256 @ 0x100
+movs r1, #0
+ldr r0, [sp, #40] @ 0x28
+bl <memset>
+ldr r3, [pc, #432] @ (<mixer_calcNextSampleBlock+0x484>)
+ldrb.w r8, [r3]
+ldr r3, [pc, #432] @ (<mixer_calcNextSampleBlock+0x488>)
+ldrb r2, [r3, #0]
+ldrb.w r0, [r3, #72] @ 0x48
+cmp r2, #4
+bhi.w <mixer_calcNextSampleBlock+0xd08>
+ldr r3, [pc, #420] @ (<mixer_calcNextSampleBlock+0x48c>)
+add.w r3, r3, r2, lsl #6
+ldrb r4, [r3, #12]
+str r4, [sp, #44] @ 0x2c
+bl <mixer_checkOutJackAvailable>
+mov r3, r4
+mov sl, r0
+cmp r4, #0
+bne.w <mixer_calcNextSampleBlock+0xcec>
+ldr r3, [sp, #44] @ 0x2c
+str r3, [sp, #72] @ 0x48
+str r3, [sp, #56] @ 0x38
+ldr r3, [sp, #36] @ 0x24
+movs r5, #0
+str.w sl, [sp, #64] @ 0x40
+adds r3, #4
+vldr s17, [pc, #384] @ <mixer_calcNextSampleBlock+0x490>
+vldr s16, [pc, #384] @ <mixer_calcNextSampleBlock+0x494>
+str r3, [sp, #48] @ 0x30
+ldr r3, [sp, #40] @ 0x28
+ldr.w r9, [pc, #408] @ <mixer_calcNextSampleBlock+0x4b4>
+adds r3, #4
+ldr r4, [pc, #376] @ (<mixer_calcNextSampleBlock+0x498>)
+str.w r8, [sp, #68] @ 0x44
+str r3, [sp, #52] @ 0x34
+ldr r3, [pc, #372] @ (<mixer_calcNextSampleBlock+0x49c>)
+str r3, [sp, #24]
+ldr r3, [pc, #372] @ (<mixer_calcNextSampleBlock+0x4a0>)
+str r3, [sp, #28]
+ldr r3, [pc, #372] @ (<mixer_calcNextSampleBlock+0x4a4>)
+mov sl, r3
+bl <mixer_probeAdd.constprop.1>
+ldr r3, [pc, #368] @ (<mixer_calcNextSampleBlock+0x4a8>)
+ldr r2, [pc, #368] @ (<mixer_calcNextSampleBlock+0x4ac>)
+uxtb r6, r5
+ldrb r3, [r3, r5]
+mov.w r8, r5, lsl #2
+add.w r2, r2, r5, lsl #2
+str r2, [sp, #32]
+cmp r3, #9
+bhi.w <mixer_calcNextSampleBlock+0xcd8>
+tbh [pc, r3, lsl #1]
+.short 0x0360
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.short 0x00b3
+vldr s14, [r4, #240] @ 0xf0
+vmov.f32 s11, #0 @ ADDR 2.0
+vmov.f32 s13, #148 @ ADDR -5.0
+vldr s10, [pc, #316] @ <mixer_calcNextSampleBlock+0x4b0>
+vcvt.f64.f32 d7, s14
+ldrb.w r3, [r4, #469] @ 0x1d5
+vmov.f32 s12, #46 @ ADDR 15.0
+vldr d4, [pc, #236] @ <mixer_calcNextSampleBlock+0x470>
+vmul.f64 d7, d7, d4
+vcvt.f32.f64 s14, d7
+vmul.f32 s15, s14, s14
+vmul.f32 s14, s14, s10
+vfma.f32 s13, s15, s11
+vsub.f32 s15, s15, s12
+vmul.f32 s15, s14, s15
+vdiv.f32 s14, s15, s13
+cmp r3, #0
+bne.w <mixer_calcNextSampleBlock+0x256>
+vstr s14, [r4, #244] @ 0xf4
+b.n <mixer_calcNextSampleBlock+0x26a>
+vldr s14, [r4, #172] @ 0xac
+vmov.f32 s11, #0 @ ADDR 2.0
+vmov.f32 s13, #148 @ ADDR -5.0
+vldr s10, [pc, #240] @ <mixer_calcNextSampleBlock+0x4b0>
+vcvt.f64.f32 d7, s14
+ldrb.w r3, [r4, #417] @ 0x1a1
+vmov.f32 s12, #46 @ ADDR 15.0
+vldr d4, [pc, #160] @ <mixer_calcNextSampleBlock+0x470>
+vmul.f64 d7, d7, d4
+vcvt.f32.f64 s14, d7
+vmul.f32 s15, s14, s14
+vmul.f32 s14, s14, s10
+vfma.f32 s13, s15, s11
+vsub.f32 s15, s15, s12
+vmul.f32 s15, s14, s15
+vdiv.f32 s14, s15, s13
+cmp r3, #0
+beq.w <mixer_calcNextSampleBlock+0xcc8>
+vldr s15, [r4, #176] @ 0xb0
+vldr s13, [pc, #120] @ <mixer_calcNextSampleBlock+0x478>
+vsub.f32 s14, s14, s15
+vfma.f32 s15, s14, s13
+vstr s15, [r4, #176] @ 0xb0
+b.n <mixer_calcNextSampleBlock+0x26a>
+vldr s14, [r4, #496] @ 0x1f0
+vmov.f32 s11, #0 @ ADDR 2.0
+vmov.f32 s13, #148 @ ADDR -5.0
+vldr s10, [pc, #148] @ <mixer_calcNextSampleBlock+0x4b0>
+vcvt.f64.f32 d7, s14
+ldrb.w r3, [r4, #569] @ 0x239
+vmov.f32 s12, #46 @ ADDR 15.0
+vldr d4, [pc, #68] @ <mixer_calcNextSampleBlock+0x470>
+vmul.f64 d7, d7, d4
+vcvt.f32.f64 s14, d7
+vmul.f32 s15, s14, s14
+vmul.f32 s14, s14, s10
+vfma.f32 s13, s15, s11
+vsub.f32 s15, s15, s12
+vmul.f32 s15, s15, s14
+vdiv.f32 s14, s15, s13
+cmp r3, #0
+beq.w <mixer_calcNextSampleBlock+0xcd0>
+vldr s15, [r4, #500] @ 0x1f4
+vldr s13, [pc, #28] @ <mixer_calcNextSampleBlock+0x478>
+vsub.f32 s14, s14, s15
+vfma.f32 s15, s14, s13
+vstr s15, [r4, #500] @ 0x1f4
+b.n <mixer_calcNextSampleBlock+0x26a>
+nop
+nop.w
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+mov r0, fp
+movs r2, #32
+add r1, sp, #120 @ 0x78
+bl <Katran_calcVoiceSyncBlock>
+ldr r0, [sp, #32]
+bl <mixer_probeAdd.lto_priv.0>
+ldr r3, [pc, #316] @ (<mixer_calcNextSampleBlock+0x608>)
+ldrb r7, [r3, r5]
+cmp r7, #3
+bhi.n <mixer_calcNextSampleBlock+0x4dc>
+ldr r3, [pc, #312] @ (<mixer_calcNextSampleBlock+0x60c>)
+ldr.w r3, [r3, r8]
+cmp r3, #0
+beq.w <mixer_calcNextSampleBlock+0xbe8>
+ldr r3, [pc, #304] @ (<mixer_calcNextSampleBlock+0x610>)
+add r8, r3
+ldr r3, [pc, #304] @ (<mixer_calcNextSampleBlock+0x614>)
+vldr s20, [r8]
+ldrb.w r8, [r3, r5]
+vcmpe.f32 s20, #0.0
+vmrs APSR_nzcv, fpscr
+bls.n <mixer_calcNextSampleBlock+0x512>
+vmov.f32 s15, #112 @ ADDR 1.0
+vcmpe.f32 s20, s15
+vmrs APSR_nzcv, fpscr
+bge.n <mixer_calcNextSampleBlock+0x512>
+vldr s15, [sl]
+vsub.f32 s14, s20, s15
+vfma.f32 s15, s14, s17
+vmov.f32 s20, s15
+mov r0, r6
+vstmia sl!, {s20}
+bl <instrumentManager_runtimeVolume>
+ldrb.w r0, [r9]
+vmov.f32 s22, s0
+cmp r0, #0
+bne.w <mixer_calcNextSampleBlock+0xb06>
+cmp.w r8, #16
+beq.w <mixer_calcNextSampleBlock+0xc42>
+cmp.w r8, #15
+bhi.w <mixer_calcNextSampleBlock+0xc50>
+movw r2, #1662 @ 0x67e
+ldr r1, [pc, #216] @ (<mixer_calcNextSampleBlock+0x618>)
+mla r1, r2, r8, r1
+add r1, r5
+ldrsb.w r2, [r1, #13]
+ldrb r3, [r1, #13]
+cmp r2, #0
+blt.w <mixer_calcNextSampleBlock+0xcb6>
+ldrsb.w r2, [r1, #19]
+cmp r2, #0
+ldrb r2, [r1, #19]
+it lt
+movlt r2, #0
+cmp r3, r2
+beq.n <mixer_calcNextSampleBlock+0x58a>
+str r3, [sp, #60] @ 0x3c
+mov r1, r6
+mov r0, r8
+str r2, [sp, #32]
+bl <presetMorph_getResolvedVoiceAmount>
+ldr r2, [sp, #32]
+ldr r3, [sp, #60] @ 0x3c
+smulbb r1, r2, r0
+rsb r2, r0, #255 @ 0xff
+smlabb r2, r2, r3, r1
+ldr r1, [pc, #156] @ (<mixer_calcNextSampleBlock+0x61c>)
+adds r2, #127 @ 0x7f
+umull r1, r2, r1, r2
+ubfx r2, r2, #7, #8
+vmov s15, r2
+cmp.w r8, #16
+vcvt.f32.u32 s21, s15
+vmul.f32 s21, s21, s16
+vmul.f32 s19, s20, s21
+beq.w <mixer_calcNextSampleBlock+0xb5e>
+movw r2, #1662 @ 0x67e
+ldr r1, [pc, #112] @ (<mixer_calcNextSampleBlock+0x618>)
+mla r1, r2, r8, r1
+add r1, r5
+ldrb r3, [r1, #25]
+vmul.f32 s18, s22, s20
+cmp r3, #3
+vmov.f32 s15, s18
+bhi.w <mixer_calcNextSampleBlock+0xb2c>
+cmp r3, #1
+beq.w <mixer_calcNextSampleBlock+0xbbe>
+cmp r3, #2
+beq.w <mixer_calcNextSampleBlock+0xc84>
+cmp r3, #3
+bne.n <mixer_calcNextSampleBlock+0x5da>
+vmov.f32 s0, s20
+bl <adc_sliderGainMirrored>
+vmul.f32 s19, s21, s0
+mov r0, r6
+bl <instrumentManager_gateGain>
+vmul.f32 s18, s0, s18
+vmul.f32 s19, s0, s19
+cmp r7, #9
+bhi.w <mixer_calcNextSampleBlock+0x2b4c>
+tbh [pc, r7, lsl #1]
+.short 0x0119
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.short 0x0113
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+ldrb.w r2, [fp, #228] @ 0xe4
+ldr r3, [pc, #736] @ (<mixer_calcNextSampleBlock+0x908>)
+rsb r1, r2, #127 @ 0x7f
+add.w r2, r3, r2, lsl #2
+add.w r3, r3, r1, lsl #2
+vldr s21, [r2]
+vldr s20, [r3]
+mov r0, r6
+bl <instrumentManager_slotRight>
+ldr r3, [sp, #44] @ 0x2c
+mov r2, r0
+cmp r0, #0
+beq.w <mixer_calcNextSampleBlock+0xb70>
+cmp r3, #0
+beq.w <mixer_calcNextSampleBlock+0xb32>
+vcmpe.f32 s19, #0.0
+ldr r3, [sp, #28]
+vldr s5, [r3]
+vmrs APSR_nzcv, fpscr
+bgt.n <mixer_calcNextSampleBlock+0x66c>
+vcmpe.f32 s5, #0.0
+vmrs APSR_nzcv, fpscr
+ble.w <mixer_calcNextSampleBlock+0xb32>
+ldr r3, [sp, #24]
+vmov.f32 s4, s19
+ldr r0, [sp, #20]
+vmov.f32 s2, s18
+vldr s3, [r3]
+vmov.f32 s1, s21
+ldr r3, [sp, #52] @ 0x34
+vmov.f32 s0, s20
+add r1, sp, #120 @ 0x78
+str r3, [sp, #12]
+ldr r3, [sp, #40] @ 0x28
+str r3, [sp, #8]
+ldr r3, [sp, #48] @ 0x30
+str r3, [sp, #4]
+ldr r3, [sp, #36] @ 0x24
+str r3, [sp, #0]
+ldr r3, [sp, #56] @ 0x38
+ldrb r0, [r0, #0]
+bl <mixer_addVoiceStereoToOutputAndFx.lto_priv.0>
+ldr r3, [sp, #24]
+adds r5, #1
+add.w fp, fp, #1264 @ 0x4f0
+add.w r9, r9, #2
+vstmia r3!, {s18}
+adds r4, #2
+str r3, [sp, #24]
+ldr r3, [sp, #28]
+vstmia r3!, {s19}
+str r3, [sp, #28]
+bl <mixer_probeAdd.constprop.0>
+ldr r3, [sp, #20]
+cmp r5, #6
+add.w r3, r3, #1
+str r3, [sp, #20]
+bne.w <mixer_calcNextSampleBlock+0x332>
+ldr r3, [sp, #44] @ 0x2c
+ldrd sl, r8, [sp, #64] @ 0x40
+cmp r3, #0
+beq.w <mixer_calcNextSampleBlock+0xc8a>
+ldr r4, [pc, #560] @ (<mixer_calcNextSampleBlock+0x90c>)
+and.w r6, r3, #8
+ldr r2, [sp, #72] @ 0x48
+ubfx r0, r3, #3, #1
+add.w r1, r4, #128 @ 0x80
+vldr s14, [pc, #548] @ <mixer_calcNextSampleBlock+0x910>
+cmp r2, #0
+ldr r2, [pc, #548] @ (<mixer_calcNextSampleBlock+0x914>)
+mov r9, r4
+mov r5, r1
+vldr s16, [r2, #76] @ 0x4c
+it eq
+moveq r3, #1
+ldrb.w r7, [r2, #73] @ 0x49
+it ne
+movne r3, #2
+mov r2, r4
+vldr s15, [r2]
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s14
+vstmia r2!, {s15}
+cmp r5, r2
+vldr s15, [r1]
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s14
+vstmia r1!, {s15}
+bne.n <mixer_calcNextSampleBlock+0x706>
+ldr r2, [sp, #72] @ 0x48
+cbnz r2, <mixer_calcNextSampleBlock+0x73e>
+cbz r0, <mixer_calcNextSampleBlock+0x73e>
+movs r2, #128 @ 0x80
+movs r1, #0
+ldr r0, [pc, #480] @ (<mixer_calcNextSampleBlock+0x918>)
+str r3, [sp, #20]
+bl <memset>
+ldr r3, [sp, #20]
+ldr r2, [pc, #476] @ (<mixer_calcNextSampleBlock+0x91c>)
+movs r1, #0
+str r1, [sp, #96] @ 0x60
+ldr r1, [r2, #0]
+str r1, [sp, #92] @ 0x5c
+ldrb r1, [r2, #23]
+cmp r1, #255 @ 0xff
+bne.w <mixer_calcNextSampleBlock+0x2a5a>
+ldrb r1, [r2, #22]
+cmp r1, #255 @ 0xff
+bne.w <mixer_calcNextSampleBlock+0x2a5e>
+ldrb r1, [r2, #21]
+cmp r1, #255 @ 0xff
+bne.w <mixer_calcNextSampleBlock+0x2a44>
+ldrb r1, [r2, #20]
+cmp r1, #255 @ 0xff
+bne.w <mixer_calcNextSampleBlock+0x2a56>
+ldrb r1, [r2, #19]
+cmp r1, #255 @ 0xff
+bne.w <mixer_calcNextSampleBlock+0x2ad0>
+ldrb r1, [r2, #18]
+cmp r1, #255 @ 0xff
+bne.w <mixer_calcNextSampleBlock+0x2ad4>
+ldrb r1, [r2, #17]
+cmp r1, #255 @ 0xff
+bne.w <mixer_calcNextSampleBlock+0x2ac8>
+ldrb r1, [r2, #16]
+cmp r1, #255 @ 0xff
+bne.w <mixer_calcNextSampleBlock+0x2acc>
+ldrb r1, [r2, #15]
+cmp r1, #255 @ 0xff
+bne.w <mixer_calcNextSampleBlock+0x2ac4>
+ldrb r1, [r2, #14]
+cmp r1, #255 @ 0xff
+bne.w <mixer_calcNextSampleBlock+0x2ad8>
+ldrb r1, [r2, #13]
+cmp r1, #255 @ 0xff
+bne.w <mixer_calcNextSampleBlock+0x2b04>
+ldrb r1, [r2, #12]
+cmp r1, #255 @ 0xff
+bne.w <mixer_calcNextSampleBlock+0x2b08>
+ldr r2, [r2, #4]
+strb.w r3, [sp, #113] @ 0x71
+movs r3, #32
+add r0, sp, #104 @ 0x68
+strb.w r3, [sp, #112] @ 0x70
+add r3, sp, #92 @ 0x5c
+strd r2, r9, [sp, #100] @ 0x64
+ldr r2, [sp, #44] @ 0x2c
+str r3, [sp, #116] @ 0x74
+ands.w r2, r2, #10
+it ne
+ldrne r2, [pc, #336] @ (<mixer_calcNextSampleBlock+0x918>)
+str r2, [sp, #108] @ 0x6c
+bl <effects_process.constprop.0>
+bl <effects_returnGain>
+cmp r6, #0
+beq.w <mixer_calcNextSampleBlock+0xdaa>
+cmp r7, #63 @ 0x3f
+bhi.w <mixer_calcNextSampleBlock+0x1174>
+beq.w <mixer_calcNextSampleBlock+0x2a38>
+vmov s15, r7
+vldr s14, [pc, #312] @ <mixer_calcNextSampleBlock+0x920>
+vcvt.f32.u32 s5, s15
+vmov.f32 s15, s16
+vmul.f32 s5, s5, s14
+vmul.f32 s16, s16, s0
+ldr r2, [pc, #284] @ (<mixer_calcNextSampleBlock+0x918>)
+vmul.f32 s6, s0, s15
+vmul.f32 s5, s16, s5
+b.n <mixer_calcNextSampleBlock+0xdd2>
+ldrb.w r2, [fp, #1107] @ 0x453
+b.n <mixer_calcNextSampleBlock+0x624>
+ldrb.w r2, [fp, #516] @ 0x204
+b.n <mixer_calcNextSampleBlock+0x624>
+ldrb.w r2, [fp, #1116] @ 0x45c
+b.n <mixer_calcNextSampleBlock+0x624>
+ldrb.w r2, [fp, #1100] @ 0x44c
+b.n <mixer_calcNextSampleBlock+0x624>
+ldrb.w r2, [fp, #152] @ 0x98
+b.n <mixer_calcNextSampleBlock+0x624>
+ldrb.w r2, [fp, #156] @ 0x9c
+b.n <mixer_calcNextSampleBlock+0x624>
+mov r0, fp
+add r1, sp, #120 @ 0x78
+bl <Alkaline_calcVoiceSyncBlock.constprop.0>
+ldr.w r0, [fp, #564] @ 0x234
+cmp r0, #0
+beq.w <mixer_calcNextSampleBlock+0xce2>
+add.w r2, fp, #572 @ 0x23c
+add r1, sp, #120 @ 0x78
+bl <bbdChorus_renderAlkaline>
+ldr r0, [sp, #32]
+bl <mixer_probeAdd.lto_priv.0>
+b.n <mixer_calcNextSampleBlock+0x4c8>
+mov r0, fp
+movs r2, #32
+add r1, sp, #120 @ 0x78
+bl <Colloid_calcVoiceSyncBlock>
+ldr.w r0, [fp, #1240] @ 0x4d8
+cmp r0, #0
+beq.w <mixer_calcNextSampleBlock+0xce2>
+ldrb.w r3, [fp, #1113] @ 0x459
+add.w r2, fp, #824 @ 0x338
+add r1, sp, #120 @ 0x78
+subs r3, #1
+cmp r3, #6
+ite hi
+movhi r3, #0
+movls r3, #1
+bl <bbdChorus_renderColloid>
+ldr r0, [sp, #32]
+bl <mixer_probeAdd.lto_priv.0>
+b.n <mixer_calcNextSampleBlock+0x4c8>
+mov r0, fp
+movs r2, #32
+add r1, sp, #120 @ 0x78
+bl <Tetrakt_calcVoiceSyncBlock>
+ldr r0, [sp, #32]
+bl <mixer_probeAdd.lto_priv.0>
+b.n <mixer_calcNextSampleBlock+0x4c8>
+mov r0, fp
+movs r2, #32
+add r1, sp, #120 @ 0x78
+bl <Colloid_calcVoiceSyncBlock>
+ldr r0, [sp, #32]
+bl <mixer_probeAdd.lto_priv.0>
+b.n <mixer_calcNextSampleBlock+0x4c8>
+mov r0, fp
+add r1, sp, #120 @ 0x78
+bl <Alkaline_calcVoiceSyncBlock.constprop.0>
+ldr r0, [sp, #32]
+bl <mixer_probeAdd.lto_priv.0>
+b.n <mixer_calcNextSampleBlock+0x4c8>
+ldrb.w r3, [fp, #88] @ 0x58
+vldr s0, [fp, #216] @ 0xd8
+cmp r3, #4
+bhi.w <mixer_calcNextSampleBlock+0x2b74>
+tbh [pc, r3, lsl #1]
+.word ADDR
+.word ADDR
+.short 0x068a
+ldrb.w r3, [fp, #88] @ 0x58
+vldr s0, [fp, #216] @ 0xd8
+cmp r3, #4
+bhi.w <mixer_calcNextSampleBlock+0x2b58>
+tbh [pc, r3, lsl #1]
+.word ADDR
+.word ADDR
+.short 0x0503
+ldrd r7, r0, [fp, #76] @ 0x4c
+add.w r3, sp, #118 @ 0x76
+vldr s14, [pc, #44] @ <mixer_calcNextSampleBlock+0x924>
+adds r2, r7, r0
+add.w ip, sp, #182 @ 0xb6
+mov r1, r3
+str r3, [sp, #60] @ 0x3c
+mov r3, r2
+b.n <mixer_calcNextSampleBlock+0x94c>
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+ldrsh.w lr, [fp, #72] @ 0x48
+add r3, r7
+vmov s15, lr
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s14
+vcvt.s32.f32 s15, s15
+vmov lr, s15
+strh.w lr, [r1, #2]!
+cmp r1, ip
+beq.n <mixer_calcNextSampleBlock+0x982>
+add r2, r7
+cmp r0, r3
+str.w r3, [fp, #80] @ 0x50
+mov r0, r2
+bls.n <mixer_calcNextSampleBlock+0x928>
+ldr r0, [pc, #772] @ (<mixer_calcNextSampleBlock+0xc5c>)
+add r3, r7
+ldr.w r0, [r0, #2056] @ 0x808
+sxth r0, r0
+vmov s15, r0
+strh.w r0, [fp, #72] @ 0x48
+mov r0, r2
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s14
+vcvt.s32.f32 s15, s15
+vmov lr, s15
+strh.w lr, [r1, #2]!
+cmp r1, ip
+bne.n <mixer_calcNextSampleBlock+0x94a>
+ldrb.w r1, [fp, #144] @ 0x90
+add r2, sp, #120 @ 0x78
+add.w r0, fp, #172 @ 0xac
+bl <SVF_calcBlockZDF.constprop.0>
+ldrb.w r1, [fp, #419] @ 0x1a3
+cmp r1, #0
+beq.w <mixer_calcNextSampleBlock+0x178a>
+ldrb.w r3, [fp, #34] @ 0x22
+subs r3, #1
+cmp r3, #3
+bls.w <mixer_calcNextSampleBlock+0x1b32>
+ldrb.w r3, [fp, #18]
+ldrb.w r2, [fp, #19]
+and.w r3, r3, #127 @ 0x7f
+subs r3, r3, r2
+adds r3, #64 @ 0x40
+and.w r3, r3, #127 @ 0x7f
+subs r3, #64 @ 0x40
+add r2, r3
+and.w r2, r2, #127 @ 0x7f
+strb.w r2, [fp, #19]
+ldrb.w r2, [fp, #16]
+cmp r2, #3
+bhi.w <mixer_calcNextSampleBlock+0x1ab6>
+sxtb r2, r3
+lsls r3, r3, #20
+strb.w r2, [fp, #33] @ 0x21
+ldr.w r2, [fp, #4]
+add r2, r3
+str.w r2, [fp, #4]
+ldrb.w r3, [fp, #34] @ 0x22
+vmov.f32 s0, #112 @ ADDR 1.0
+vldr s15, [fp, #156] @ 0x9c
+subs r3, #1
+vsub.f32 s0, s0, s15
+cmp r3, #3
+bhi.w <mixer_calcNextSampleBlock+0x190e>
+ldrb.w r3, [fp, #51] @ 0x33
+subs r3, #1
+cmp r3, #3
+bhi.w <mixer_calcNextSampleBlock+0x2b66>
+tbh [pc, r3, lsl #1]
+.short 0x0c20
+.word ADDR
+.short 0x0c12
+mov r0, fp
+add r1, sp, #120 @ 0x78
+bl <Drum_calcVoiceSyncBlock.part.0.constprop.0>
+ldr r0, [sp, #32]
+bl <mixer_probeAdd.lto_priv.0>
+b.n <mixer_calcNextSampleBlock+0x4c8>
+ldr r3, [pc, #572] @ (<mixer_calcNextSampleBlock+0xc60>)
+ldrb.w r3, [r3, #2726] @ 0xaa6
+add r3, r2
+uxtb r2, r3
+b.w <mixer_calcNextSampleBlock+0xc0>
+ldr r3, [pc, #556] @ (<mixer_calcNextSampleBlock+0xc60>)
+ldrb.w r3, [r3, #2826] @ 0xb0a
+add r3, r2
+uxtb r2, r3
+b.w <mixer_calcNextSampleBlock+0xc0>
+ldr r3, [pc, #544] @ (<mixer_calcNextSampleBlock+0xc60>)
+ldrb.w r3, [r3, #2674] @ 0xa72
+add r3, r2
+uxtb r2, r3
+b.w <mixer_calcNextSampleBlock+0xc0>
+ldr r3, [pc, #528] @ (<mixer_calcNextSampleBlock+0xc60>)
+ldrb.w r3, [r3, #1462] @ 0x5b6
+add r3, r2
+uxtb r2, r3
+b.w <mixer_calcNextSampleBlock+0xa2>
+ldr r3, [pc, #516] @ (<mixer_calcNextSampleBlock+0xc60>)
+ldrb.w r3, [r3, #1562] @ 0x61a
+add r3, r2
+uxtb r2, r3
+b.w <mixer_calcNextSampleBlock+0xa2>
+ldr r3, [pc, #500] @ (<mixer_calcNextSampleBlock+0xc60>)
+ldrb.w r3, [r3, #1410] @ 0x582
+add r3, r2
+uxtb r2, r3
+b.w <mixer_calcNextSampleBlock+0xa2>
+ldr r3, [pc, #488] @ (<mixer_calcNextSampleBlock+0xc60>)
+ldrb.w r3, [r3, #198] @ 0xc6
+add r3, r2
+uxtb r2, r3
+b.w <mixer_calcNextSampleBlock+0x84>
+ldr r3, [pc, #472] @ (<mixer_calcNextSampleBlock+0xc60>)
+ldrb.w r3, [r3, #298] @ 0x12a
+add r3, r2
+uxtb r2, r3
+b.w <mixer_calcNextSampleBlock+0x84>
+ldr r3, [pc, #460] @ (<mixer_calcNextSampleBlock+0xc60>)
+ldrb.w r3, [r3, #146] @ 0x92
+add r3, r2
+uxtb r2, r3
+b.w <mixer_calcNextSampleBlock+0x84>
+ldrb.w r3, [r1, #3030] @ 0xbd6
+add r3, r2
+uxtb r2, r3
+b.w <mixer_calcNextSampleBlock+0x66>
+ldrb.w r3, [r1, #3130] @ 0xc3a
+add r3, r2
+uxtb r2, r3
+b.w <mixer_calcNextSampleBlock+0x66>
+ldrb.w r3, [r1, #2978] @ 0xba2
+add r3, r2
+uxtb r2, r3
+b.w <mixer_calcNextSampleBlock+0x66>
+ldrb.w r3, [r1, #1766] @ 0x6e6
+add r3, r2
+uxtb r2, r3
+b.w <mixer_calcNextSampleBlock+0x4a>
+ldrb.w r3, [r1, #1866] @ 0x74a
+add r3, r2
+uxtb r2, r3
+b.w <mixer_calcNextSampleBlock+0x4a>
+ldrb.w r3, [r1, #1714] @ 0x6b2
+add r3, r2
+uxtb r2, r3
+b.w <mixer_calcNextSampleBlock+0x4a>
+ldr r1, [pc, #376] @ (<mixer_calcNextSampleBlock+0xc64>)
+ldrb.w r2, [r1, #502] @ 0x1f6
+b.w <mixer_calcNextSampleBlock+0x2e>
+ldr r1, [pc, #368] @ (<mixer_calcNextSampleBlock+0xc64>)
+ldrb.w r2, [r1, #450] @ 0x1c2
+b.w <mixer_calcNextSampleBlock+0x2e>
+ldr r1, [pc, #356] @ (<mixer_calcNextSampleBlock+0xc64>)
+ldrb.w r2, [r1, #602] @ 0x25a
+b.w <mixer_calcNextSampleBlock+0x2e>
+ldrb.w r3, [r9, #1]
+cmp.w r8, #16
+vmov s21, r3
+vcvt.f32.u32 s21, s21
+vmul.f32 s21, s21, s16
+vmul.f32 s19, s21, s20
+beq.n <mixer_calcNextSampleBlock+0xb5e>
+cmp.w r8, #15
+bls.w <mixer_calcNextSampleBlock+0x5a2>
+vmul.f32 s15, s22, s20
+vmov.f32 s18, s15
+b.n <mixer_calcNextSampleBlock+0x5da>
+ldr r3, [sp, #24]
+vmov.f32 s2, s18
+ldr r0, [sp, #20]
+vmov.f32 s1, s21
+vldr s3, [r3]
+vmov.f32 s0, s20
+ldr r3, [sp, #52] @ 0x34
+add r1, sp, #120 @ 0x78
+str r3, [sp, #8]
+ldr r3, [sp, #40] @ 0x28
+str r3, [sp, #4]
+ldr r3, [sp, #48] @ 0x30
+str r3, [sp, #0]
+ldr r3, [sp, #36] @ 0x24
+ldrb r0, [r0, #0]
+bl <mixer_addVoiceStereoToOutput.lto_priv.0>
+b.n <mixer_calcNextSampleBlock+0x69e>
+ldr.w ip, [pc, #288] @ <mixer_calcNextSampleBlock+0xc80>
+ldrb.w r3, [ip]
+cmp r3, #0
+beq.n <mixer_calcNextSampleBlock+0xb28>
+ldr r1, [pc, #252] @ (<mixer_calcNextSampleBlock+0xc68>)
+add r1, r5
+b.n <mixer_calcNextSampleBlock+0x5ae>
+cbz r3, <mixer_calcNextSampleBlock+0xbc4>
+vcmpe.f32 s19, #0.0
+ldr r3, [sp, #28]
+vldr s5, [r3]
+vmrs APSR_nzcv, fpscr
+bgt.n <mixer_calcNextSampleBlock+0xb8c>
+vcmpe.f32 s5, #0.0
+vmrs APSR_nzcv, fpscr
+ble.n <mixer_calcNextSampleBlock+0xbc4>
+ldr r3, [sp, #24]
+vmov.f32 s4, s19
+ldr r0, [sp, #20]
+vmov.f32 s2, s18
+vldr s3, [r3]
+vmov.f32 s1, s21
+ldr r3, [sp, #52] @ 0x34
+vmov.f32 s0, s20
+ldr r2, [sp, #56] @ 0x38
+add r1, sp, #120 @ 0x78
+str r3, [sp, #8]
+ldr r3, [sp, #40] @ 0x28
+str r3, [sp, #4]
+ldr r3, [sp, #48] @ 0x30
+str r3, [sp, #0]
+ldr r3, [sp, #36] @ 0x24
+ldrb r0, [r0, #0]
+bl <mixer_addVoiceInt16ToOutputAndFx.lto_priv.0>
+b.n <mixer_calcNextSampleBlock+0x69e>
+vmov.f32 s19, s21
+b.n <mixer_calcNextSampleBlock+0x5da>
+ldr r3, [sp, #24]
+vldr s14, [r3]
+ldr r3, [sp, #20]
+vsub.f32 s13, s18, s14
+ldrb r3, [r3, #0]
+cmp r3, #5
+bhi.w <mixer_calcNextSampleBlock+0x69e>
+tbh [pc, r3, lsl #1]
+.word ADDR
+.word ADDR
+.word ADDR
+ldr r0, [pc, #128] @ (<mixer_calcNextSampleBlock+0xc6c>)
+vmov.f32 s14, #112 @ ADDR 1.0
+ldr r3, [pc, #128] @ (<mixer_calcNextSampleBlock+0xc70>)
+add.w r1, sp, #182 @ 0xb6
+add r0, r8
+add r3, r8
+vldr s15, [r0]
+vldr s13, [r3]
+add.w r3, sp, #118 @ 0x76
+vadd.f32 s15, s15, s13
+vcmpe.f32 s15, s14
+vmrs APSR_nzcv, fpscr
+blt.n <mixer_calcNextSampleBlock+0xc34>
+ldrsh.w r2, [r3, #2]
+vsub.f32 s15, s15, s14
+strh r2, [r4, #0]
+strh.w r2, [r3, #2]!
+cmp r1, r3
+bne.n <mixer_calcNextSampleBlock+0xc04>
+vstr s15, [r0]
+ldr r0, [pc, #72] @ (<mixer_calcNextSampleBlock+0xc74>)
+bl <mixer_probeAdd.lto_priv.0>
+ldr r3, [pc, #72] @ (<mixer_calcNextSampleBlock+0xc78>)
+ldrb r7, [r3, r5]
+b.n <mixer_calcNextSampleBlock+0x4dc>
+ldrsh.w r2, [r4]
+strh.w r2, [r3, #2]!
+cmp r1, r3
+bne.n <mixer_calcNextSampleBlock+0xc04>
+b.n <mixer_calcNextSampleBlock+0xc24>
+ldr.w ip, [pc, #60] @ <mixer_calcNextSampleBlock+0xc80>
+ldrb.w r2, [ip]
+cmp r2, #0
+bne.w <mixer_calcNextSampleBlock+0x1880>
+vmul.f32 s15, s22, s20
+vldr s19, [pc, #36] @ <mixer_calcNextSampleBlock+0xc7c>
+b.n <mixer_calcNextSampleBlock+0xb2c>
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+vmov.f32 s18, s22
+b.n <mixer_calcNextSampleBlock+0x5da>
+movs r3, #0
+ldr r2, [pc, #752] @ (<mixer_calcNextSampleBlock+0xf80>)
+str r3, [r2, #24]
+str r3, [r2, #28]
+ldr r0, [pc, #752] @ (<mixer_calcNextSampleBlock+0xf84>)
+bl <mixer_probeAdd.lto_priv.0>
+mov r2, r8
+ldrd r1, r0, [sp, #36] @ 0x24
+bl <busComp_processBlock>
+ldr r0, [pc, #740] @ (<mixer_calcNextSampleBlock+0xf88>)
+bl <mixer_probeAdd.lto_priv.0>
+bl <mixer_probeEnd.lto_priv.0>
+add sp, #188 @ 0xbc
+vpop {d8-d11}
+ldmia.w sp!, {r4, r5, r6, r7, r8, r9, sl, fp, pc}
+ldrsb.w ip, [r1, #19]
+ldrb r2, [r1, #19]
+cmp.w ip, #0
+ble.w <mixer_calcNextSampleBlock+0x1902>
+str r0, [sp, #60] @ 0x3c
+b.n <mixer_calcNextSampleBlock+0x564>
+vstr s14, [r4, #176] @ 0xb0
+b.w <mixer_calcNextSampleBlock+0x26a>
+vstr s14, [r4, #500] @ 0x1f4
+b.w <mixer_calcNextSampleBlock+0x26a>
+movs r2, #64 @ 0x40
+movs r1, #0
+add r0, sp, #120 @ 0x78
+bl <memset>
+ldr r0, [sp, #32]
+bl <mixer_probeAdd.lto_priv.0>
+b.w <mixer_calcNextSampleBlock+0x4c8>
+and.w r4, r4, #2
+ubfx r3, r3, #1, #1
+mov.w r2, #256 @ 0x100
+movs r1, #0
+ldr r0, [pc, #656] @ (<mixer_calcNextSampleBlock+0xf8c>)
+str r4, [sp, #72] @ 0x48
+str r3, [sp, #56] @ 0x38
+bl <memset>
+b.w <mixer_calcNextSampleBlock+0x302>
+bl <mixer_checkOutJackAvailable>
+movs r3, #0
+mov sl, r0
+str r3, [sp, #44] @ 0x2c
+str r3, [sp, #72] @ 0x48
+str r3, [sp, #56] @ 0x38
+b.w <mixer_calcNextSampleBlock+0x302>
+ldr r0, [pc, #628] @ (<mixer_calcNextSampleBlock+0xf90>)
+bl <modNode_restoreTarget.lto_priv.0>
+ldr r0, [pc, #624] @ (<mixer_calcNextSampleBlock+0xf94>)
+movs r1, #0
+vldr s0, [r0, #232] @ 0xe8
+adds r0, #220 @ 0xdc
+bl <modNode_updateValuePolarity>
+b.w <mixer_calcNextSampleBlock+0x144>
+ldr r0, [pc, #612] @ (<mixer_calcNextSampleBlock+0xf98>)
+bl <modNode_restoreTarget.lto_priv.0>
+ldr r0, [pc, #600] @ (<mixer_calcNextSampleBlock+0xf94>)
+movs r1, #0
+vldr s0, [r0, #188] @ 0xbc
+adds r0, #176 @ 0xb0
+bl <modNode_updateValuePolarity>
+b.w <mixer_calcNextSampleBlock+0x13e>
+ldr r0, [pc, #592] @ (<mixer_calcNextSampleBlock+0xf9c>)
+bl <modNode_restoreTarget.lto_priv.0>
+ldr r0, [pc, #576] @ (<mixer_calcNextSampleBlock+0xf94>)
+movs r1, #0
+vldr s0, [r0, #144] @ 0x90
+adds r0, #132 @ 0x84
+bl <modNode_updateValuePolarity>
+b.w <mixer_calcNextSampleBlock+0x138>
+ldr r0, [pc, #572] @ (<mixer_calcNextSampleBlock+0xfa0>)
+bl <modNode_restoreTarget.lto_priv.0>
+ldr r0, [pc, #552] @ (<mixer_calcNextSampleBlock+0xf94>)
+movs r1, #0
+vldr s0, [r0, #100] @ 0x64
+adds r0, #88 @ 0x58
+bl <modNode_updateValuePolarity>
+b.w <mixer_calcNextSampleBlock+0x132>
+ldr r0, [pc, #552] @ (<mixer_calcNextSampleBlock+0xfa4>)
+bl <modNode_restoreTarget.lto_priv.0>
+ldr r0, [pc, #528] @ (<mixer_calcNextSampleBlock+0xf94>)
+movs r1, #0
+vldr s0, [r0, #56] @ 0x38
+adds r0, #44 @ 0x2c
+bl <modNode_updateValuePolarity>
+b.w <mixer_calcNextSampleBlock+0x12c>
+ldr r6, [pc, #512] @ (<mixer_calcNextSampleBlock+0xf94>)
+mov r0, r6
+bl <modNode_restoreTarget.lto_priv.0>
+vldr s0, [r6, #12]
+mov r0, r6
+movs r1, #0
+bl <modNode_updateValuePolarity>
+b.w <mixer_calcNextSampleBlock+0x126>
+ldr r3, [pc, #508] @ (<mixer_calcNextSampleBlock+0xfa8>)
+rsb r1, r7, #127 @ 0x7f
+mov r2, r6
+add.w r7, r3, r7, lsl #2
+add.w r3, r3, r1, lsl #2
+vldr s5, [r7]
+vldr s15, [r3]
+vmul.f32 s5, s16, s5
+vmul.f32 s16, s16, s15
+vmul.f32 s5, s0, s5
+vmul.f32 s6, s0, s16
+ldr r3, [pc, #428] @ (<mixer_calcNextSampleBlock+0xf80>)
+vldr s4, [pc, #468] @ <mixer_calcNextSampleBlock+0xfac>
+vldr s15, [r3, #24]
+vldr s14, [r3, #28]
+vmul.f32 s9, s15, s4
+vsub.f32 s13, s6, s15
+vmul.f32 s4, s14, s4
+vsub.f32 s10, s5, s14
+cmp.w sl, #5
+bhi.w <mixer_calcNextSampleBlock+0xc92>
+tbh [pc, sl, lsl #1]
+.word ADDR
+.word ADDR
+.word ADDR
+ldr r6, [pc, #392] @ (<mixer_calcNextSampleBlock+0xf94>)
+add.w r7, r6, #264 @ 0x108
+mov r8, r6
+mov r0, r8
+add.w r8, r8, #44 @ 0x2c
+bl <modNode_restoreTarget.lto_priv.0>
+cmp r7, r8
+bne.n <mixer_calcNextSampleBlock+0xe10>
+mov.w r9, #0
+uxtb.w r0, r9
+bl <instrumentManager_runtimeLfo.lto_priv.0>
+mov r8, r0
+cbz r0, <mixer_calcNextSampleBlock+0xe3c>
+adds r0, #28
+bl <modNode_restoreTarget.lto_priv.0>
+add.w r0, r8, #72 @ 0x48
+bl <modNode_restoreTarget.lto_priv.0>
+add.w r9, r9, #1
+cmp.w r9, #6
+bne.n <mixer_calcNextSampleBlock+0xe22>
+mov r0, r6
+vldr s0, [r0, #12]
+movs r1, #0
+bl <modNode_updateValuePolarity>
+adds r0, #44 @ 0x2c
+cmp r7, r0
+bne.n <mixer_calcNextSampleBlock+0xe48>
+tst.w r5, #128 @ 0x80
+mov r5, r1
+bne.n <mixer_calcNextSampleBlock+0xeb8>
+uxtb r6, r5
+mov r0, r6
+bl <instrumentManager_runtimeLfo.lto_priv.0>
+mov r1, r6
+cbz r0, <mixer_calcNextSampleBlock+0xe70>
+bl <lfo_dispatchNextValue>
+adds r5, #1
+cmp r5, #6
+bne.n <mixer_calcNextSampleBlock+0xe60>
+movs r3, #0
+ldr r2, [pc, #308] @ (<mixer_calcNextSampleBlock+0xfb0>)
+strb r3, [r2, #0]
+b.w <mixer_calcNextSampleBlock+0x1a4>
+vmov s15, r1
+vldr s14, [r0, #120] @ 0x78
+vcvt.f32.u32 s15, s15
+vmul.f32 s15, s15, s14
+vcvt.u32.f32 s15, s15
+vmov r1, s15
+adds r3, r3, r1
+str r3, [r0, #0]
+bcc.n <mixer_calcNextSampleBlock+0xeac>
+ldrb r3, [r0, #8]
+cmp r3, #5
+beq.w <mixer_calcNextSampleBlock+0x2ae4>
+cmp r3, #7
+bhi.w <mixer_calcNextSampleBlock+0x2218>
+mov r1, r6
+bl <lfo_dispatchNextValue>
+adds r5, #1
+cmp r5, #6
+beq.n <mixer_calcNextSampleBlock+0xe76>
+uxtb r6, r5
+mov r0, r6
+bl <instrumentManager_runtimeLfo.lto_priv.0>
+cmp r0, #0
+beq.n <mixer_calcNextSampleBlock+0xeb2>
+ldrb r2, [r0, #20]
+ldrd r3, r1, [r0]
+cmp r2, #0
+bne.n <mixer_calcNextSampleBlock+0xe98>
+b.n <mixer_calcNextSampleBlock+0xe80>
+vldr s15, [pc, #224] @ <mixer_calcNextSampleBlock+0xfb4>
+add.w r1, sp, #118 @ 0x76
+vldr s11, [pc, #220] @ <mixer_calcNextSampleBlock+0xfb8>
+movs r3, #0
+vmul.f32 s13, s13, s15
+ldr r0, [sp, #48] @ 0x30
+uxtb r2, r3
+vmov.f32 s12, s14
+vmov s15, r2
+ldrsh.w r2, [r1, #2]!
+vcvt.f32.u32 s15, s15
+vfma.f32 s12, s13, s15
+vmov s15, r2
+ldr.w r2, [r0, r3, lsl #3]
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s11
+vmul.f32 s15, s15, s12
+vcvt.s32.f32 s15, s15
+vmov r6, s15
+qadd r2, r2, r6
+str.w r2, [r0, r3, lsl #3]
+adds r3, #1
+cmp r3, #32
+bne.n <mixer_calcNextSampleBlock+0xee4>
+b.w <mixer_calcNextSampleBlock+0x69e>
+vldr s15, [pc, #136] @ <mixer_calcNextSampleBlock+0xfb4>
+add.w r1, sp, #118 @ 0x76
+vldr s11, [pc, #132] @ <mixer_calcNextSampleBlock+0xfb8>
+movs r3, #0
+vmul.f32 s13, s13, s15
+ldr r0, [sp, #36] @ 0x24
+uxtb r2, r3
+vmov.f32 s12, s14
+vmov s15, r2
+ldrsh.w r2, [r1, #2]!
+vcvt.f32.u32 s15, s15
+vfma.f32 s12, s13, s15
+vmov s15, r2
+ldr.w r2, [r0, r3, lsl #3]
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s11
+vmul.f32 s15, s15, s12
+vcvt.s32.f32 s15, s15
+vmov r6, s15
+qadd r2, r2, r6
+str.w r2, [r0, r3, lsl #3]
+adds r3, #1
+cmp r3, #32
+bne.n <mixer_calcNextSampleBlock+0xf3c>
+b.w <mixer_calcNextSampleBlock+0x69e>
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+vldr s15, [pc, #-32] @ <mixer_calcNextSampleBlock+0xfb4>
+add.w r0, sp, #118 @ 0x76
+ldr r3, [sp, #36] @ 0x24
+movs r2, #0
+vmul.f32 s13, s13, s15
+vldr s11, [pc, #-44] @ <mixer_calcNextSampleBlock+0xfb8>
+adds r3, #8
+uxtb r1, r2
+vmov.f32 s12, s14
+adds r2, #1
+vmov s15, r1
+ldrsh.w r1, [r0, #2]!
+cmp r2, #32
+vcvt.f32.u32 s15, s15
+vfma.f32 s12, s13, s15
+vmov s15, r1
+vcvt.f32.s32 s15, s15
+ldrd r6, r1, [r3, #-8]
+vmul.f32 s15, s15, s11
+add.w r3, r3, #8
+vmul.f32 s15, s15, s12
+vrintz.f32 s15, s15
+vmul.f32 s12, s15, s20
+vmul.f32 s15, s15, s21
+vcvt.s32.f32 s12, s12
+vcvt.s32.f32 s15, s15
+vmov r7, s12
+qadd r6, r6, r7
+str.w r6, [r3, #-16]
+vmov r6, s15
+qadd r1, r1, r6
+str.w r1, [r3, #-12]
+bne.n <mixer_calcNextSampleBlock+0xfe6>
+b.w <mixer_calcNextSampleBlock+0x69e>
+vldr s15, [pc, #-152] @ <mixer_calcNextSampleBlock+0xfb4>
+add.w r0, sp, #118 @ 0x76
+ldr r3, [sp, #40] @ 0x28
+movs r2, #0
+vmul.f32 s13, s13, s15
+vldr s11, [pc, #-164] @ <mixer_calcNextSampleBlock+0xfb8>
+adds r3, #8
+uxtb r1, r2
+vmov.f32 s12, s14
+adds r2, #1
+vmov s15, r1
+ldrsh.w r1, [r0, #2]!
+cmp r2, #32
+vcvt.f32.u32 s15, s15
+vfma.f32 s12, s13, s15
+vmov s15, r1
+vcvt.f32.s32 s15, s15
+ldrd r6, r1, [r3, #-8]
+vmul.f32 s15, s15, s11
+add.w r3, r3, #8
+vmul.f32 s15, s15, s12
+vrintz.f32 s15, s15
+vmul.f32 s12, s15, s20
+vmul.f32 s15, s15, s21
+vcvt.s32.f32 s12, s12
+vcvt.s32.f32 s15, s15
+vmov r7, s12
+qadd r6, r6, r7
+str.w r6, [r3, #-16]
+vmov r6, s15
+qadd r1, r1, r6
+str.w r1, [r3, #-12]
+bne.n <mixer_calcNextSampleBlock+0x1060>
+b.w <mixer_calcNextSampleBlock+0x69e>
+vldr s15, [pc, #-276] @ <mixer_calcNextSampleBlock+0xfb4>
+add.w r1, sp, #118 @ 0x76
+vldr s11, [pc, #-280] @ <mixer_calcNextSampleBlock+0xfb8>
+movs r3, #0
+vmul.f32 s13, s13, s15
+ldr r0, [sp, #52] @ 0x34
+uxtb r2, r3
+vmov.f32 s12, s14
+vmov s15, r2
+ldrsh.w r2, [r1, #2]!
+vcvt.f32.u32 s15, s15
+vfma.f32 s12, s13, s15
+vmov s15, r2
+ldr.w r2, [r0, r3, lsl #3]
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s11
+vmul.f32 s15, s15, s12
+vcvt.s32.f32 s15, s15
+vmov r6, s15
+qadd r2, r2, r6
+str.w r2, [r0, r3, lsl #3]
+adds r3, #1
+cmp r3, #32
+bne.n <mixer_calcNextSampleBlock+0x10d8>
+b.w <mixer_calcNextSampleBlock+0x69e>
+vldr s15, [pc, #-364] @ <mixer_calcNextSampleBlock+0xfb4>
+add.w r1, sp, #118 @ 0x76
+vldr s11, [pc, #-368] @ <mixer_calcNextSampleBlock+0xfb8>
+movs r3, #0
+vmul.f32 s13, s13, s15
+ldr r0, [sp, #40] @ 0x28
+uxtb r2, r3
+vmov.f32 s12, s14
+vmov s15, r2
+ldrsh.w r2, [r1, #2]!
+vcvt.f32.u32 s15, s15
+vfma.f32 s12, s13, s15
+vmov s15, r2
+ldr.w r2, [r0, r3, lsl #3]
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s11
+vmul.f32 s15, s15, s12
+vcvt.s32.f32 s15, s15
+vmov r6, s15
+qadd r2, r2, r6
+str.w r2, [r0, r3, lsl #3]
+adds r3, #1
+cmp r3, #32
+bne.n <mixer_calcNextSampleBlock+0x1130>
+b.w <mixer_calcNextSampleBlock+0x69e>
+rsb r3, r7, #127 @ 0x7f
+vldr s14, [pc, #-448] @ <mixer_calcNextSampleBlock+0xfbc>
+vmov.f32 s5, #112 @ ADDR 1.0
+vmov s15, r3
+vmul.f32 s14, s16, s14
+vcvt.f32.u32 s15, s15
+vmul.f32 s15, s15, s14
+b.w <mixer_calcNextSampleBlock+0x7f6>
+vldr s15, [pc, #-472] @ <mixer_calcNextSampleBlock+0xfc0>
+ldr r1, [sp, #36] @ 0x24
+vmul.f32 s11, s13, s15
+vmul.f32 s10, s10, s15
+ldr r0, [sp, #48] @ 0x30
+vmov.f32 s3, #112 @ ADDR 1.0
+adds r1, #8
+vldr s13, [pc, #-488] @ <mixer_calcNextSampleBlock+0xfc4>
+adds r0, #8
+vldr s7, [pc, #-492] @ <mixer_calcNextSampleBlock+0xfc8>
+vldr s8, [pc, #-492] @ <mixer_calcNextSampleBlock+0xfcc>
+mov r5, r2
+add.w r6, r2, #128 @ 0x80
+vmov.f32 s15, s9
+vldmia r4!, {s12}
+vmov.f32 s14, s4
+ldr.w r3, [r1, #-8]
+vfma.f32 s15, s13, s11
+vfma.f32 s14, s13, s10
+vmul.f32 s15, s15, s12
+vmaxnm.f32 s15, s15, s7
+vminnm.f32 s15, s15, s8
+vcvt.s32.f32 s15, s15
+vmov r7, s15
+qadd r3, r3, r7
+str.w r3, [r1, #-8]
+ldr.w r3, [r0, #-8]
+cmp r2, #0
+beq.w <mixer_calcNextSampleBlock+0x1844>
+vldmia r5!, {s15}
+adds r0, #8
+vadd.f32 s13, s13, s3
+adds r1, #8
+vmul.f32 s15, s14, s15
+cmp r5, r6
+vmaxnm.f32 s15, s15, s7
+vminnm.f32 s15, s15, s8
+vcvt.s32.f32 s15, s15
+vmov r7, s15
+qadd r3, r3, r7
+str.w r3, [r0, #-16]
+bne.n <mixer_calcNextSampleBlock+0x11be>
+ldr r3, [pc, #784] @ (<mixer_calcNextSampleBlock+0x153c>)
+vstr s6, [r3, #24]
+vstr s5, [r3, #28]
+b.n <mixer_calcNextSampleBlock+0xc92>
+vldr s15, [pc, #776] @ <mixer_calcNextSampleBlock+0x1540>
+ldr r3, [sp, #40] @ 0x28
+vmul.f32 s13, s13, s15
+vmul.f32 s10, s10, s15
+str r3, [sp, #48] @ 0x30
+cmp r2, #0
+beq.w <mixer_calcNextSampleBlock+0x1ae4>
+ldr r3, [sp, #48] @ 0x30
+vmov.f32 s1, #96 @ ADDR 0.5
+vmov.f32 s2, #112 @ ADDR 1.0
+vldr s14, [pc, #748] @ <mixer_calcNextSampleBlock+0x1544>
+adds r3, #8
+vldr s3, [pc, #748] @ <mixer_calcNextSampleBlock+0x1548>
+vldr s7, [pc, #748] @ <mixer_calcNextSampleBlock+0x154c>
+vmov.f32 s8, s4
+vldmia r2!, {s15}
+vmov.f32 s12, s9
+vldmia r4!, {s11}
+ldr.w r1, [r3, #-8]
+adds r3, #8
+vfma.f32 s8, s10, s14
+cmp r4, r5
+vfma.f32 s12, s13, s14
+vadd.f32 s14, s14, s2
+vmul.f32 s15, s15, s8
+vfma.f32 s15, s11, s12
+vmul.f32 s15, s15, s1
+vmaxnm.f32 s15, s15, s3
+vminnm.f32 s15, s15, s7
+vcvt.s32.f32 s15, s15
+vmov r0, s15
+qadd r1, r1, r0
+str.w r1, [r3, #-16]
+bne.n <mixer_calcNextSampleBlock+0x1262>
+ldr r3, [pc, #652] @ (<mixer_calcNextSampleBlock+0x153c>)
+vstr s6, [r3, #24]
+vstr s5, [r3, #28]
+b.n <mixer_calcNextSampleBlock+0xc92>
+vldr s15, [pc, #644] @ <mixer_calcNextSampleBlock+0x1540>
+vmul.f32 s13, s13, s15
+vmul.f32 s10, s10, s15
+b.n <mixer_calcNextSampleBlock+0x1244>
+vldr s15, [pc, #632] @ <mixer_calcNextSampleBlock+0x1540>
+ldr r3, [sp, #36] @ 0x24
+vmul.f32 s13, s13, s15
+vmul.f32 s10, s10, s15
+str r3, [sp, #48] @ 0x30
+b.n <mixer_calcNextSampleBlock+0x1244>
+vldr s15, [pc, #612] @ <mixer_calcNextSampleBlock+0x1540>
+ldr r3, [sp, #52] @ 0x34
+vmul.f32 s13, s13, s15
+vmul.f32 s10, s10, s15
+str r3, [sp, #48] @ 0x30
+b.n <mixer_calcNextSampleBlock+0x1244>
+ldrd r7, r0, [fp, #76] @ 0x4c
+ldr r2, [pc, #608] @ (<mixer_calcNextSampleBlock+0x1550>)
+adds r1, r7, r0
+add.w ip, r2, #64 @ 0x40
+mov r3, r1
+cmp r0, r3
+str.w r3, [fp, #80] @ 0x50
+add r3, r7
+bhi.w <mixer_calcNextSampleBlock+0x1a86>
+ldrsh.w r0, [fp, #72] @ 0x48
+vmov s15, r0
+mov r0, r1
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s0
+vcvt.s32.f32 s15, s15
+vmov lr, s15
+strh.w lr, [r2, #2]!
+cmp r2, ip
+beq.n <mixer_calcNextSampleBlock+0x13a4>
+add r1, r7
+b.n <mixer_calcNextSampleBlock+0x12f8>
+ldr.w r0, [fp, #80] @ 0x50
+ldrb.w r3, [fp, #89] @ 0x59
+ldr r7, [pc, #544] @ (<mixer_calcNextSampleBlock+0x1554>)
+ldr r1, [pc, #536] @ (<mixer_calcNextSampleBlock+0x1550>)
+add.w r7, r7, r3, lsl #11
+vldr s12, [pc, #540] @ <mixer_calcNextSampleBlock+0x1558>
+ldr.w ip, [fp, #76] @ 0x4c
+mov r3, r0
+add.w lr, r1, #64 @ 0x40
+str r0, [sp, #60] @ 0x3c
+lsrs r0, r3, #22
+ubfx r2, r3, #0, #22
+add r3, ip
+vmov s13, r2
+adds r2, r0, #1
+ldrsh.w r0, [r7, r0, lsl #1]
+ubfx r2, r2, #0, #10
+vcvt.f32.s32 s13, s13
+vmov s15, r0
+ldrsh.w r2, [r7, r2, lsl #1]
+vmul.f32 s13, s13, s12
+subs r2, r2, r0
+vcvt.f32.s32 s15, s15
+vmov s14, r2
+vcvt.f32.s32 s14, s14
+vfma.f32 s15, s13, s14
+vrintz.f32 s15, s15
+vmul.f32 s15, s0, s15
+vcvt.s32.f32 s15, s15
+vmov r2, s15
+strh.w r2, [r1, #2]!
+cmp r1, lr
+bne.n <mixer_calcNextSampleBlock+0x134a>
+ldr r0, [sp, #60] @ 0x3c
+add.w r0, r0, ip, lsl #5
+str.w r0, [fp, #80] @ 0x50
+ldrb.w r3, [fp, #160] @ 0xa0
+vldr s0, [fp, #220] @ 0xdc
+cmp r3, #4
+bhi.w <mixer_calcNextSampleBlock+0x2b24>
+tbh [pc, r3, lsl #1]
+.short 0x06f7
+.word ADDR
+.word ADDR
+ldr.w r0, [fp, #80] @ 0x50
+ldrb.w r3, [fp, #89] @ 0x59
+ldr r7, [pc, #400] @ (<mixer_calcNextSampleBlock+0x155c>)
+ldr r1, [pc, #388] @ (<mixer_calcNextSampleBlock+0x1550>)
+add.w r7, r7, r3, lsl #11
+vldr s12, [pc, #388] @ <mixer_calcNextSampleBlock+0x1558>
+ldr.w ip, [fp, #76] @ 0x4c
+mov r3, r0
+add.w lr, r1, #64 @ 0x40
+str r0, [sp, #60] @ 0x3c
+lsrs r0, r3, #22
+ubfx r2, r3, #0, #22
+add r3, ip
+vmov s13, r2
+adds r2, r0, #1
+ldrsh.w r0, [r7, r0, lsl #1]
+ubfx r2, r2, #0, #10
+vcvt.f32.s32 s13, s13
+vmov s15, r0
+ldrsh.w r2, [r7, r2, lsl #1]
+vmul.f32 s13, s13, s12
+subs r2, r2, r0
+vcvt.f32.s32 s15, s15
+vmov s14, r2
+vcvt.f32.s32 s14, s14
+vfma.f32 s15, s13, s14
+vrintz.f32 s15, s15
+vmul.f32 s15, s0, s15
+vcvt.s32.f32 s15, s15
+vmov r2, s15
+strh.w r2, [r1, #2]!
+cmp r1, lr
+bne.n <mixer_calcNextSampleBlock+0x13e0>
+b.n <mixer_calcNextSampleBlock+0x139a>
+ldr.w r0, [fp, #80] @ 0x50
+ldrb.w r3, [fp, #89] @ 0x59
+ldr r7, [pc, #288] @ (<mixer_calcNextSampleBlock+0x155c>)
+ldr r1, [pc, #288] @ (<mixer_calcNextSampleBlock+0x1560>)
+add.w r7, r7, r3, lsl #11
+vldr s12, [pc, #276] @ <mixer_calcNextSampleBlock+0x1558>
+ldr.w ip, [fp, #76] @ 0x4c
+mov r3, r0
+add.w lr, r1, #64 @ 0x40
+str r0, [sp, #60] @ 0x3c
+lsrs r0, r3, #22
+ubfx r2, r3, #0, #22
+add r3, ip
+vmov s13, r2
+adds r2, r0, #1
+ldrsh.w r0, [r7, r0, lsl #1]
+ubfx r2, r2, #0, #10
+vcvt.f32.s32 s13, s13
+vmov s15, r0
+ldrsh.w r2, [r7, r2, lsl #1]
+vmul.f32 s13, s13, s12
+subs r2, r2, r0
+vcvt.f32.s32 s15, s15
+vmov s14, r2
+vcvt.f32.s32 s14, s14
+vfma.f32 s15, s13, s14
+vrintz.f32 s15, s15
+vmul.f32 s15, s0, s15
+vcvt.s32.f32 s15, s15
+vmov r2, s15
+strh.w r2, [r1, #2]!
+cmp lr, r1
+bne.n <mixer_calcNextSampleBlock+0x1452>
+ldr r0, [sp, #60] @ 0x3c
+add.w r0, r0, ip, lsl #5
+str.w r0, [fp, #80] @ 0x50
+ldrb.w r3, [fp, #160] @ 0xa0
+vldr s0, [fp, #220] @ 0xdc
+cmp r3, #4
+bhi.w <mixer_calcNextSampleBlock+0x2b16>
+tbh [pc, r3, lsl #1]
+.short 0x0484
+.word ADDR
+.word ADDR
+ldr.w r0, [fp, #80] @ 0x50
+ldrb.w r3, [fp, #89] @ 0x59
+ldr r7, [pc, #144] @ (<mixer_calcNextSampleBlock+0x1564>)
+ldr r1, [pc, #140] @ (<mixer_calcNextSampleBlock+0x1560>)
+add.w r7, r7, r3, lsl #11
+vldr s12, [pc, #124] @ <mixer_calcNextSampleBlock+0x1558>
+ldr.w ip, [fp, #76] @ 0x4c
+mov r3, r0
+add.w lr, r1, #64 @ 0x40
+str r0, [sp, #60] @ 0x3c
+lsrs r0, r3, #22
+ubfx r2, r3, #0, #22
+add r3, ip
+vmov s13, r2
+adds r2, r0, #1
+ldrsh.w r0, [r7, r0, lsl #1]
+ubfx r2, r2, #0, #10
+vcvt.f32.s32 s13, s13
+vmov s15, r0
+ldrsh.w r2, [r7, r2, lsl #1]
+vmul.f32 s13, s13, s12
+subs r2, r2, r0
+vcvt.f32.s32 s15, s15
+vmov s14, r2
+vcvt.f32.s32 s14, s14
+vfma.f32 s15, s13, s14
+vrintz.f32 s15, s15
+vmul.f32 s15, s0, s15
+vcvt.s32.f32 s15, s15
+vmov r2, s15
+strh.w r2, [r1, #2]!
+cmp lr, r1
+bne.n <mixer_calcNextSampleBlock+0x14e8>
+b.n <mixer_calcNextSampleBlock+0x14a2>
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+ldr.w r7, [fp, #80] @ 0x50
+ldr r1, [pc, #836] @ (<mixer_calcNextSampleBlock+0x18b4>)
+vldr s12, [pc, #840] @ <mixer_calcNextSampleBlock+0x18b8>
+mov r2, r7
+ldr.w ip, [fp, #76] @ 0x4c
+add.w lr, r1, #64 @ 0x40
+ldr r3, [pc, #828] @ (<mixer_calcNextSampleBlock+0x18bc>)
+str r7, [sp, #60] @ 0x3c
+str r4, [sp, #76] @ 0x4c
+lsrs r0, r2, #22
+ubfx r4, r2, #0, #22
+add r2, ip
+adds r7, r0, #1
+vmov s13, r4
+ldrsh.w r4, [r3, r0, lsl #1]
+ldrsh.w r0, [r3, r7, lsl #1]
+vcvt.f32.s32 s13, s13
+vmov s15, r4
+subs r0, r0, r4
+vmul.f32 s13, s13, s12
+vmov s14, r0
+vcvt.f32.s32 s15, s15
+vcvt.f32.s32 s14, s14
+vfma.f32 s15, s13, s14
+vrintz.f32 s15, s15
+vmul.f32 s15, s0, s15
+vcvt.s32.f32 s15, s15
+vmov r0, s15
+strh.w r0, [r1, #2]!
+cmp r1, lr
+bne.n <mixer_calcNextSampleBlock+0x1582>
+ldr r7, [sp, #60] @ 0x3c
+ldr r4, [sp, #76] @ 0x4c
+add.w r7, r7, ip, lsl #5
+str.w r7, [fp, #80] @ 0x50
+b.n <mixer_calcNextSampleBlock+0x13a4>
+ldrd r7, r0, [fp, #76] @ 0x4c
+ldr r2, [pc, #732] @ (<mixer_calcNextSampleBlock+0x18c0>)
+adds r1, r7, r0
+add.w ip, r2, #64 @ 0x40
+mov r3, r1
+cmp r0, r3
+str.w r3, [fp, #80] @ 0x50
+add r3, r7
+bhi.w <mixer_calcNextSampleBlock+0x1a56>
+ldrsh.w r0, [fp, #72] @ 0x48
+vmov s15, r0
+mov r0, r1
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s0
+vcvt.s32.f32 s15, s15
+vmov lr, s15
+strh.w lr, [r2, #2]!
+cmp r2, ip
+beq.w <mixer_calcNextSampleBlock+0x14ac>
+add r1, r7
+b.n <mixer_calcNextSampleBlock+0x15ea>
+ldr.w r0, [fp, #80] @ 0x50
+ldrb.w r3, [fp, #89] @ 0x59
+ldr r7, [pc, #668] @ (<mixer_calcNextSampleBlock+0x18c4>)
+ldr r1, [pc, #660] @ (<mixer_calcNextSampleBlock+0x18c0>)
+add.w r7, r7, r3, lsl #11
+vldr s12, [pc, #648] @ <mixer_calcNextSampleBlock+0x18b8>
+ldr.w ip, [fp, #76] @ 0x4c
+mov r3, r0
+add.w lr, r1, #64 @ 0x40
+str r0, [sp, #60] @ 0x3c
+lsrs r0, r3, #22
+ubfx r2, r3, #0, #22
+add r3, ip
+vmov s13, r2
+adds r2, r0, #1
+ldrsh.w r0, [r7, r0, lsl #1]
+ubfx r2, r2, #0, #10
+vcvt.f32.s32 s13, s13
+vmov s15, r0
+ldrsh.w r2, [r7, r2, lsl #1]
+vmul.f32 s13, s13, s12
+subs r2, r2, r0
+vcvt.f32.s32 s15, s15
+vmov s14, r2
+vcvt.f32.s32 s14, s14
+vfma.f32 s15, s13, s14
+vrintz.f32 s15, s15
+vmul.f32 s15, s0, s15
+vcvt.s32.f32 s15, s15
+vmov r2, s15
+strh.w r2, [r1, #2]!
+cmp lr, r1
+bne.n <mixer_calcNextSampleBlock+0x163e>
+b.n <mixer_calcNextSampleBlock+0x14a2>
+ldr.w r0, [fp, #80] @ 0x50
+ldrb.w r3, [fp, #89] @ 0x59
+ldr r7, [pc, #556] @ (<mixer_calcNextSampleBlock+0x18c8>)
+ldr r1, [pc, #536] @ (<mixer_calcNextSampleBlock+0x18b4>)
+add.w r7, r7, r3, lsl #11
+vldr s12, [pc, #532] @ <mixer_calcNextSampleBlock+0x18b8>
+ldr.w ip, [fp, #76] @ 0x4c
+mov r3, r0
+add.w lr, r1, #64 @ 0x40
+str r0, [sp, #60] @ 0x3c
+lsrs r0, r3, #22
+ubfx r2, r3, #0, #22
+add r3, ip
+vmov s13, r2
+adds r2, r0, #1
+ldrsh.w r0, [r7, r0, lsl #1]
+ubfx r2, r2, #0, #10
+vcvt.f32.s32 s13, s13
+vmov s15, r0
+ldrsh.w r2, [r7, r2, lsl #1]
+vmul.f32 s13, s13, s12
+subs r2, r2, r0
+vcvt.f32.s32 s15, s15
+vmov s14, r2
+vcvt.f32.s32 s14, s14
+vfma.f32 s15, s13, s14
+vrintz.f32 s15, s15
+vmul.f32 s15, s0, s15
+vcvt.s32.f32 s15, s15
+vmov r2, s15
+strh.w r2, [r1, #2]!
+cmp r1, lr
+bne.n <mixer_calcNextSampleBlock+0x16b0>
+b.n <mixer_calcNextSampleBlock+0x139a>
+ldr.w r7, [fp, #80] @ 0x50
+ldr r1, [pc, #440] @ (<mixer_calcNextSampleBlock+0x18c0>)
+vldr s12, [pc, #428] @ <mixer_calcNextSampleBlock+0x18b8>
+mov r2, r7
+ldr.w ip, [fp, #76] @ 0x4c
+add.w lr, r1, #64 @ 0x40
+ldr r3, [pc, #420] @ (<mixer_calcNextSampleBlock+0x18bc>)
+str r7, [sp, #60] @ 0x3c
+str r4, [sp, #76] @ 0x4c
+lsrs r0, r2, #22
+ubfx r4, r2, #0, #22
+add r2, ip
+adds r7, r0, #1
+vmov s13, r4
+ldrsh.w r4, [r3, r0, lsl #1]
+ldrsh.w r0, [r3, r7, lsl #1]
+vcvt.f32.s32 s13, s13
+vmov s15, r4
+subs r0, r0, r4
+vmul.f32 s13, s13, s12
+vmov s14, r0
+vcvt.f32.s32 s15, s15
+vcvt.f32.s32 s14, s14
+vfma.f32 s15, s13, s14
+vrintz.f32 s15, s15
+vmul.f32 s15, s0, s15
+vcvt.s32.f32 s15, s15
+vmov r0, s15
+strh.w r0, [r1, #2]!
+cmp r1, lr
+bne.n <mixer_calcNextSampleBlock+0x171c>
+ldr r7, [sp, #60] @ 0x3c
+ldr r4, [sp, #76] @ 0x4c
+add.w r7, r7, ip, lsl #5
+str.w r7, [fp, #80] @ 0x50
+b.n <mixer_calcNextSampleBlock+0x14ac>
+vldr s15, [pc, #340] @ <mixer_calcNextSampleBlock+0x18cc>
+ldr r3, [sp, #52] @ 0x34
+vmul.f32 s11, s13, s15
+ldr r1, [sp, #40] @ 0x28
+vmul.f32 s10, s10, s15
+str r3, [sp, #48] @ 0x30
+b.n <mixer_calcNextSampleBlock+0x11a2>
+ldrb.w r3, [fp, #360] @ 0x168
+cmp r3, #1
+bls.w <mixer_calcNextSampleBlock+0x2a62>
+ldr r1, [pc, #312] @ (<mixer_calcNextSampleBlock+0x18d0>)
+add.w r0, fp, #348 @ 0x15c
+bl <transient_calcUserBlock.constprop.0>
+ldr r7, [pc, #308] @ (<mixer_calcNextSampleBlock+0x18d4>)
+ldr r0, [sp, #128] @ 0x80
+ldr r1, [r7, #16]
+ldrd r2, r3, [sp, #120] @ 0x78
+qadd16 r2, r2, r1
+str r2, [sp, #120] @ 0x78
+ldr r2, [r7, #20]
+qadd16 r3, r3, r2
+ldr r2, [sp, #132] @ 0x84
+str r3, [sp, #124] @ 0x7c
+ldr r3, [r7, #24]
+qadd16 r0, r0, r3
+ldr r3, [r7, #28]
+str r0, [sp, #128] @ 0x80
+qadd16 r3, r2, r3
+ldr r2, [sp, #136] @ 0x88
+str r3, [sp, #132] @ 0x84
+ldr r3, [r7, #32]
+qadd16 r3, r2, r3
+ldr r2, [sp, #140] @ 0x8c
+str r3, [sp, #136] @ 0x88
+ldr r3, [r7, #36] @ 0x24
+qadd16 r3, r2, r3
+ldr r2, [sp, #144] @ 0x90
+str r3, [sp, #140] @ 0x8c
+ldr r3, [r7, #40] @ 0x28
+qadd16 r3, r2, r3
+ldr r2, [sp, #148] @ 0x94
+str r3, [sp, #144] @ 0x90
+ldr r3, [r7, #44] @ 0x2c
+qadd16 r3, r2, r3
+ldr r2, [sp, #152] @ 0x98
+str r3, [sp, #148] @ 0x94
+ldr r3, [r7, #48] @ 0x30
+qadd16 r3, r2, r3
+ldr r2, [sp, #156] @ 0x9c
+str r3, [sp, #152] @ 0x98
+ldr r3, [r7, #52] @ 0x34
+qadd16 r3, r2, r3
+ldr r2, [r7, #56] @ 0x38
+str r3, [sp, #156] @ 0x9c
+ldr r3, [sp, #160] @ 0xa0
+qadd16 r3, r3, r2
+str r3, [sp, #160] @ 0xa0
+ldrd r2, r3, [sp, #164] @ 0xa4
+ldrd r0, r1, [r7, #60] @ 0x3c
+qadd16 r3, r3, r1
+qadd16 r2, r2, r0
+ldr r1, [sp, #172] @ 0xac
+strd r2, r3, [sp, #164] @ 0xa4
+ldrd r2, r3, [r7, #68] @ 0x44
+qadd16 r2, r1, r2
+ldr r1, [sp, #176] @ 0xb0
+qadd16 r3, r1, r3
+strd r2, r3, [sp, #172] @ 0xac
+ldr r2, [sp, #180] @ 0xb4
+ldr r3, [r7, #76] @ 0x4c
+qadd16 r3, r2, r3
+str r3, [sp, #180] @ 0xb4
+b.w <mixer_calcNextSampleBlock+0x99a>
+vmul.f32 s15, s14, s12
+adds r5, #4
+adds r0, #8
+vadd.f32 s13, s13, s3
+cmp r5, #128 @ 0x80
+add.w r1, r1, #8
+vmaxnm.f32 s15, s15, s7
+vminnm.f32 s15, s15, s8
+vcvt.s32.f32 s15, s15
+vmov r7, s15
+qadd r3, r3, r7
+str.w r3, [r0, #-16]
+bne.w <mixer_calcNextSampleBlock+0x11be>
+ldr r3, [pc, #100] @ (<mixer_calcNextSampleBlock+0x18d8>)
+vstr s6, [r3, #24]
+vstr s5, [r3, #28]
+b.w <mixer_calcNextSampleBlock+0xc92>
+ldr r1, [pc, #88] @ (<mixer_calcNextSampleBlock+0x18dc>)
+ldrsb r2, [r1, r5]
+ldrb r3, [r1, r5]
+cmp r2, #0
+blt.w <mixer_calcNextSampleBlock+0x2a22>
+subs r1, #13
+add r1, r5
+b.w <mixer_calcNextSampleBlock+0x552>
+movs r1, #3
+bl <lfo_reapplyValue>
+b.w <mixer_calcNextSampleBlock+0x182>
+movs r1, #2
+bl <lfo_reapplyValue>
+b.w <mixer_calcNextSampleBlock+0x174>
+movs r1, #1
+bl <lfo_reapplyValue>
+b.w <mixer_calcNextSampleBlock+0x166>
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+movs r1, #0
+bl <lfo_reapplyValue>
+b.w <mixer_calcNextSampleBlock+0x158>
+movs r1, #5
+bl <lfo_reapplyValue>
+b.w <mixer_calcNextSampleBlock+0x19e>
+movs r1, #4
+bl <lfo_reapplyValue>
+b.w <mixer_calcNextSampleBlock+0x190>
+vldr s19, [pc, #-36] @ <mixer_calcNextSampleBlock+0x18e0>
+vmov.f32 s21, s19
+b.w <mixer_calcNextSampleBlock+0x5ae>
+ldr r1, [pc, #624] @ (<mixer_calcNextSampleBlock+0x1b80>)
+mov r0, fp
+bl <__calcNextOscSampleBlock.constprop.4_veneer>
+ldrb.w r3, [fp, #34] @ 0x22
+subs r2, r3, #1
+cmp r2, #3
+bls.w <mixer_calcNextSampleBlock+0x29b0>
+ldr.w r3, [fp, #4]
+ldrsb.w r2, [fp, #33] @ 0x21
+sub.w r3, r3, r2, lsl #20
+str.w r3, [fp, #4]
+movs r3, #0
+strb.w r3, [fp, #33] @ 0x21
+ldrb.w r3, [fp, #450] @ 0x1c2
+cmp r3, #0
+bne.w <mixer_calcNextSampleBlock+0x1abe>
+ldrb.w r3, [fp, #419] @ 0x1a3
+cmp r3, #1
+bne.n <mixer_calcNextSampleBlock+0x1980>
+vmov.f32 s13, #110 @ ADDR 0.9375000
+vldr s14, [fp, #156] @ 0x9c
+vmov.f32 s15, #112 @ ADDR 1.0
+movs r3, #32
+add.w r0, fp, #348 @ 0x15c
+add.w r1, fp, #412 @ 0x19c
+vcmpe.f32 s14, s13
+ldr r2, [pc, #536] @ (<mixer_calcNextSampleBlock+0x1b80>)
+vsub.f32 s1, s15, s14
+vmrs APSR_nzcv, fpscr
+ite mi
+vdivmi.f32 s0, s15, s1
+vmovpl.f32 s0, #48 @ ADDR 16.0
+bl <voiceFold_process>
+ldrb.w r3, [fp, #419] @ 0x1a3
+ldrb.w r2, [fp, #416] @ 0x1a0
+vldr s18, [fp, #400] @ 0x190
+cbz r2, <mixer_calcNextSampleBlock+0x1992>
+vldr s15, [fp, #160] @ 0xa0
+vmul.f32 s18, s18, s15
+ldrb.w r2, [fp, #418] @ 0x1a2
+cmp r2, #0
+beq.n <mixer_calcNextSampleBlock+0x1a50>
+vldr s1, [fp, #420] @ 0x1a4
+cmp r3, #2
+vldr s0, [fp, #156] @ 0x9c
+beq.w <mixer_calcNextSampleBlock+0x1aca>
+vsub.f32 s12, s18, s1
+vldr s15, [pc, #468] @ <mixer_calcNextSampleBlock+0x1b84>
+vmov.f32 s7, #112 @ ADDR 1.0
+vldr s8, [fp, #408] @ 0x198
+vldr s9, [fp, #404] @ 0x194
+movs r2, #0
+vmul.f32 s12, s12, s15
+vldr s10, [pc, #452] @ <mixer_calcNextSampleBlock+0x1b88>
+vldr s11, [pc, #452] @ <mixer_calcNextSampleBlock+0x1b8c>
+ldr r1, [pc, #452] @ (<mixer_calcNextSampleBlock+0x1b90>)
+ldr r0, [sp, #60] @ 0x3c
+ldrsh.w r3, [r0, #2]!
+ldrsh.w r7, [r1, #2]!
+vmov s15, r3
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s0
+vcvt.s32.f32 s15, s15
+vmov r3, s15
+sxtah r3, r7, r3
+ssat r3, #16, r3
+vmov s15, r2
+sxth r3, r3
+vmov.f32 s14, s1
+adds r2, #1
+vcvt.f32.s32 s13, s15
+vmov s15, r3
+cmp r2, #32
+vcvt.f32.s32 s15, s15
+vfma.f32 s14, s12, s13
+vmov.f32 s13, s7
+vmul.f32 s15, s15, s10
+vmul.f32 s15, s15, s14
+vabs.f32 s14, s15
+vmul.f32 s15, s15, s8
+vfma.f32 s13, s9, s14
+vdiv.f32 s14, s15, s13
+vmul.f32 s15, s14, s11
+vcvt.s32.f32 s15, s15
+vmov r3, s15
+strh r3, [r0, #0]
+bne.n <mixer_calcNextSampleBlock+0x19ce>
+movs r3, #0
+ldr r0, [sp, #32]
+vstr s18, [fp, #420] @ 0x1a4
+strb.w r3, [fp, #418] @ 0x1a2
+bl <mixer_probeAdd.lto_priv.0>
+b.w <mixer_calcNextSampleBlock+0x4c8>
+vmov.f32 s1, s18
+b.n <mixer_calcNextSampleBlock+0x199e>
+ldr r0, [pc, #316] @ (<mixer_calcNextSampleBlock+0x1b94>)
+ldr.w r0, [r0, #2056] @ 0x808
+sxth r0, r0
+vmov s15, r0
+strh.w r0, [fp, #72] @ 0x48
+mov r0, r1
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s0
+vcvt.s32.f32 s15, s15
+vmov lr, s15
+strh.w lr, [r2, #2]!
+cmp ip, r2
+beq.w <mixer_calcNextSampleBlock+0x14ac>
+add r1, r7
+b.n <mixer_calcNextSampleBlock+0x15ea>
+ldr r0, [pc, #268] @ (<mixer_calcNextSampleBlock+0x1b94>)
+ldr.w r0, [r0, #2056] @ 0x808
+sxth r0, r0
+vmov s15, r0
+strh.w r0, [fp, #72] @ 0x48
+mov r0, r1
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s0
+vcvt.s32.f32 s15, s15
+vmov lr, s15
+strh.w lr, [r2, #2]!
+cmp ip, r2
+beq.w <mixer_calcNextSampleBlock+0x13a4>
+add r1, r7
+b.n <mixer_calcNextSampleBlock+0x12f8>
+movs r3, #0
+mov r2, r3
+b.w <mixer_calcNextSampleBlock+0x9d4>
+ldr r1, [pc, #192] @ (<mixer_calcNextSampleBlock+0x1b80>)
+add.w r0, fp, #424 @ 0x1a8
+bl <oscSection_renderOldCarrier.constprop.0>
+b.n <mixer_calcNextSampleBlock+0x1942>
+vmov.f32 s2, s18
+vldr s3, [fp, #364] @ 0x16c
+ldrb.w r3, [fp, #360] @ 0x168
+add r1, sp, #120 @ 0x78
+ldr r2, [pc, #164] @ (<mixer_calcNextSampleBlock+0x1b80>)
+add.w r0, fp, #452 @ 0x1c4
+bl <voiceSpace_processMix>
+b.n <mixer_calcNextSampleBlock+0x1a3c>
+ldr r3, [sp, #48] @ 0x30
+vmov.f32 s8, #112 @ ADDR 1.0
+vldr s14, [pc, #172] @ <mixer_calcNextSampleBlock+0x1b98>
+adds r3, #8
+vldr s10, [pc, #168] @ <mixer_calcNextSampleBlock+0x1b9c>
+vldr s11, [pc, #168] @ <mixer_calcNextSampleBlock+0x1ba0>
+vmov.f32 s12, s9
+vldmia r4!, {s15}
+ldr.w r2, [r3, #-8]
+adds r3, #8
+cmp r4, r5
+vfma.f32 s12, s13, s14
+vadd.f32 s14, s14, s8
+vmul.f32 s15, s15, s12
+vmaxnm.f32 s15, s15, s10
+vminnm.f32 s15, s15, s11
+vcvt.s32.f32 s15, s15
+vmov r1, s15
+qadd r2, r2, r1
+str.w r2, [r3, #-16]
+bne.n <mixer_calcNextSampleBlock+0x1af8>
+b.w <mixer_calcNextSampleBlock+0x1228>
+movs r1, #1
+mov r0, fp
+bl <osc_typedPositionApply>
+b.w <mixer_calcNextSampleBlock+0x9e2>
+ldrd r7, r0, [fp, #148] @ 0x94
+ldr r2, [pc, #96] @ (<mixer_calcNextSampleBlock+0x1ba4>)
+adds r1, r7, r0
+add.w ip, r2, #64 @ 0x40
+mov r3, r1
+cmp r0, r3
+str.w r3, [fp, #152] @ 0x98
+add r3, r7
+bhi.w <mixer_calcNextSampleBlock+0x2796>
+ldrsh.w r0, [fp, #144] @ 0x90
+vmov s15, r0
+mov r0, r1
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s0
+vcvt.s32.f32 s15, s15
+vmov lr, s15
+strh.w lr, [r2, #2]!
+cmp r2, ip
+beq.n <mixer_calcNextSampleBlock+0x1c22>
+add r1, r7
+b.n <mixer_calcNextSampleBlock+0x1b4c>
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+ldr.w r0, [fp, #152] @ 0x98
+ldrb.w r3, [fp, #161] @ 0xa1
+ldr r7, [pc, #848] @ (<mixer_calcNextSampleBlock+0x1f04>)
+ldr r1, [pc, #852] @ (<mixer_calcNextSampleBlock+0x1f08>)
+add.w r7, r7, r3, lsl #11
+vldr s12, [pc, #848] @ <mixer_calcNextSampleBlock+0x1f0c>
+ldr.w ip, [fp, #148] @ 0x94
+mov r3, r0
+add.w lr, r1, #64 @ 0x40
+str r0, [sp, #60] @ 0x3c
+lsrs r0, r3, #22
+ubfx r2, r3, #0, #22
+add r3, ip
+vmov s13, r2
+adds r2, r0, #1
+ldrsh.w r0, [r7, r0, lsl #1]
+ubfx r2, r2, #0, #10
+vcvt.f32.s32 s13, s13
+vmov s15, r0
+ldrsh.w r2, [r7, r2, lsl #1]
+vmul.f32 s13, s13, s12
+subs r2, r2, r0
+vcvt.f32.s32 s15, s15
+vmov s14, r2
+vcvt.f32.s32 s14, s14
+vfma.f32 s15, s13, s14
+vrintz.f32 s15, s15
+vmul.f32 s15, s0, s15
+vcvt.s32.f32 s15, s15
+vmov r2, s15
+strh.w r2, [r1, #2]!
+cmp lr, r1
+bne.n <mixer_calcNextSampleBlock+0x1bc8>
+ldr r0, [sp, #60] @ 0x3c
+add.w r0, r0, ip, lsl #5
+str.w r0, [fp, #152] @ 0x98
+ldr r7, [pc, #748] @ (<mixer_calcNextSampleBlock+0x1f10>)
+ldrd r0, r1, [r7, #272] @ 0x110
+ldrd r2, r3, [r7, #208] @ 0xd0
+qadd16 r2, r2, r0
+qadd16 r3, r3, r1
+ldr.w r1, [r7, #216] @ 0xd8
+strd r2, r3, [r7, #208] @ 0xd0
+ldrd r2, r3, [r7, #280] @ 0x118
+qadd16 r2, r1, r2
+ldr.w r1, [r7, #220] @ 0xdc
+qadd16 r3, r1, r3
+ldr.w r1, [r7, #224] @ 0xe0
+strd r2, r3, [r7, #216] @ 0xd8
+ldrd r2, r3, [r7, #288] @ 0x120
+qadd16 r2, r1, r2
+ldr.w r1, [r7, #228] @ 0xe4
+qadd16 r3, r1, r3
+ldr.w r1, [r7, #232] @ 0xe8
+strd r2, r3, [r7, #224] @ 0xe0
+ldrd r3, r2, [r7, #296] @ 0x128
+qadd16 r3, r1, r3
+ldr.w r1, [r7, #236] @ 0xec
+qadd16 r2, r1, r2
+ldr.w r1, [r7, #240] @ 0xf0
+strd r3, r2, [r7, #232] @ 0xe8
+ldrd r2, r3, [r7, #304] @ 0x130
+qadd16 r2, r1, r2
+ldr.w r1, [r7, #244] @ 0xf4
+qadd16 r3, r1, r3
+strd r2, r3, [r7, #240] @ 0xf0
+ldr.w r2, [r7, #312] @ 0x138
+ldr.w r3, [r7, #248] @ 0xf8
+qadd16 r3, r3, r2
+str.w r3, [r7, #248] @ 0xf8
+ldrb.w ip, [fp, #34] @ 0x22
+add.w ip, ip, #4294967295 @ ADDR
+cmp.w ip, #3
+ldrd r2, r3, [r7, #252] @ 0xfc
+ldrd r0, r1, [r7, #316] @ 0x13c
+qadd16 r3, r3, r1
+qadd16 r2, r2, r0
+ldr.w r1, [r7, #260] @ 0x104
+strd r2, r3, [r7, #252] @ 0xfc
+ldrd r3, r2, [r7, #324] @ 0x144
+qadd16 r3, r1, r3
+ldr.w r1, [r7, #264] @ 0x108
+qadd16 r2, r1, r2
+strd r3, r2, [r7, #260] @ 0x104
+ldr.w r2, [r7, #268] @ 0x10c
+ldr.w r3, [r7, #332] @ 0x14c
+qadd16 r3, r2, r3
+str.w r3, [r7, #268] @ 0x10c
+bls.w <mixer_calcNextSampleBlock+0x28e6>
+ldrb.w r3, [fp, #18]
+ldrb.w r2, [fp, #19]
+and.w r3, r3, #127 @ 0x7f
+subs r3, r3, r2
+adds r3, #64 @ 0x40
+and.w r3, r3, #127 @ 0x7f
+subs r3, #64 @ 0x40
+add r2, r3
+and.w r2, r2, #127 @ 0x7f
+strb.w r2, [fp, #19]
+ldrb.w r2, [fp, #16]
+cmp r2, #3
+bhi.w <mixer_calcNextSampleBlock+0x27ce>
+sxtb r2, r3
+lsls r3, r3, #20
+strb.w r2, [fp, #33] @ 0x21
+ldr.w r2, [fp, #4]
+add r2, r3
+str.w r2, [fp, #4]
+ldrb.w r3, [fp, #34] @ 0x22
+subs r3, #1
+cmp r3, #3
+bhi.w <mixer_calcNextSampleBlock+0x2548>
+ldrb.w r3, [fp, #51] @ 0x33
+subs r3, #1
+cmp r3, #3
+bhi.w <mixer_calcNextSampleBlock+0x2b40>
+tbh [pc, r3, lsl #1]
+.word ADDR
+.word ADDR
+ldr.w r0, [fp, #152] @ 0x98
+ldrb.w r3, [fp, #161] @ 0xa1
+ldr r7, [pc, #436] @ (<mixer_calcNextSampleBlock+0x1f14>)
+ldr r1, [pc, #424] @ (<mixer_calcNextSampleBlock+0x1f08>)
+add.w r7, r7, r3, lsl #11
+vldr s12, [pc, #420] @ <mixer_calcNextSampleBlock+0x1f0c>
+ldr.w ip, [fp, #148] @ 0x94
+mov r3, r0
+add.w lr, r1, #64 @ 0x40
+str r0, [sp, #60] @ 0x3c
+lsrs r0, r3, #22
+ubfx r2, r3, #0, #22
+add r3, ip
+vmov s13, r2
+adds r2, r0, #1
+ldrsh.w r0, [r7, r0, lsl #1]
+ubfx r2, r2, #0, #10
+vcvt.f32.s32 s13, s13
+vmov s15, r0
+ldrsh.w r2, [r7, r2, lsl #1]
+vmul.f32 s13, s13, s12
+subs r2, r2, r0
+vcvt.f32.s32 s15, s15
+vmov s14, r2
+vcvt.f32.s32 s14, s14
+vfma.f32 s15, s13, s14
+vrintz.f32 s15, s15
+vmul.f32 s15, s0, s15
+vcvt.s32.f32 s15, s15
+vmov r2, s15
+strh.w r2, [r1, #2]!
+cmp lr, r1
+bne.n <mixer_calcNextSampleBlock+0x1d74>
+b.n <mixer_calcNextSampleBlock+0x1c18>
+ldr.w r7, [fp, #152] @ 0x98
+ldr r1, [pc, #316] @ (<mixer_calcNextSampleBlock+0x1f08>)
+vldr s12, [pc, #316] @ <mixer_calcNextSampleBlock+0x1f0c>
+mov r2, r7
+ldr.w ip, [fp, #148] @ 0x94
+add.w lr, r1, #64 @ 0x40
+ldr r3, [pc, #316] @ (<mixer_calcNextSampleBlock+0x1f18>)
+str r7, [sp, #60] @ 0x3c
+str r4, [sp, #76] @ 0x4c
+lsrs r0, r2, #22
+ubfx r4, r2, #0, #22
+add r2, ip
+adds r7, r0, #1
+vmov s13, r4
+ldrsh.w r4, [r3, r0, lsl #1]
+ldrsh.w r0, [r3, r7, lsl #1]
+vcvt.f32.s32 s13, s13
+vmov s15, r4
+subs r0, r0, r4
+vmul.f32 s13, s13, s12
+vmov s14, r0
+vcvt.f32.s32 s15, s15
+vcvt.f32.s32 s14, s14
+vfma.f32 s15, s13, s14
+vrintz.f32 s15, s15
+vmul.f32 s15, s0, s15
+vcvt.s32.f32 s15, s15
+vmov r0, s15
+strh.w r0, [r1, #2]!
+cmp lr, r1
+bne.n <mixer_calcNextSampleBlock+0x1de0>
+ldr r7, [sp, #60] @ 0x3c
+ldr r4, [sp, #76] @ 0x4c
+add.w r7, r7, ip, lsl #5
+str.w r7, [fp, #152] @ 0x98
+b.n <mixer_calcNextSampleBlock+0x1c22>
+ldrd r7, r0, [fp, #148] @ 0x94
+ldr r2, [pc, #220] @ (<mixer_calcNextSampleBlock+0x1f1c>)
+adds r1, r7, r0
+add.w ip, r2, #64 @ 0x40
+mov r3, r1
+b.n <mixer_calcNextSampleBlock+0x1e70>
+ldrsh.w r0, [fp, #144] @ 0x90
+vmov s15, r0
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s0
+mov r0, r1
+vcvt.s32.f32 s15, s15
+vmov lr, s15
+strh.w lr, [r2, #2]!
+cmp r2, ip
+beq.w <mixer_calcNextSampleBlock+0x1fa2>
+add r1, r7
+cmp r3, r0
+str.w r3, [fp, #152] @ 0x98
+add r3, r7
+bcs.n <mixer_calcNextSampleBlock+0x1e4a>
+ldr r0, [pc, #164] @ (<mixer_calcNextSampleBlock+0x1f20>)
+ldr.w r0, [r0, #2056] @ 0x808
+sxth r0, r0
+vmov s15, r0
+strh.w r0, [fp, #144] @ 0x90
+vcvt.f32.s32 s15, s15
+b.n <mixer_calcNextSampleBlock+0x1e56>
+ldr.w r0, [fp, #152] @ 0x98
+ldrb.w r3, [fp, #161] @ 0xa1
+ldr r7, [pc, #136] @ (<mixer_calcNextSampleBlock+0x1f24>)
+ldr r1, [pc, #108] @ (<mixer_calcNextSampleBlock+0x1f08>)
+add.w r7, r7, r3, lsl #11
+vldr s12, [pc, #104] @ <mixer_calcNextSampleBlock+0x1f0c>
+ldr.w ip, [fp, #148] @ 0x94
+mov r3, r0
+add.w lr, r1, #64 @ 0x40
+str r0, [sp, #60] @ 0x3c
+lsrs r0, r3, #22
+ubfx r2, r3, #0, #22
+add r3, ip
+vmov s13, r2
+adds r2, r0, #1
+ldrsh.w r0, [r7, r0, lsl #1]
+ubfx r2, r2, #0, #10
+vcvt.f32.s32 s13, s13
+vmov s15, r0
+ldrsh.w r2, [r7, r2, lsl #1]
+vmul.f32 s13, s13, s12
+subs r2, r2, r0
+vcvt.f32.s32 s15, s15
+vmov s14, r2
+vcvt.f32.s32 s14, s14
+vfma.f32 s15, s13, s14
+vrintz.f32 s15, s15
+vmul.f32 s15, s0, s15
+vcvt.s32.f32 s15, s15
+vmov r2, s15
+strh.w r2, [r1, #2]!
+cmp lr, r1
+bne.n <mixer_calcNextSampleBlock+0x1eb0>
+b.n <mixer_calcNextSampleBlock+0x1c18>
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+ldr.w r0, [fp, #152] @ 0x98
+ldrb.w r3, [fp, #161] @ 0xa1
+ldr r7, [pc, #820] @ (<mixer_calcNextSampleBlock+0x2268>)
+ldr r1, [pc, #824] @ (<mixer_calcNextSampleBlock+0x226c>)
+add.w r7, r7, r3, lsl #11
+vldr s12, [pc, #820] @ <mixer_calcNextSampleBlock+0x2270>
+ldr.w ip, [fp, #148] @ 0x94
+mov r3, r0
+add.w lr, r1, #64 @ 0x40
+str r0, [sp, #60] @ 0x3c
+lsrs r0, r3, #22
+ubfx r2, r3, #0, #22
+add r3, ip
+vmov s13, r2
+adds r2, r0, #1
+ldrsh.w r0, [r7, r0, lsl #1]
+ubfx r2, r2, #0, #10
+vcvt.f32.s32 s13, s13
+vmov s15, r0
+ldrsh.w r2, [r7, r2, lsl #1]
+vmul.f32 s13, s13, s12
+subs r2, r2, r0
+vcvt.f32.s32 s15, s15
+vmov s14, r2
+vcvt.f32.s32 s14, s14
+vfma.f32 s15, s13, s14
+vrintz.f32 s15, s15
+vmul.f32 s15, s0, s15
+vcvt.s32.f32 s15, s15
+vmov r2, s15
+strh.w r2, [r1, #2]!
+cmp lr, r1
+bne.n <mixer_calcNextSampleBlock+0x1f48>
+ldr r0, [sp, #60] @ 0x3c
+add.w r0, r0, ip, lsl #5
+str.w r0, [fp, #152] @ 0x98
+ldr r7, [pc, #720] @ (<mixer_calcNextSampleBlock+0x2274>)
+ldrd r0, r1, [r7, #144] @ 0x90
+ldrd r2, r3, [r7, #80] @ 0x50
+qadd16 r2, r2, r0
+qadd16 r3, r3, r1
+ldr r1, [r7, #88] @ 0x58
+strd r2, r3, [r7, #80] @ 0x50
+ldrd r2, r3, [r7, #152] @ 0x98
+qadd16 r2, r1, r2
+ldr r1, [r7, #92] @ 0x5c
+qadd16 r3, r1, r3
+ldr r1, [r7, #96] @ 0x60
+strd r2, r3, [r7, #88] @ 0x58
+ldrd r2, r3, [r7, #160] @ 0xa0
+qadd16 r2, r1, r2
+ldr r1, [r7, #100] @ 0x64
+qadd16 r3, r1, r3
+ldr r1, [r7, #104] @ 0x68
+strd r2, r3, [r7, #96] @ 0x60
+ldrd r3, r2, [r7, #168] @ 0xa8
+qadd16 r3, r1, r3
+ldr r1, [r7, #108] @ 0x6c
+qadd16 r2, r1, r2
+ldr r1, [r7, #112] @ 0x70
+strd r3, r2, [r7, #104] @ 0x68
+ldrd r2, r3, [r7, #176] @ 0xb0
+qadd16 r2, r1, r2
+ldr r1, [r7, #116] @ 0x74
+qadd16 r3, r1, r3
+strd r2, r3, [r7, #112] @ 0x70
+ldr.w r2, [r7, #184] @ 0xb8
+ldr r3, [r7, #120] @ 0x78
+qadd16 r3, r3, r2
+str r3, [r7, #120] @ 0x78
+ldrb.w ip, [fp, #34] @ 0x22
+add.w ip, ip, #4294967295 @ ADDR
+cmp.w ip, #3
+ldrd r2, r3, [r7, #124] @ 0x7c
+ldrd r0, r1, [r7, #188] @ 0xbc
+qadd16 r3, r3, r1
+qadd16 r2, r2, r0
+ldr.w r1, [r7, #132] @ 0x84
+strd r2, r3, [r7, #124] @ 0x7c
+ldrd r3, r2, [r7, #196] @ 0xc4
+qadd16 r3, r1, r3
+ldr.w r1, [r7, #136] @ 0x88
+qadd16 r2, r1, r2
+strd r3, r2, [r7, #132] @ 0x84
+ldr.w r2, [r7, #140] @ 0x8c
+ldr.w r3, [r7, #204] @ 0xcc
+qadd16 r3, r2, r3
+str.w r3, [r7, #140] @ 0x8c
+bls.w <mixer_calcNextSampleBlock+0x28da>
+ldrb.w r3, [fp, #18]
+ldrb.w r2, [fp, #19]
+and.w r3, r3, #127 @ 0x7f
+subs r3, r3, r2
+adds r3, #64 @ 0x40
+and.w r3, r3, #127 @ 0x7f
+subs r3, #64 @ 0x40
+add r2, r3
+and.w r2, r2, #127 @ 0x7f
+strb.w r2, [fp, #19]
+ldrb.w r2, [fp, #16]
+cmp r2, #3
+bhi.w <mixer_calcNextSampleBlock+0x27c8>
+sxtb r2, r3
+lsls r3, r3, #20
+strb.w r2, [fp, #33] @ 0x21
+ldr.w r2, [fp, #4]
+add r2, r3
+str.w r2, [fp, #4]
+ldrb.w r3, [fp, #34] @ 0x22
+subs r3, #1
+cmp r3, #3
+bhi.w <mixer_calcNextSampleBlock+0x268a>
+ldrb.w r3, [fp, #51] @ 0x33
+subs r3, #1
+cmp r3, #3
+bhi.w <mixer_calcNextSampleBlock+0x2b32>
+tbh [pc, r3, lsl #1]
+.word ADDR
+.word ADDR
+ldr.w r0, [fp, #152] @ 0x98
+ldrb.w r3, [fp, #161] @ 0xa1
+ldr r7, [pc, #428] @ (<mixer_calcNextSampleBlock+0x2278>)
+ldr r1, [pc, #416] @ (<mixer_calcNextSampleBlock+0x226c>)
+add.w r7, r7, r3, lsl #11
+vldr s12, [pc, #412] @ <mixer_calcNextSampleBlock+0x2270>
+ldr.w ip, [fp, #148] @ 0x94
+mov r3, r0
+add.w lr, r1, #64 @ 0x40
+str r0, [sp, #60] @ 0x3c
+lsrs r0, r3, #22
+ubfx r2, r3, #0, #22
+add r3, ip
+vmov s13, r2
+adds r2, r0, #1
+ldrsh.w r0, [r7, r0, lsl #1]
+ubfx r2, r2, #0, #10
+vcvt.f32.s32 s13, s13
+vmov s15, r0
+ldrsh.w r2, [r7, r2, lsl #1]
+vmul.f32 s13, s13, s12
+subs r2, r2, r0
+vcvt.f32.s32 s15, s15
+vmov s14, r2
+vcvt.f32.s32 s14, s14
+vfma.f32 s15, s13, s14
+vrintz.f32 s15, s15
+vmul.f32 s15, s0, s15
+vcvt.s32.f32 s15, s15
+vmov r2, s15
+strh.w r2, [r1, #2]!
+cmp r1, lr
+bne.n <mixer_calcNextSampleBlock+0x20e0>
+b.n <mixer_calcNextSampleBlock+0x1f98>
+ldr.w r0, [fp, #152] @ 0x98
+ldrb.w r3, [fp, #161] @ 0xa1
+ldr r7, [pc, #320] @ (<mixer_calcNextSampleBlock+0x227c>)
+ldr r1, [pc, #300] @ (<mixer_calcNextSampleBlock+0x226c>)
+add.w r7, r7, r3, lsl #11
+vldr s12, [pc, #300] @ <mixer_calcNextSampleBlock+0x2270>
+ldr.w ip, [fp, #148] @ 0x94
+mov r3, r0
+add.w lr, r1, #64 @ 0x40
+str r0, [sp, #60] @ 0x3c
+lsrs r0, r3, #22
+ubfx r2, r3, #0, #22
+add r3, ip
+vmov s13, r2
+adds r2, r0, #1
+ldrsh.w r0, [r7, r0, lsl #1]
+ubfx r2, r2, #0, #10
+vcvt.f32.s32 s13, s13
+vmov s15, r0
+ldrsh.w r2, [r7, r2, lsl #1]
+vmul.f32 s13, s13, s12
+subs r2, r2, r0
+vcvt.f32.s32 s15, s15
+vmov s14, r2
+vcvt.f32.s32 s14, s14
+vfma.f32 s15, s13, s14
+vrintz.f32 s15, s15
+vmul.f32 s15, s0, s15
+vcvt.s32.f32 s15, s15
+vmov r2, s15
+strh.w r2, [r1, #2]!
+cmp r1, lr
+bne.n <mixer_calcNextSampleBlock+0x2152>
+b.n <mixer_calcNextSampleBlock+0x1f98>
+ldr.w r7, [fp, #152] @ 0x98
+ldr r1, [pc, #192] @ (<mixer_calcNextSampleBlock+0x226c>)
+vldr s12, [pc, #196] @ <mixer_calcNextSampleBlock+0x2270>
+mov r2, r7
+ldr.w ip, [fp, #148] @ 0x94
+add.w lr, r1, #64 @ 0x40
+ldr r3, [pc, #196] @ (<mixer_calcNextSampleBlock+0x2280>)
+str r7, [sp, #60] @ 0x3c
+str r4, [sp, #76] @ 0x4c
+lsrs r0, r2, #22
+ubfx r4, r2, #0, #22
+add r2, ip
+adds r7, r0, #1
+vmov s13, r4
+ldrsh.w r4, [r3, r0, lsl #1]
+ldrsh.w r0, [r3, r7, lsl #1]
+vcvt.f32.s32 s13, s13
+vmov s15, r4
+subs r0, r0, r4
+vmul.f32 s13, s13, s12
+vmov s14, r0
+vcvt.f32.s32 s15, s15
+vcvt.f32.s32 s14, s14
+vfma.f32 s15, s13, s14
+vrintz.f32 s15, s15
+vmul.f32 s15, s0, s15
+vcvt.s32.f32 s15, s15
+vmov r0, s15
+strh.w r0, [r1, #2]!
+cmp r1, lr
+bne.n <mixer_calcNextSampleBlock+0x21be>
+ldr r7, [sp, #60] @ 0x3c
+ldr r4, [sp, #76] @ 0x4c
+add.w r7, r7, ip, lsl #5
+str.w r7, [fp, #152] @ 0x98
+b.n <mixer_calcNextSampleBlock+0x1fa2>
+ldrb r3, [r0, #10]
+cmp r3, #0
+beq.w <mixer_calcNextSampleBlock+0x2adc>
+cmp r3, #32
+bne.w <mixer_calcNextSampleBlock+0xeac>
+movs r3, #0
+strb r3, [r0, #10]
+b.w <mixer_calcNextSampleBlock+0xeac>
+movs r2, #32
+ldr r1, [pc, #80] @ (<mixer_calcNextSampleBlock+0x2284>)
+mov r0, fp
+bl <__osc_wtbBlendBlock.lto_priv.0_veneer>
+b.w <mixer_calcNextSampleBlock+0x1916>
+movs r2, #32
+ldr r1, [pc, #68] @ (<mixer_calcNextSampleBlock+0x2284>)
+mov r0, fp
+bl <__osc_slpPlainBlock.lto_priv.0_veneer>
+b.w <mixer_calcNextSampleBlock+0x1916>
+movs r2, #32
+ldr r1, [pc, #52] @ (<mixer_calcNextSampleBlock+0x2284>)
+mov r0, fp
+bl <__osc_smpPlainBlock.lto_priv.0_veneer>
+b.w <mixer_calcNextSampleBlock+0x1916>
+movs r2, #32
+ldr r1, [pc, #40] @ (<mixer_calcNextSampleBlock+0x2284>)
+mov r0, fp
+bl <osc_pwmRenderPlain.lto_priv.0>
+b.w <mixer_calcNextSampleBlock+0x1916>
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+vmov.f32 s0, #112 @ ADDR 1.0
+movs r3, #32
+add r2, sp, #120 @ 0x78
+ldr r1, [pc, #832] @ (<mixer_calcNextSampleBlock+0x25d4>)
+mov r0, fp
+bl <__osc_wtbFmBlendBlock_veneer>
+ldrb.w r3, [fp, #34] @ 0x22
+subs r2, r3, #1
+cmp r2, #3
+bls.w <mixer_calcNextSampleBlock+0x29d0>
+ldr.w r3, [fp, #4]
+ldrsb.w r2, [fp, #33] @ 0x21
+sub.w r3, r3, r2, lsl #20
+str.w r3, [fp, #4]
+movs r3, #0
+strb.w r3, [fp, #33] @ 0x21
+ldrb.w r3, [fp, #502] @ 0x1f6
+cmp r3, #0
+bne.w <mixer_calcNextSampleBlock+0x2826>
+ldrb.w r3, [fp, #471] @ 0x1d7
+cmp r3, #1
+beq.w <mixer_calcNextSampleBlock+0x2a08>
+ldrb.w r1, [fp, #276] @ 0x114
+add.w r0, fp, #240 @ 0xf0
+cmp r1, #1
+beq.w <mixer_calcNextSampleBlock+0x281e>
+add r2, sp, #120 @ 0x78
+bl <SVF_calcBlockZDF.constprop.0>
+ldrb.w r7, [fp, #471] @ 0x1d7
+cmp r7, #0
+beq.w <mixer_calcNextSampleBlock+0x2804>
+ldrb.w r3, [fp, #468] @ 0x1d4
+vldr s0, [fp, #464] @ 0x1d0
+cbz r3, <mixer_calcNextSampleBlock+0x22fe>
+vldr s15, [fp, #232] @ 0xe8
+vmul.f32 s0, s0, s15
+ldrb.w r3, [fp, #470] @ 0x1d6
+cmp r3, #0
+beq.w <mixer_calcNextSampleBlock+0x2790>
+vmov.f32 s18, s0
+vldr s0, [fp, #472] @ 0x1d8
+cmp r7, #2
+beq.w <mixer_calcNextSampleBlock+0x2942>
+vsub.f32 s9, s18, s0
+vldr s15, [pc, #700] @ <mixer_calcNextSampleBlock+0x25d8>
+cmp r7, #1
+vmov.f32 s10, #112 @ ADDR 1.0
+vldr s8, [fp, #432] @ 0x1b0
+vmul.f32 s9, s9, s15
+vldr s7, [fp, #428] @ 0x1ac
+vldr s11, [pc, #680] @ <mixer_calcNextSampleBlock+0x25dc>
+vldr s12, [pc, #680] @ <mixer_calcNextSampleBlock+0x25e0>
+beq.w <mixer_calcNextSampleBlock+0x2886>
+add.w r1, sp, #118 @ 0x76
+ldr r0, [pc, #672] @ (<mixer_calcNextSampleBlock+0x25e4>)
+movs r2, #0
+ldrsh.w r3, [r1, #2]!
+ldrsh.w r7, [r0, #2]!
+add r3, r7
+ssat r3, #16, r3
+vmov s15, r2
+sxth r3, r3
+vmov.f32 s14, s0
+adds r2, #1
+vcvt.f32.s32 s13, s15
+vmov s15, r3
+cmp r2, #32
+vcvt.f32.s32 s15, s15
+vfma.f32 s14, s13, s9
+vmov.f32 s13, s10
+vmul.f32 s15, s15, s11
+vmul.f32 s15, s15, s14
+vabs.f32 s14, s15
+vmul.f32 s15, s15, s8
+vfma.f32 s13, s14, s7
+vdiv.f32 s14, s15, s13
+vmul.f32 s15, s14, s12
+vcvt.s32.f32 s15, s15
+vmov r3, s15
+strh r3, [r1, #0]
+bne.n <mixer_calcNextSampleBlock+0x2344>
+movs r3, #0
+ldr r0, [sp, #32]
+vstr s18, [fp, #472] @ 0x1d8
+strb.w r3, [fp, #470] @ 0x1d6
+bl <mixer_probeAdd.lto_priv.0>
+b.w <mixer_calcNextSampleBlock+0x4c8>
+vmov.f32 s0, #112 @ ADDR 1.0
+movs r3, #32
+add r2, sp, #120 @ 0x78
+ldr r1, [pc, #536] @ (<mixer_calcNextSampleBlock+0x25d4>)
+mov r0, fp
+bl <osc_pwmRenderFm>
+b.n <mixer_calcNextSampleBlock+0x2298>
+vmov.f32 s0, #112 @ ADDR 1.0
+movs r3, #32
+add r2, sp, #120 @ 0x78
+ldr r1, [pc, #520] @ (<mixer_calcNextSampleBlock+0x25d4>)
+mov r0, fp
+bl <__osc_slpFmBlock_veneer>
+b.n <mixer_calcNextSampleBlock+0x2298>
+vmov.f32 s0, #112 @ ADDR 1.0
+movs r3, #32
+add r2, sp, #120 @ 0x78
+ldr r1, [pc, #500] @ (<mixer_calcNextSampleBlock+0x25d4>)
+mov r0, fp
+bl <__osc_smpFmBlock_veneer>
+b.n <mixer_calcNextSampleBlock+0x2298>
+vmov.f32 s0, #96 @ ADDR 0.5
+movs r3, #32
+add r2, sp, #120 @ 0x78
+ldr r1, [pc, #504] @ (<mixer_calcNextSampleBlock+0x25e8>)
+mov r0, fp
+bl <__osc_wtbFmBlendBlock_veneer>
+ldrb.w r3, [fp, #34] @ 0x22
+subs r2, r3, #1
+cmp r2, #3
+bls.w <mixer_calcNextSampleBlock+0x28f2>
+ldr.w r3, [fp, #4]
+ldrsb.w r2, [fp, #33] @ 0x21
+sub.w r3, r3, r2, lsl #20
+str.w r3, [fp, #4]
+movs r3, #0
+strb.w r3, [fp, #33] @ 0x21
+ldrb.w r3, [fp, #518] @ 0x206
+cmp r3, #0
+bne.w <mixer_calcNextSampleBlock+0x27d6>
+ldrb.w r3, [fp, #484] @ 0x1e4
+cmp r3, #1
+beq.w <mixer_calcNextSampleBlock+0x2910>
+ldrb.w r1, [fp, #276] @ 0x114
+add.w r0, fp, #240 @ 0xf0
+cmp r1, #1
+beq.w <mixer_calcNextSampleBlock+0x27fc>
+add r2, sp, #120 @ 0x78
+bl <SVF_calcBlockZDF.constprop.0>
+ldrb.w r7, [fp, #484] @ 0x1e4
+cmp r7, #0
+beq.w <mixer_calcNextSampleBlock+0x27e2>
+ldrb.w r3, [fp, #480] @ 0x1e0
+vldr s0, [fp, #348] @ 0x15c
+cbz r3, <mixer_calcNextSampleBlock+0x245c>
+vldr s15, [fp, #232] @ 0xe8
+vmul.f32 s0, s0, s15
+ldrb.w r3, [fp, #483] @ 0x1e3
+cmp r3, #0
+beq.n <mixer_calcNextSampleBlock+0x2542>
+vmov.f32 s18, s0
+vldr s0, [fp, #488] @ 0x1e8
+cmp r7, #2
+beq.w <mixer_calcNextSampleBlock+0x292a>
+vsub.f32 s9, s18, s0
+vldr s15, [pc, #352] @ <mixer_calcNextSampleBlock+0x25d8>
+cmp r7, #1
+vmov.f32 s10, #112 @ ADDR 1.0
+vldr s8, [fp, #316] @ 0x13c
+vmul.f32 s9, s9, s15
+vldr s7, [fp, #312] @ 0x138
+vldr s11, [pc, #332] @ <mixer_calcNextSampleBlock+0x25dc>
+vldr s12, [pc, #332] @ <mixer_calcNextSampleBlock+0x25e0>
+beq.w <mixer_calcNextSampleBlock+0x2832>
+add.w r1, sp, #118 @ 0x76
+ldr r0, [pc, #332] @ (<mixer_calcNextSampleBlock+0x25ec>)
+movs r2, #0
+ldrsh.w r3, [r1, #2]!
+ldrsh.w r7, [r0, #2]!
+add r3, r7
+ssat r3, #16, r3
+vmov s15, r2
+sxth r3, r3
+vmov.f32 s14, s0
+adds r2, #1
+vcvt.f32.s32 s13, s15
+vmov s15, r3
+cmp r2, #32
+vcvt.f32.s32 s15, s15
+vfma.f32 s14, s13, s9
+vmov.f32 s13, s10
+vmul.f32 s15, s15, s11
+vmul.f32 s15, s15, s14
+vabs.f32 s14, s15
+vmul.f32 s15, s15, s8
+vfma.f32 s13, s14, s7
+vdiv.f32 s14, s15, s13
+vmul.f32 s15, s14, s12
+vcvt.s32.f32 s15, s15
+vmov r3, s15
+strh r3, [r1, #0]
+bne.n <mixer_calcNextSampleBlock+0x24a0>
+movs r3, #0
+ldr r0, [sp, #32]
+vstr s18, [fp, #488] @ 0x1e8
+strb.w r3, [fp, #483] @ 0x1e3
+bl <mixer_probeAdd.lto_priv.0>
+b.w <mixer_calcNextSampleBlock+0x4c8>
+vmov.f32 s0, #96 @ ADDR 0.5
+movs r3, #32
+add r2, sp, #120 @ 0x78
+ldr r1, [pc, #208] @ (<mixer_calcNextSampleBlock+0x25e8>)
+mov r0, fp
+bl <osc_pwmRenderFm>
+b.n <mixer_calcNextSampleBlock+0x23f6>
+vmov.f32 s0, #96 @ ADDR 0.5
+movs r3, #32
+add r2, sp, #120 @ 0x78
+ldr r1, [pc, #192] @ (<mixer_calcNextSampleBlock+0x25e8>)
+mov r0, fp
+bl <__osc_slpFmBlock_veneer>
+b.n <mixer_calcNextSampleBlock+0x23f6>
+vmov.f32 s0, #96 @ ADDR 0.5
+movs r3, #32
+add r2, sp, #120 @ 0x78
+ldr r1, [pc, #172] @ (<mixer_calcNextSampleBlock+0x25e8>)
+mov r0, fp
+bl <__osc_smpFmBlock_veneer>
+b.n <mixer_calcNextSampleBlock+0x23f6>
+vmov.f32 s18, s0
+b.n <mixer_calcNextSampleBlock+0x246c>
+ldrb.w r3, [fp, #16]
+cmp r3, #4
+bhi.w <mixer_calcNextSampleBlock+0x2b40>
+tbb [pc, r3]
+.short 0x374f
+.short 0x272f
+.byte 0x03
+.byte 0x00
+ldrd r7, r0, [fp, #4]
+vmov.f32 s14, #96 @ ADDR 0.5
+add.w r2, sp, #118 @ 0x76
+adds r1, r7, r0
+add.w ip, sp, #182 @ 0xb6
+mov r3, r1
+cmp r0, r3
+str.w r3, [fp, #8]
+add r3, r7
+bhi.w <mixer_calcNextSampleBlock+0x2980>
+ldrsh.w r0, [fp]
+vmov s15, r0
+mov r0, r1
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s14
+vcvt.s32.f32 s15, s15
+vmov lr, s15
+strh.w lr, [r2, #2]!
+cmp r2, ip
+beq.w <mixer_calcNextSampleBlock+0x23f6>
+add r1, r7
+b.n <mixer_calcNextSampleBlock+0x2570>
+vmov.f32 s0, #96 @ ADDR 0.5
+add r2, sp, #120 @ 0x78
+ldr r1, [pc, #60] @ (<mixer_calcNextSampleBlock+0x25e8>)
+mov r0, fp
+bl <__calcFmBlock.constprop.0_veneer>
+b.n <mixer_calcNextSampleBlock+0x23f6>
+vmov.f32 s0, #96 @ ADDR 0.5
+add r2, sp, #120 @ 0x78
+ldr r1, [pc, #44] @ (<mixer_calcNextSampleBlock+0x25e8>)
+mov r0, fp
+bl <__calcFmBlock.constprop.2_veneer>
+b.n <mixer_calcNextSampleBlock+0x23f6>
+vmov.f32 s0, #96 @ ADDR 0.5
+add r2, sp, #120 @ 0x78
+ldr r1, [pc, #28] @ (<mixer_calcNextSampleBlock+0x25e8>)
+mov r0, fp
+bl <__calcFmBlock.constprop.1_veneer>
+b.n <mixer_calcNextSampleBlock+0x23f6>
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+ldr.w r7, [fp, #8]
+vmov.f32 s10, #96 @ ADDR 0.5
+vldr s11, [fp, #24]
+add.w ip, sp, #118 @ 0x76
+vldr s12, [pc, #-24] @ <mixer_calcNextSampleBlock+0x25f0>
+mov r0, r7
+ldr r1, [pc, #848] @ (<mixer_calcNextSampleBlock+0x295c>)
+ldr.w lr, [fp, #4]
+ldr r3, [pc, #844] @ (<mixer_calcNextSampleBlock+0x2960>)
+str r7, [sp, #60] @ 0x3c
+ldrsh.w r2, [r1, #2]!
+vmov s15, r2
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s11
+vcvt.u32.f32 s15, s15
+vmov r2, s15
+add.w r2, r0, r2, lsl #17
+add r0, lr
+lsrs r7, r2, #22
+ubfx r2, r2, #0, #22
+vmov s14, r2
+adds r2, r7, #1
+ldrsh.w r7, [r3, r7, lsl #1]
+ldrsh.w r2, [r3, r2, lsl #1]
+vcvt.f32.s32 s14, s14
+vmov s15, r7
+subs r2, r2, r7
+vmul.f32 s14, s14, s12
+vmov s13, r2
+vcvt.f32.s32 s15, s15
+vcvt.f32.s32 s13, s13
+vfma.f32 s15, s14, s13
+vrintz.f32 s15, s15
+vmul.f32 s15, s15, s10
+vcvt.s32.f32 s15, s15
+vmov r2, s15
+strh.w r2, [ip, #2]!
+ldr r2, [pc, #744] @ (<mixer_calcNextSampleBlock+0x2964>)
+cmp r2, r1
+bne.n <mixer_calcNextSampleBlock+0x2614>
+ldr r7, [sp, #60] @ 0x3c
+add.w r7, r7, lr, lsl #5
+str.w r7, [fp, #8]
+b.n <mixer_calcNextSampleBlock+0x23f6>
+ldrb.w r3, [fp, #16]
+cmp r3, #4
+bhi.w <mixer_calcNextSampleBlock+0x2b32>
+tbb [pc, r3]
+.word ADDR
+.byte 0x03
+.byte 0x00
+ldrd r7, r0, [fp, #4]
+add.w r2, sp, #118 @ 0x76
+add.w ip, sp, #182 @ 0xb6
+adds r1, r7, r0
+ldr.w lr, [pc, #712] @ <mixer_calcNextSampleBlock+0x2978>
+mov r3, r1
+cmp r3, r0
+str.w r3, [fp, #8]
+add r3, r7
+bcc.w <mixer_calcNextSampleBlock+0x29ee>
+ldrh.w r0, [fp]
+strh.w r0, [r2, #2]!
+cmp ip, r2
+mov r0, r1
+beq.w <mixer_calcNextSampleBlock+0x2298>
+add r1, r7
+b.n <mixer_calcNextSampleBlock+0x26b2>
+vmov.f32 s0, #112 @ ADDR 1.0
+add r2, sp, #120 @ 0x78
+ldr r1, [pc, #652] @ (<mixer_calcNextSampleBlock+0x2968>)
+mov r0, fp
+bl <__calcFmBlock.constprop.0_veneer>
+b.n <mixer_calcNextSampleBlock+0x2298>
+vmov.f32 s0, #112 @ ADDR 1.0
+add r2, sp, #120 @ 0x78
+ldr r1, [pc, #636] @ (<mixer_calcNextSampleBlock+0x2968>)
+mov r0, fp
+bl <__calcFmBlock.constprop.2_veneer>
+b.n <mixer_calcNextSampleBlock+0x2298>
+vmov.f32 s0, #112 @ ADDR 1.0
+add r2, sp, #120 @ 0x78
+ldr r1, [pc, #620] @ (<mixer_calcNextSampleBlock+0x2968>)
+mov r0, fp
+bl <__calcFmBlock.constprop.1_veneer>
+b.n <mixer_calcNextSampleBlock+0x2298>
+ldr.w r7, [fp, #8]
+add.w ip, sp, #118 @ 0x76
+vldr s11, [fp, #24]
+vldr s12, [pc, #604] @ <mixer_calcNextSampleBlock+0x296c>
+mov r0, r7
+ldr r1, [pc, #600] @ (<mixer_calcNextSampleBlock+0x2970>)
+ldr.w lr, [fp, #4]
+ldr r3, [pc, #580] @ (<mixer_calcNextSampleBlock+0x2960>)
+str r7, [sp, #60] @ 0x3c
+ldrsh.w r2, [r1, #2]!
+vmov s15, r2
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s11
+vcvt.u32.f32 s15, s15
+vmov r2, s15
+add.w r2, r0, r2, lsl #17
+add r0, lr
+lsrs r7, r2, #22
+ubfx r2, r2, #0, #22
+vmov s15, r2
+adds r2, r7, #1
+ldrsh.w r7, [r3, r7, lsl #1]
+ldrsh.w r2, [r3, r2, lsl #1]
+vcvt.f32.s32 s15, s15
+vmov s14, r7
+subs r2, r2, r7
+vmul.f32 s15, s15, s12
+vmov s13, r2
+vcvt.f32.s32 s14, s14
+vcvt.f32.s32 s13, s13
+vfma.f32 s14, s15, s13
+vrintz.f32 s15, s14
+vcvt.s32.f32 s15, s15
+vmov r2, s15
+strh.w r2, [ip, #2]!
+ldr r2, [pc, #500] @ (<mixer_calcNextSampleBlock+0x2974>)
+cmp r1, r2
+bne.n <mixer_calcNextSampleBlock+0x271e>
+ldr r7, [sp, #60] @ 0x3c
+add.w r7, r7, lr, lsl #5
+str.w r7, [fp, #8]
+b.n <mixer_calcNextSampleBlock+0x2298>
+vmov.f32 s18, s0
+b.n <mixer_calcNextSampleBlock+0x2310>
+ldr r0, [pc, #480] @ (<mixer_calcNextSampleBlock+0x2978>)
+ldr.w r0, [r0, #2056] @ 0x808
+sxth r0, r0
+vmov s15, r0
+strh.w r0, [fp, #144] @ 0x90
+mov r0, r1
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s0
+vcvt.s32.f32 s15, s15
+vmov lr, s15
+strh.w lr, [r2, #2]!
+cmp ip, r2
+beq.w <mixer_calcNextSampleBlock+0x1c22>
+add r1, r7
+b.w <mixer_calcNextSampleBlock+0x1b4c>
+movs r3, #0
+mov r2, r3
+b.n <mixer_calcNextSampleBlock+0x208e>
+movs r3, #0
+mov r2, r3
+b.w <mixer_calcNextSampleBlock+0x1d22>
+add r1, sp, #120 @ 0x78
+add.w r0, fp, #492 @ 0x1ec
+bl <oscSection_renderOldCarrier.constprop.0>
+b.n <mixer_calcNextSampleBlock+0x2422>
+ldrb.w r3, [fp, #292] @ 0x124
+cmp r3, #1
+bls.w <mixer_calcNextSampleBlock+0x2a7a>
+ldr r1, [pc, #396] @ (<mixer_calcNextSampleBlock+0x297c>)
+add.w r0, fp, #280 @ 0x118
+bl <transient_calcUserBlock.constprop.0>
+ldrb.w r7, [fp, #484] @ 0x1e4
+b.n <mixer_calcNextSampleBlock+0x244a>
+add r1, sp, #120 @ 0x78
+bl <voiceSpace_lp1>
+b.n <mixer_calcNextSampleBlock+0x2440>
+ldrb.w r3, [fp, #416] @ 0x1a0
+cmp r3, #1
+bls.w <mixer_calcNextSampleBlock+0x2aa0>
+ldr r1, [pc, #344] @ (<mixer_calcNextSampleBlock+0x2968>)
+add.w r0, fp, #404 @ 0x194
+bl <transient_calcUserBlock.constprop.0>
+ldrb.w r7, [fp, #471] @ 0x1d7
+b.n <mixer_calcNextSampleBlock+0x22ec>
+add r1, sp, #120 @ 0x78
+bl <voiceSpace_lp1>
+b.n <mixer_calcNextSampleBlock+0x22e2>
+add r1, sp, #120 @ 0x78
+add.w r0, fp, #476 @ 0x1dc
+bl <oscSection_renderOldCarrier.constprop.0>
+b.n <mixer_calcNextSampleBlock+0x22c4>
+add.w r2, sp, #118 @ 0x76
+movs r3, #0
+vmov s15, r3
+vmov.f32 s14, s0
+ldrsh.w r1, [r2, #2]!
+vmov.f32 s13, s10
+vcvt.f32.s32 s15, s15
+adds r3, #1
+cmp r3, #32
+vfma.f32 s14, s15, s9
+vmov s15, r1
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s11
+vmul.f32 s15, s15, s14
+vabs.f32 s14, s15
+vmul.f32 s15, s15, s8
+vfma.f32 s13, s14, s7
+vdiv.f32 s14, s15, s13
+vmul.f32 s15, s14, s12
+vcvt.s32.f32 s15, s15
+vmov r1, s15
+strh r1, [r2, #0]
+bne.n <mixer_calcNextSampleBlock+0x2838>
+b.n <mixer_calcNextSampleBlock+0x24f8>
+add.w r2, sp, #118 @ 0x76
+movs r3, #0
+vmov s15, r3
+vmov.f32 s14, s0
+ldrsh.w r1, [r2, #2]!
+vmov.f32 s13, s10
+vcvt.f32.s32 s15, s15
+adds r3, #1
+cmp r3, #32
+vfma.f32 s14, s15, s9
+vmov s15, r1
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s11
+vmul.f32 s15, s15, s14
+vabs.f32 s14, s15
+vmul.f32 s15, s15, s8
+vfma.f32 s13, s14, s7
+vdiv.f32 s14, s15, s13
+vmul.f32 s15, s14, s12
+vcvt.s32.f32 s15, s15
+vmov r1, s15
+strh r1, [r2, #0]
+bne.n <mixer_calcNextSampleBlock+0x288c>
+b.n <mixer_calcNextSampleBlock+0x239c>
+movs r1, #1
+mov r0, fp
+bl <osc_typedPositionApply>
+b.w <mixer_calcNextSampleBlock+0x209c>
+movs r1, #1
+mov r0, fp
+bl <osc_typedPositionApply>
+b.w <mixer_calcNextSampleBlock+0x1d30>
+subs r3, #3
+cmp r3, #1
+bls.w <mixer_calcNextSampleBlock+0x2412>
+ldr.w r3, [fp, #4]
+ldrsb.w r2, [fp, #33] @ 0x21
+ldr.w r1, [fp, #56] @ 0x38
+mls r3, r1, r2, r3
+str.w r3, [fp, #4]
+b.n <mixer_calcNextSampleBlock+0x2412>
+vmov.f32 s1, #96 @ ADDR 0.5
+movs r3, #32
+vmov.f32 s0, #0 @ ADDR 2.0
+add r2, sp, #120 @ 0x78
+add.w r1, fp, #476 @ 0x1dc
+add.w r0, fp, #280 @ 0x118
+bl <voiceFold_process>
+b.n <mixer_calcNextSampleBlock+0x242c>
+vmov.f32 s1, s18
+vldr s2, [fp, #296] @ 0x128
+ldrb.w r2, [fp, #292] @ 0x124
+add r1, sp, #120 @ 0x78
+add.w r0, fp, #520 @ 0x208
+bl <voiceSpace_process>
+b.n <mixer_calcNextSampleBlock+0x24f8>
+vmov.f32 s1, s18
+vldr s2, [fp, #420] @ 0x1a4
+ldrb.w r2, [fp, #416] @ 0x1a0
+add r1, sp, #120 @ 0x78
+add.w r0, fp, #508 @ 0x1fc
+bl <voiceSpace_process>
+b.n <mixer_calcNextSampleBlock+0x239c>
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+ldr r0, [pc, #520] @ (<mixer_calcNextSampleBlock+0x2b8c>)
+ldr.w r0, [r0, #2056] @ 0x808
+sxth r0, r0
+vmov s15, r0
+strh.w r0, [fp]
+mov r0, r1
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s14
+vcvt.s32.f32 s15, s15
+vmov lr, s15
+strh.w lr, [r2, #2]!
+cmp ip, r2
+beq.w <mixer_calcNextSampleBlock+0x23f6>
+add r1, r7
+b.n <mixer_calcNextSampleBlock+0x2570>
+subs r3, #3
+cmp r3, #1
+bls.w <mixer_calcNextSampleBlock+0x1932>
+ldr.w r3, [fp, #4]
+ldrsb.w r2, [fp, #33] @ 0x21
+ldr.w r1, [fp, #56] @ 0x38
+mls r3, r1, r2, r3
+str.w r3, [fp, #4]
+b.w <mixer_calcNextSampleBlock+0x1932>
+subs r3, #3
+cmp r3, #1
+bls.w <mixer_calcNextSampleBlock+0x22b4>
+ldr.w r3, [fp, #4]
+ldrsb.w r2, [fp, #33] @ 0x21
+ldr.w r1, [fp, #56] @ 0x38
+mls r3, r1, r2, r3
+str.w r3, [fp, #4]
+b.n <mixer_calcNextSampleBlock+0x22b4>
+ldr.w r0, [lr, #2056] @ 0x808
+sxth r0, r0
+strh.w r0, [r2, #2]!
+cmp r2, ip
+strh.w r0, [fp]
+mov r0, r1
+beq.w <mixer_calcNextSampleBlock+0x2298>
+add r1, r7
+b.n <mixer_calcNextSampleBlock+0x26b2>
+vmov.f32 s1, #112 @ ADDR 1.0
+movs r3, #32
+add r2, sp, #120 @ 0x78
+add.w r1, fp, #504 @ 0x1f8
+add.w r0, fp, #404 @ 0x194
+vmov.f32 s0, s1
+bl <voiceFold_process>
+b.n <mixer_calcNextSampleBlock+0x22ce>
+add r1, r5
+ldrsb.w lr, [r1, #6]
+ldrb r2, [r1, #6]
+cmp.w lr, #0
+blt.n <mixer_calcNextSampleBlock+0x2a6e>
+cbz r2, <mixer_calcNextSampleBlock+0x2a6e>
+mov r3, r0
+b.w <mixer_calcNextSampleBlock+0x562>
+vmov.f32 s5, #112 @ ADDR 1.0
+vmov.f32 s15, s16
+b.w <mixer_calcNextSampleBlock+0x7f6>
+movs r0, #9
+mov.w r1, #4416 @ 0x1140
+ldr r2, [r2, #4]
+mla r1, r0, r1, r1
+subs r2, r2, r1
+b.w <mixer_calcNextSampleBlock+0x7aa>
+movs r0, #8
+b.n <mixer_calcNextSampleBlock+0x2a46>
+movs r0, #11
+b.n <mixer_calcNextSampleBlock+0x2a46>
+movs r0, #10
+b.n <mixer_calcNextSampleBlock+0x2a46>
+movs r2, #64 @ 0x40
+ldr r0, [pc, #296] @ (<mixer_calcNextSampleBlock+0x2b90>)
+bl <memset>
+b.w <mixer_calcNextSampleBlock+0x179e>
+vldr s19, [pc, #292] @ <mixer_calcNextSampleBlock+0x2b94>
+vmov.f32 s21, s19
+b.w <mixer_calcNextSampleBlock+0xb62>
+movs r2, #64 @ 0x40
+mov r1, r7
+ldr r0, [pc, #280] @ (<mixer_calcNextSampleBlock+0x2b98>)
+bl <memset>
+ldrb.w r3, [fp, #480] @ 0x1e0
+vldr s0, [fp, #348] @ 0x15c
+cmp r3, #0
+bne.w <mixer_calcNextSampleBlock+0x2454>
+ldrb.w r7, [fp, #483] @ 0x1e3
+cmp r7, #0
+bne.n <mixer_calcNextSampleBlock+0x2b12>
+vmov.f32 s18, s0
+b.n <mixer_calcNextSampleBlock+0x2472>
+movs r2, #64 @ 0x40
+mov r1, r7
+ldr r0, [pc, #244] @ (<mixer_calcNextSampleBlock+0x2b9c>)
+bl <memset>
+ldrb.w r3, [fp, #468] @ 0x1d4
+vldr s0, [fp, #464] @ 0x1d0
+cmp r3, #0
+bne.w <mixer_calcNextSampleBlock+0x22f6>
+ldrb.w r7, [fp, #470] @ 0x1d6
+cbnz r7, <mixer_calcNextSampleBlock+0x2b0c>
+vmov.f32 s18, s0
+b.n <mixer_calcNextSampleBlock+0x2316>
+movs r0, #3
+b.n <mixer_calcNextSampleBlock+0x2a46>
+movs r0, #5
+b.n <mixer_calcNextSampleBlock+0x2a46>
+movs r0, #4
+b.n <mixer_calcNextSampleBlock+0x2a46>
+movs r0, #7
+b.n <mixer_calcNextSampleBlock+0x2a46>
+movs r0, #6
+b.n <mixer_calcNextSampleBlock+0x2a46>
+movs r0, #2
+b.n <mixer_calcNextSampleBlock+0x2a46>
+movs r3, #64 @ 0x40
+strb r3, [r0, #10]
+b.w <mixer_calcNextSampleBlock+0xeac>
+ldr r3, [pc, #164] @ (<mixer_calcNextSampleBlock+0x2b8c>)
+vldr s14, [pc, #184] @ <mixer_calcNextSampleBlock+0x2ba0>
+ldr.w r3, [r3, #2056] @ 0x808
+sxth r3, r3
+vmov s15, r3
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s14
+vstr s15, [r0, #16]
+b.w <mixer_calcNextSampleBlock+0xeac>
+movs r0, #1
+b.n <mixer_calcNextSampleBlock+0x2a46>
+movs r0, #0
+b.n <mixer_calcNextSampleBlock+0x2a46>
+mov r7, r3
+b.w <mixer_calcNextSampleBlock+0x2308>
+mov r7, r3
+b.n <mixer_calcNextSampleBlock+0x2464>
+ldr r1, [pc, #140] @ (<mixer_calcNextSampleBlock+0x2ba4>)
+add.w r0, fp, #144 @ 0x90
+bl <__osc_renderUserList.constprop.0_veneer>
+b.w <mixer_calcNextSampleBlock+0x1c22>
+ldr r1, [pc, #128] @ (<mixer_calcNextSampleBlock+0x2ba8>)
+add.w r0, fp, #144 @ 0x90
+bl <__osc_renderUserList.constprop.0_veneer>
+b.w <mixer_calcNextSampleBlock+0x1fa2>
+movs r2, #64 @ 0x40
+movs r1, #0
+add r0, sp, #120 @ 0x78
+bl <memset>
+b.w <mixer_calcNextSampleBlock+0x2298>
+movs r2, #64 @ 0x40
+movs r1, #0
+add r0, sp, #120 @ 0x78
+bl <memset>
+b.n <mixer_calcNextSampleBlock+0x23f6>
+vldr s21, [pc, #92] @ <mixer_calcNextSampleBlock+0x2bac>
+vldr s20, [pc, #92] @ <mixer_calcNextSampleBlock+0x2bb0>
+b.w <mixer_calcNextSampleBlock+0x63a>
+ldr r1, [pc, #64] @ (<mixer_calcNextSampleBlock+0x2b9c>)
+add.w r0, fp, #72 @ 0x48
+bl <__osc_renderUserList.constprop.0_veneer>
+b.w <mixer_calcNextSampleBlock+0x13a4>
+movs r2, #64 @ 0x40
+movs r1, #0
+ldr r0, [pc, #36] @ (<mixer_calcNextSampleBlock+0x2b90>)
+bl <memset>
+b.w <mixer_calcNextSampleBlock+0x1916>
+ldr r1, [pc, #32] @ (<mixer_calcNextSampleBlock+0x2b98>)
+add.w r0, fp, #72 @ 0x48
+bl <__osc_renderUserList.constprop.0_veneer>
+b.w <mixer_calcNextSampleBlock+0x14ac>
+movs r2, #0
+ldr r1, [pc, #44] @ (<mixer_calcNextSampleBlock+0x2bb4>)
+b.w <mixer_calcNextSampleBlock+0x2e>
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR

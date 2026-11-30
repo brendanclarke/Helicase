@@ -207,6 +207,8 @@ void seq_realignTrackToMasterClock(uint8_t track);
  * seq_setStepIndexToStart().
  */
 void seq_refreshTrackEffectiveParams(void);
+/* S106 P7: the effective length TIM3 wraps at (GeneratorEngine's view). */
+uint8_t seq_getEffectiveTrackLength(uint8_t track);
 
 /*
  * Trigger a voice with optional automation reset (S081 §5.8).
@@ -283,6 +285,8 @@ void seq_triggerVoiceEx(uint8_t voiceNr, uint8_t vol, uint8_t note,
 uint8_t seq_keyHoldFlags(uint8_t track);
 void    seq_keyHoldBegin(uint8_t track);
 void    seq_keyHoldEnd(uint8_t track);
+/* S106 P7 (V10): end a track's held notes and its two hold masks. */
+void seq_releaseTrackHolds(uint8_t track, uint8_t brk);
 /* Trigger one Tetrakt layer set (S096 P3 T1): a resetting trigger with a
 ** layer mask, without dropping queued triggers of the voice and without the
 ** TIM3 MIDI TX (a wide track transmits at its fire). layers 1..15. */

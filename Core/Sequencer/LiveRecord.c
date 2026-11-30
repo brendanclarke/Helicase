@@ -36,6 +36,7 @@
 #include "SceneModTargets.h"
 #include "EffectTypes.h"
 #include "PatternTrace.h"
+#include "GeneratorEngine.h"   /* S106 P7: V6 and V8 */
 #include "menu.h"
 #include "config.h"
 #include <string.h>
@@ -743,13 +744,12 @@ static uint8_t liveRec_targetValue7(uint16_t target)
             return 0u;
         slot = d->voice_slot;
         switch (d->kind) {
+        /* S106 P7 (D1): audio out / shuffle are no longer Scene targets. */
         case SCENE_MOD_TARGET_KIND_VOICE_MORPH: {
             uint8_t m = scene_getVoiceMorphAmount(a, slot);
 
             return (uint8_t)((m == 255u) ? 127u : (m / 2u));
         }
-        case SCENE_MOD_TARGET_KIND_AUDIO_OUT:
-            return scene_getVoiceAudioOut(a, slot);
         case SCENE_MOD_TARGET_KIND_FX_SEND:
             return scene_getVoiceFxSendAmount(a, slot);
         case SCENE_MOD_TARGET_KIND_SLOT6_TRACK7_AMP_DECAY:
@@ -760,14 +760,12 @@ static uint8_t liveRec_targetValue7(uint16_t target)
 
             return (uint8_t)((m == 255u) ? 127u : (m / 2u));
         }
-        case SCENE_MOD_TARGET_KIND_TRACK_SCALE:
-        case SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE: {
+        case SCENE_MOD_TARGET_KIND_TRACK_SCALE: {
             const pat_scene_region_t *r = pat_sceneRegion(a);
 
             if (!r || slot >= NUM_TRACKS)
                 return 0u;
-            return (d->kind == SCENE_MOD_TARGET_KIND_TRACK_SCALE)
-                ? r->track_scale[slot] : r->track_shuffle[slot];
+            return r->track_scale[slot];
         }
         default:
             return 0u;
@@ -1312,6 +1310,15 @@ static uint8_t liveRec_commitHit(uint8_t track, const seq_place_t *pl,
                            (uint8_t)(roll ? rhythm : 0u), setFil))
         return 0u;
     liveRec_writeHitAutomation(track, pl->step, t);
+    /*
+     * S106 P7 (V8, P6 B6): on a track whose generator plays its output, the
+     * stored trigger at the hit's step is the generator's note, not the hit:
+     * marking it would silence the generator's first note of the new window
+     * for one pass, and cancelling a pending trigger would cut its note. The
+     * live note sounded as itself. So no echo mark and no cancel there.
+     */
+    if (gen_trackRoutes(track))
+        return 1u;
     if (pl->rel > 0)
         seq_suppressStepOnce(track, pl->step, pl->ahead);
     else if (pl->rel == 0)
@@ -1809,6 +1816,20 @@ static void liveRec_holdStart(uint8_t track, const seq_track_time_t *snap,
  *             pending-trigger cancel); the slot.
  * Context:    foreground. Accessor: liveRec_triggerIn().
  */
+/*
+ * The rlt value of an overlapping note in a hold (S106 P4 R2; S106 P7 V6).
+ * Inputs: track (for the type flag of the recorded Scene), the key flags.
+ * Output: SEQ_ROLL_SL for a sounding Colloid note or a type that asks for
+ * legato input (GEN_F_LEGATO_INPUT), else SEQ_ROLL_SUS.
+ */
+static uint8_t liveRec_holdValue(uint8_t track, uint8_t keyFlags)
+{
+    return (uint8_t)(((keyFlags & LIVEREC_KEY_SOUNDING) != 0u ||
+                      (gen_typeFlags(liveRec_target, track) &
+                       GEN_F_LEGATO_INPUT) != 0u)
+                     ? SEQ_ROLL_SL : SEQ_ROLL_SUS);
+}
+
 static void liveRec_holdNote(uint8_t track, const seq_track_time_t *snap,
                              int32_t deltaQ8, const seq_place_t *pl,
                              const liveRec_trigger_t *t, uint8_t setFil)
@@ -1823,11 +1844,19 @@ static void liveRec_holdNote(uint8_t track, const seq_track_time_t *snap,
     }
     if ((r->flags & LIVEREC_HOLD) != 0u && !overlay &&
         (r->flags & LIVEREC_HOLD_OVERLAY) == 0u) {
-        const uint8_t sl = (uint8_t)((t->keyFlags & LIVEREC_KEY_SOUNDING) != 0u);
+        /*
+         * S106 P7 (V6, P6 B4 (c), PQ9): on a track whose type asks for
+         * legato input (GEN_F_LEGATO_INPUT) an overlapping note records s-l
+         * on every instrument, so the generator keeps its sequence position
+         * whatever the instrument; elsewhere s-l only over a sounding Colloid
+         * note (Q11). A non-Colloid still plays s-l as a plain step. The flag
+         * is read for the Scene being recorded.
+         */
+        const uint8_t v = liveRec_holdValue(track, t->keyFlags);
+        const uint8_t sl = (uint8_t)(v == SEQ_ROLL_SL);
 
         if (liveRec_commitHit(track, pl, t->note, t->note_is_default,
-                              t->velocity, sl ? SEQ_ROLL_SL : SEQ_ROLL_SUS,
-                              0u, setFil, t)) {
+                              t->velocity, v, 0u, setFil, t)) {
             r->index = pl->step;
             r->rhythm = pl->delay;
             r->flags = (uint8_t)((r->flags & (uint8_t)~LIVEREC_HOLD_SL) |

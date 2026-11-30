@@ -44,6 +44,7 @@
 #include "menu.h"
 #include "buttonHandler.h"
 #include "PatternData.h"
+#include "GeneratorEngine.h"   /* S106 P7: the Generator page's output row */
 #include <string.h>
 
 /*
@@ -1240,7 +1241,7 @@ void led_setMode2(uint8_t status)
     case 3: led_setValue(1, LED_MODE4); break;
     case 4: led_setValue(1, LED_MODE4); break;
     case 5: led_setBlinkLed(LED_MODE2, 1); break;
-    case 6: break;
+    case 6: led_setBlinkLed(LED_MODE3, 1); break;  /* S106 P7: Generator page */
     case 7: led_setBlinkLed(LED_MODE4, 1); break;  /* global/MENU page blinks MODE4 */
     default: break;
     }
@@ -1515,7 +1516,11 @@ void led_updatePatternTrackView(uint8_t track, uint8_t pattern,
 
     start = (uint8_t)(menu_currentBar * NUM_STEPS_PER_BAR);
     for (i = 0; i < NUM_STEPS_PER_BAR; i++) {
-        uint8_t on = pat_isStepActive(track, (uint8_t)(start + i), pattern);
+        /* S106 P7 (G29): in Generator mode the row shows what the track
+         * plays (the generated triggers on a routed track). */
+        uint8_t on = (buttonHandler_getMode() == SELECT_MODE_GEN)
+            ? gen_outputBit(track, (uint8_t)(start + i))
+            : pat_isStepActive(track, (uint8_t)(start + i), pattern);
         led_setValue(on, (uint8_t)(LED_STEP1 + i));
     }
 

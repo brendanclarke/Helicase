@@ -371,6 +371,19 @@ enum ParamEnums
 	 * cell 0 (MENU_SEQ_TRACK_SUS_SUBPAGE).
 	 */
 	PAR_TRACK_SUSTAIN,
+	/*
+	 * S106 P7: the Generator page cells (SHIFT+MODE STEP). Ids only - their
+	 * values are read from and written to the viewed Scene's generator block
+	 * (SD10), so parameter_values[] carries nothing and settings.cfg has no
+	 * key. Appended so no Global id is renumbered; NUM_PARAMS stays 384.
+	 * PAR_GEN_FIELD0..6 are the type's fields in order; PAR_GEN_COMMIT is
+	 * reserved for the commit cell (later, AQ8).
+	 */
+	PAR_GEN_TYPE,
+	PAR_GEN_FIELD0, PAR_GEN_FIELD1, PAR_GEN_FIELD2, PAR_GEN_FIELD3,
+	PAR_GEN_FIELD4, PAR_GEN_FIELD5, PAR_GEN_FIELD6,
+	PAR_GEN_ATO,
+	PAR_GEN_COMMIT,
 
 	NUM_PARAMS = 384,
 };
@@ -399,6 +412,8 @@ _Static_assert(PAR_BPM_FINE < NUM_PARAMS,
 /* S106 P4: the sus mirror also consumes existing parameter_values[] capacity. */
 _Static_assert(PAR_TRACK_SUSTAIN < NUM_PARAMS,
                "S106 P4 sus mirror must stay inside NUM_PARAMS");
+_Static_assert(PAR_GEN_COMMIT < NUM_PARAMS,
+               "S106 P7 Generator page ids must stay inside NUM_PARAMS");
 
 #include "stm32f4xx.h"
 

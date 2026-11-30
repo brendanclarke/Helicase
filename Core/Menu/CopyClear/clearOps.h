@@ -150,6 +150,14 @@ uint8_t ccClear_potTurned(const cc_pot_target_t *target);
  * (spec §5, §9.9). Returns CC_RUN_DONE, CC_RUN_WAIT or CC_RUN_DROP.
  * Caller: ccSvc_tick().
  */
-uint8_t ccClear_runJob(const cc_job_t *job);
+/*
+ * S106 P7 (OD11): kept out of line.
+ *
+ * What: noinline on the one call site in ccSvc_tick(). Why: LTO folds both
+ * job runners into ccSvc_tick() (8,900 B at c22a5607); run 2 measured the
+ * attribute at -792 B linked. Kept only if this tree's linked image is
+ * smaller (S106 P7 plan C5). Callers: ccSvc_tick() (copyClearService.c).
+ */
+uint8_t ccClear_runJob(const cc_job_t *job) __attribute__((noinline));
 
 #endif /* CLEAR_OPS_H_ */

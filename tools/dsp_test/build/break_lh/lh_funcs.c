@@ -105,3 +105,11 @@ static void liveRec_holdDecide(const liveRec_holdIn_t *in,
         out->fill[2] = in->relDelay;
     }
 }
+
+static uint8_t liveRec_holdValue(uint8_t track, uint8_t keyFlags)
+{
+    return (uint8_t)(((keyFlags & LIVEREC_KEY_SOUNDING) != 0u ||
+                      (gen_typeFlags(liveRec_target, track) &
+                       GEN_F_LEGATO_INPUT) != 0u)
+                     ? SEQ_ROLL_SL : SEQ_ROLL_SUS);
+}

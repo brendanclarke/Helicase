@@ -118,10 +118,14 @@ _Static_assert(AUTOSAVE_SCENE_PARAM_CHAIN_NEXT_BASE -
                    AUTOSAVE_SCENE_PARAM_CHAIN_CONDITION_BASE ==
                    SCENE_CHAIN_SLOT_COUNT,
                "Scene chain condition group must cover both slots");
-_Static_assert(AUTOSAVE_SCENE_PARAM_COUNT -
+_Static_assert(AUTOSAVE_SCENE_PARAM_GEN_BASE -
                    AUTOSAVE_SCENE_PARAM_CHAIN_NEXT_BASE ==
                    SCENE_CHAIN_SLOT_COUNT,
                "Scene chain next group must cover both slots");
+/* S106 P7: the generator block closes the live cells. */
+_Static_assert(AUTOSAVE_SCENE_PARAM_COUNT - AUTOSAVE_SCENE_PARAM_GEN_BASE ==
+                   SCENE_GEN_BYTES,
+               "Scene generator group must cover the 77-byte block");
 _Static_assert(AUTOSAVE_SCENE_PARAM_COUNT <=
                    AUTOSAVE_SCENE_PARAMETER_ALLOC_BYTES,
                "Scene live cells must fit the reserved Scene allocation");
@@ -1082,10 +1086,14 @@ static uint8_t autosave_getSceneParameter(const scene_t *scene,
         /* Indices 72..73 are the S080 Scene chain conditions. */
         *value = scene->settings.chain_condition[
             parameter_index - AUTOSAVE_SCENE_PARAM_CHAIN_CONDITION_BASE];
-    } else {
+    } else if (parameter_index < AUTOSAVE_SCENE_PARAM_GEN_BASE) {
         /* Indices 74..75 are the S080 Scene chain next-scene values. */
         *value = scene->settings.chain_next[
             parameter_index - AUTOSAVE_SCENE_PARAM_CHAIN_NEXT_BASE];
+    } else {
+        /* Indices 76..152 are the S106 P7 generator block, in byte order. */
+        *value = ((const uint8_t *)&scene->settings.gen)[
+            parameter_index - AUTOSAVE_SCENE_PARAM_GEN_BASE];
     }
     return 1u;
 }
@@ -1629,13 +1637,19 @@ void autosave_applyScenePayload(uint8_t scene_index,
                 (uint8_t)(parameter_index -
                           AUTOSAVE_SCENE_PARAM_CHAIN_CONDITION_BASE),
                 value);
-        } else {
+        } else if (parameter_index < AUTOSAVE_SCENE_PARAM_GEN_BASE) {
             /* Indices 74..75 restore the S080 chain next-scene values. */
             scene_setChainNext(
                 scene_index,
                 (uint8_t)(parameter_index -
                           AUTOSAVE_SCENE_PARAM_CHAIN_NEXT_BASE),
                 value);
+        } else {
+            /* Indices 76..152 restore the S106 P7 generator block. */
+            scene_setGenByte(scene_index,
+                             (uint8_t)(parameter_index -
+                                       AUTOSAVE_SCENE_PARAM_GEN_BASE),
+                             value);
         }
     }
 }

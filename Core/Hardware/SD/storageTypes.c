@@ -779,6 +779,28 @@ storage_status_t storage_scenesetParseLine(
         return storage_parseCsvU8(value, target_settings->chain_next,
                                   SCENE_CHAIN_SLOT_COUNT,
                                   SCENE_CHAIN_NEXT_MAX);
+    } else if (storage_streq(key, "gen_type")) {
+        /*
+         * S106 P7: generator type (bits 0..6) and ato (bit 7) per track.
+         * Unknown ids load as given and play as off (gen_typeDesc()).
+         * A missing key keeps the stage default 0 (off). Writer line 20.
+         */
+        if (!target_settings)
+            return STORAGE_STATUS_BAD_VALUE;
+        return storage_parseCsvU8(value, target_settings->gen.type,
+                                  NUM_TRACKS, 0xFFu);
+    } else if (storage_streq(key, "gen_lane")) {
+        /* S106 P7: 35 lane bytes, track-major (t0 l0..l4, t1 ...). Line 21. */
+        if (!target_settings)
+            return STORAGE_STATUS_BAD_VALUE;
+        return storage_parseCsvU8(value, &target_settings->gen.lane[0][0],
+                                  NUM_TRACKS * SCENE_GEN_LANES, 127u);
+    } else if (storage_streq(key, "gen_lane_morph")) {
+        /* S106 P7: the 35 Morph-endpoint lanes, same order. Line 22. */
+        if (!target_settings)
+            return STORAGE_STATUS_BAD_VALUE;
+        return storage_parseCsvU8(value, &target_settings->gen.lane_morph[0][0],
+                                  NUM_TRACKS * SCENE_GEN_LANES, 127u);
     } else if (storage_streq(key, "fader_setting")) {
         /*
          * Parse retained per-voice fader modes.

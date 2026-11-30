@@ -181,6 +181,14 @@ uint8_t ccCopy_buildStep(uint8_t selection, const uint8_t *src_block,
  * Scene-level data commits precede a final name-remap phase, which waits for
  * ccSvc_namesReady() and therefore never delays the data commit.
  */
-uint8_t ccCopy_runJob(const cc_job_t *job);
+/*
+ * S106 P7 (OD11): kept out of line.
+ *
+ * What: noinline on the one call site in ccSvc_tick(). Why: LTO folds both
+ * job runners into ccSvc_tick() (8,900 B at c22a5607); run 2 measured the
+ * attribute at -792 B linked. Kept only if this tree's linked image is
+ * smaller (S106 P7 plan C5). Callers: ccSvc_tick() (copyClearService.c).
+ */
+uint8_t ccCopy_runJob(const cc_job_t *job) __attribute__((noinline));
 
 #endif /* COPY_OPS_H_ */

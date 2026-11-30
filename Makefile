@@ -144,6 +144,7 @@ SRCS = \
   Core/Bank/Scene/Pattern/PatternData.c \
   Core/Bank/Scene/Pattern/PatternStackService.c \
   Core/Bank/Scene/Pattern/EuklidGenerator.c \
+  Core/Bank/Scene/Pattern/GeneratorEngine.c \
 	  Core/Sequencer/sequencer.c \
 	  Core/Sequencer/sequencerTimer.c \
 	  Core/Sequencer/clockSync.c \
@@ -251,6 +252,7 @@ endif
 # mixer loop exact, hot call sets and ISR bodies unchanged, -1,096 B; and
 # filesystem.c at -Os then leaves every loop exact (S097_P2_UI_STORAGE_
 # IMPLEMENTATION.md). Keep new cold UI/storage sources in this list.
+# S106 P7 (R-2): Core/MIDI/MidiLearn.c moved here after a linked trial: -160 B, hot bodies unchanged.
 COLD_LAST = \
   Core/Hardware/SD/filesystem.c \
   Core/Hardware/SD/storageTypes.c \
@@ -261,7 +263,8 @@ COLD_LAST = \
   Core/Menu/CopyClear/copyClearSession.c \
   Core/Menu/CopyClear/copyOps.c \
   Core/Menu/CopyClear/clearOps.c \
-  Core/Menu/CopyClear/copyClearService.c
+  Core/Menu/CopyClear/copyClearService.c \
+  Core/MIDI/MidiLearn.c
 
 OBJS = $(patsubst %.c,$(BUILD)/%.o,$(patsubst %.s,$(BUILD)/%.o,$(filter-out $(COLD_LAST),$(SRCS)))) \
        $(patsubst %.c,$(BUILD)/%.o,$(DSP_SRCS)) \

@@ -366,6 +366,23 @@ int main(void)
     if (host_primask != 0u)
         fail("KH-6", "PRIMASK not restored", host_primask, 0u);
 
+    /* KH-7 (S106 P7): seq_releaseTrackHolds() keeps brk, ends both masks and
+     * refuses track 7. */
+    seq_keyOwnMask = 0xFDu; seq_susHoldMask = 0xFDu; evn = 0u;
+    seq_releaseTrackHolds(2u, 1u);
+    if (evn != 1u || ev[0].kind != EV_G || ev[0].track != 2u || ev[0].a != 1u)
+        fail("KH-7", "the release request is not (2, brk 1)", evn, 1u);
+    if ((seq_keyOwnMask & 0x04u) != 0u || (seq_susHoldMask & 0x04u) != 0u)
+        fail("KH-7", "a hold mask bit survived", seq_keyOwnMask,
+             seq_susHoldMask);
+    if ((seq_keyOwnMask | seq_susHoldMask) != 0xF9u)
+        fail("KH-7", "another track's bits changed", seq_keyOwnMask,
+             seq_susHoldMask);
+    evn = 0u;
+    seq_releaseTrackHolds(7u, 0u);
+    if (evn != 0u)
+        fail("KH-7", "track 7 was not refused", evn, 0u);
+
     printf("seq_rollclass failures: %u\n", failures);
     return failures ? 1 : 0;
 }

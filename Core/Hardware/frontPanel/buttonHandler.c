@@ -2894,17 +2894,6 @@ static void handleModeButtons(uint8_t mode)
         led_setValue(0u, LED_BAR2);
         return;
     }
-    /*
-     * SHIFT+MODE STEP has no action (S097).
-     *
-     * What: the press returns before any mode, page, LED or latched surface
-     * changes. Why: it selected the SOM generator page (mode 0x06); the
-     * generator is archived (archive/som/), and without this return the press
-     * would leave the panel in a mode with no page. Inputs: SHIFT state and
-     * the MODE STEP press. Outputs: none.
-     */
-    if (buttonHandler_getShift() && mode == SELECT_MODE_STEP)
-        return;
     {
         uint8_t next;
 
@@ -3029,6 +3018,25 @@ static void handleModeButtons(uint8_t mode)
         menu_switchPage(EFFECT_PAGE);
         break;
 
+    case SELECT_MODE_GEN:
+        /*
+         * SHIFT+MODE STEP: the Generator page (S106 P7; S106 P6 §3.1).
+         * What: the page edits the active track's generator in the viewed
+         * Scene; the SEQ row shows what the track plays (G29). Why: mode
+         * 0x06 has been free since S097. Outputs: page, sub-page 0, cursor
+         * reset, SEQ/SELECT rows.
+         */
+        led_clearSequencerLeds();
+        led_clearSelectLeds();
+        menu_switchPage(GENERATOR_PAGE);
+        menu_switchSubPage(0u);
+        menu_resetActiveParameter();
+        led_setActiveSelectButton(0u);
+        led_updatePatternTrackView(menu_getActiveVoice(),
+            seq_getTrackPlayedScene(menu_getActiveVoice()), 0u, 0u);
+        menu_repaintAll();
+        break;
+
     default:
         break;
     }
@@ -3132,6 +3140,17 @@ static void handleSelectButton(uint8_t selectNr)
     switch (bh_state.selectButtonMode) {
     case SELECT_MODE_STEP:
         buttonHandler_selectBar(selectNr);
+        break;
+
+    case SELECT_MODE_GEN:
+        /* S106 P7 (SD8): SELECT 1/2 pick the page's two sub-pages when the
+         * sub-page shows a cell for the active track's type. */
+        if (selectNr < 2u && menu_genSubPageVisible(selectNr)) {
+            menu_switchSubPage(selectNr);
+            menu_resetActiveParameter();
+            led_setActiveSelectButton(selectNr);
+            menu_repaintAll();
+        }
         break;
 
     case SELECT_MODE_VOICE:
@@ -4208,6 +4227,13 @@ static void processPress(uint8_t buttonNr)
             buttonHandler_leaveSeqModeStepMode();
             break;
 
+        case SELECT_MODE_GEN:
+            /* S106 P7: SHIFT shows and edits the Morph-endpoint lanes, as
+             * on the STEP page (the same momentary view flag). */
+            menu_setPatternTrackMorphEndpoint(1u);
+            menu_repaintAll();
+            break;
+
         default:
             break;
         }
@@ -4632,6 +4658,11 @@ static void processRelease(uint8_t buttonNr)
             /* S078 §5.6: leaving the STEP SHIFT view returns to Normal cells. */
             menu_setPatternTrackMorphEndpoint(0u);
             buttonHandler_enterSeqModeStepMode();
+            break;
+
+        case SELECT_MODE_GEN:
+            menu_setPatternTrackMorphEndpoint(0u);
+            menu_repaintAll();
             break;
 
         default:

@@ -125,15 +125,14 @@ uint8_t midiControl_targetOnChannel(uint16_t id, uint8_t channel)
 		if (!d)
 			return 0u;
 		switch (d->kind) {
+		/* S106 P7 (D1): audio out / shuffle are no longer Scene targets. */
 		case SCENE_MOD_TARGET_KIND_VOICE_MORPH:
-		case SCENE_MOD_TARGET_KIND_AUDIO_OUT:
 		case SCENE_MOD_TARGET_KIND_FX_SEND:
 			return (uint8_t)((slots >> d->voice_slot) & 1u);
 		case SCENE_MOD_TARGET_KIND_SLOT6_TRACK7_AMP_DECAY:
 			return (uint8_t)((slots >> 5u) & 1u);
 		case SCENE_MOD_TARGET_KIND_TRACK_LENGTH:
-		case SCENE_MOD_TARGET_KIND_TRACK_SCALE:
-		case SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE: {
+		case SCENE_MOD_TARGET_KIND_TRACK_SCALE: {
 			midiNoteMap_settings_t map;
 
 			/* S104 P1: on O, only the selected track's own timing. */
@@ -241,8 +240,6 @@ uint8_t midiControl_targetValue7(uint8_t scene_index, uint16_t id)
 
 			return (uint8_t)((m == 255u) ? 127u : (m / 2u));
 		}
-		case SCENE_MOD_TARGET_KIND_AUDIO_OUT:
-			return scene_getVoiceAudioOut(scene_index, slot);
 		case SCENE_MOD_TARGET_KIND_FX_SEND:
 			return scene_getVoiceFxSendAmount(scene_index, slot);
 		case SCENE_MOD_TARGET_KIND_SLOT6_TRACK7_AMP_DECAY:
@@ -254,8 +251,7 @@ uint8_t midiControl_targetValue7(uint8_t scene_index, uint16_t id)
 			return (uint8_t)((m == 255u) ? 127u : (m / 2u));
 		}
 		case SCENE_MOD_TARGET_KIND_TRACK_LENGTH:
-		case SCENE_MOD_TARGET_KIND_TRACK_SCALE:
-		case SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE: {
+		case SCENE_MOD_TARGET_KIND_TRACK_SCALE: {
 			const pat_scene_region_t *r = pat_sceneRegion(scene_index);
 
 			if (!r || slot >= NUM_TRACKS)
@@ -264,10 +260,8 @@ uint8_t midiControl_targetValue7(uint8_t scene_index, uint16_t id)
 			case SCENE_MOD_TARGET_KIND_TRACK_LENGTH:
 				return (uint8_t)((r->track_length[slot] > 127u)
 				                 ? 127u : r->track_length[slot]);
-			case SCENE_MOD_TARGET_KIND_TRACK_SCALE:
-				return r->track_scale[slot];
 			default:
-				return r->track_shuffle[slot];
+				return r->track_scale[slot];
 			}
 		}
 		default:

@@ -324,24 +324,23 @@ enum {
 static uint8_t preset_morph_initialized = 0;
 
 /*
- * Runtime-only Scene-setting step overlays for the VOICE superpage.
+ * Runtime-only Scene-setting step overlay for the VOICE superpage.
  *
- * Inputs: seq_applySceneAutomation() writes one slot's transient audio route
- * or FX-send amount. Outputs: the effective-value getters expose the overlay
- * to Menu while the active DSP owner receives its separate runtime update.
+ * Inputs: seq_applySceneAutomation() writes one slot's transient FX-send
+ * amount. Outputs: the effective-value getter exposes the overlay to Menu.
  * Retained SceneData, AutoSave, and Bank-clean state are never changed here.
- * Each table is six entries of {active,value}, or 12 bytes of normal SRAM.
- * Transport restore and preset_init() clear both tables.
+ * The table is six entries of {active,value}, or 12 bytes of normal SRAM.
+ * Transport restore and preset_init() clear it.
  *
- * Affiliates: preset_applyVoiceAudioOutRuntime() owns the mixer route write;
  * mixer_calcNextSampleBlock() pulls the effective FX-send getter each block.
  * presetMorphEngine.c owns the equivalent per-voice Morph overlay and remains
  * separate because Morph has a worker.
  */
-static struct {
-    uint8_t active;
-    uint8_t route;
-} audio_out_step_override[INSTRUMENT_SLOT_COUNT];
+/*
+ * S106 P7 (D1, SD2): the audio-out step overlay is gone with audio out's
+ * Scene targets; the route is always the retained Scene value
+ * (preset_applyKitAudioRouting()). RAM -12 B.
+ */
 
 static struct {
     uint8_t active;
@@ -936,7 +935,6 @@ void preset_init(void)
     pm_completed_op = PRESET_OP_NONE;
     pm_request_slot = 0;
     pm_request_type = SAVE_TYPE_KIT;
-    preset_clearAllAudioOutStepOverrides(0u);
     preset_clearAllFxSendStepOverrides();
     preset_ensureMorphInitialized();
 }
@@ -1241,100 +1239,6 @@ uint8_t preset_applyKitAudioRouting(uint8_t scene_index, uint8_t slot)
     return 1u;
 }
 
-void preset_applyVoiceAudioOutRuntime(uint8_t slot, uint8_t route)
-{
-    /*
-     * Apply one voice's output route as a transient runtime overlay.
-     *
-     * Inputs: zero-based instrument slot and route in the mixer enum domain.
-     * Output: active mixer routing changes without a SceneData write, an
-     * AutoSave dirty mark, or Bank-clean invalidation. Client: Scene-target
-     * step automation. Restore affiliate: preset_applyKitAudioRouting()
-     * reads the retained Scene route at the transport boundary.
-     */
-    if (slot >= INSTRUMENT_SLOT_COUNT)
-        return;
-    if (route > MIXER_ROUTING_DAC2_R)
-        route = MIXER_ROUTING_DAC1_STEREO;
-    mixer_audioRouting[slot] = route;
-}
-
-void preset_setAudioOutStepOverride(uint8_t slot, uint8_t route)
-{
-    /*
-     * Store one transient audio-out route for effective-value display.
-     *
-     * Inputs: zero-based instrument slot and mixer route. Output: the route is
-     * retained in the runtime overlay without touching SceneData or AutoSave;
-     * preset_applyVoiceAudioOutRuntime() performs the independent mixer write.
-     * Client: sequencer Scene-target automation. Restore: the clear helper.
-     */
-    if (slot >= INSTRUMENT_SLOT_COUNT)
-        return;
-    if (route > MIXER_ROUTING_DAC2_R)
-        route = MIXER_ROUTING_DAC1_STEREO;
-    audio_out_step_override[slot].active = 1u;
-    audio_out_step_override[slot].route = route;
-}
-
-void preset_clearAllAudioOutStepOverrides(uint8_t scene_index)
-{
-    uint8_t slot;
-
-    /*
-     * Clear every transient audio-out route overlay.
-     *
-     * Input: active Scene index supplied by the transport restore owner; it is
-     * intentionally unused because the retained route restore is performed by
-     * preset_applyKitAudioRouting() per dirty target. Output: all effective
-     * getters fall back to retained SceneData, with no persistence mutation.
-     */
-    (void)scene_index;
-    for (slot = 0u; slot < INSTRUMENT_SLOT_COUNT; slot++) {
-        audio_out_step_override[slot].active = 0u;
-        audio_out_step_override[slot].route = 0u;
-    }
-}
-
-uint8_t preset_getEffectiveAudioOut(uint8_t scene_index, uint8_t slot)
-{
-    /*
-     * Read one voice's effective audio-out route.
-     *
-     * Inputs: resident Scene index and zero-based voice slot. Output: the
-     * active step overlay route when present, otherwise the retained Scene
-     * route. This read-only bridge feeds the live Scene superpage display.
-     */
-    if (slot >= INSTRUMENT_SLOT_COUNT)
-        return 0u;
-    if (audio_out_step_override[slot].active)
-        return audio_out_step_override[slot].route;
-    return scene_getVoiceAudioOut(scene_index, slot);
-}
-
-/*
- * Clear a single voice slot's audio-out step-automation override and
- * re-apply the Scene-stored route (S081 §5.2).
- *
- * What: clears the per-slot audio-out override and calls
- * preset_applyVoiceAudioOutRuntime(slot, scene_getVoiceAudioOut(A, slot)) to
- * restore the Scene base route. Why: unlike FX send, clearing the audio-out
- * override alone would leave the runtime on the last automation value until
- * the next trigger. The explicit re-apply makes the menu edit audible
- * immediately. Inputs: slot 0..5. Outputs: audio-out override cleared,
- * runtime route restored. Affiliates: menu_cellCommitValue SCENE_SETTING
- * AUDIO_OUT branch, preset_setAudioOutStepOverride,
- * preset_applyVoiceAudioOutRuntime, scene_getVoiceAudioOut.
- */
-void preset_clearAudioOutStepOverride(uint8_t slot)
-{
-    if (slot >= INSTRUMENT_SLOT_COUNT)
-        return;
-    audio_out_step_override[slot].active = 0u;
-    audio_out_step_override[slot].route = 0u;
-    preset_applyVoiceAudioOutRuntime(slot,
-        scene_getVoiceAudioOut(scene_getActiveIndex(), slot));
-}
 
 void preset_setFxSendStepOverride(uint8_t slot, uint8_t amount)
 {
@@ -1426,7 +1330,7 @@ void preset_clearFxSendStepOverride(uint8_t slot)
 /*
  * Clear one slot's step-automation overlays for a Scene switch (S098 P1).
  *
- * What: deactivates the slot's audio-out, FX-send and Morph step overrides
+ * What: deactivates the slot's FX-send and Morph step overrides
  * and, for slot 6, the generated track-7 decay override. Nothing is
  * re-applied here: the Scene worker commits the slot's routing and image
  * from the new Scene at its quiet point or trigger, and the mixer ramps the
@@ -1437,8 +1341,7 @@ void preset_clearFxSendStepOverride(uint8_t slot)
  * preset_applySceneSettings() cleared them for all six slots.
  * Inputs: slot 0..5. Outputs: the four overlay records of that slot.
  * Accessors: preset_startSceneSwitchApply().
- * Affiliates: preset_clearAllAudioOutStepOverrides(),
- * preset_clearAllFxSendStepOverrides(),
+ * Affiliates: preset_clearAllFxSendStepOverrides(),
  * presetMorph_clearStepAutomationOverride(),
  * instrumentManager_clearSlot6Track7StepDecayOverride().
  */
@@ -1446,8 +1349,6 @@ static void preset_clearSlotStepOverrides(uint8_t slot)
 {
     if (slot >= INSTRUMENT_SLOT_COUNT)
         return;
-    audio_out_step_override[slot].active = 0u;
-    audio_out_step_override[slot].route = 0u;
     fx_send_step_override[slot].active = 0u;
     fx_send_step_override[slot].amount = 0u;
     presetMorph_clearStepAutomationOverride(slot);
@@ -1491,17 +1392,10 @@ uint8_t preset_setVoiceAudioOut(uint8_t scene_index, uint8_t slot,
     /*
      * S076 Rule A: a non-automation retained write supersedes any active
      * step override for this slot. preset_applyKitAudioRouting() (called
-     * next) writes the retained route to the DSP mixer, and once the
-     * override is inactive the effective getter returns the retained route
-     * for display.
-     * Input: active Scene guard. Output: audio_out_step_override[slot].active = 0.
+     * next) writes the retained route to the DSP mixer. S106 P7 (D1): audio
+     * out has no step override any more.
      * Callers (upstream): menu_cellCommitValue() Scene-setting branch.
-     * Affiliate: preset_setAudioOutStepOverride() (the automation setter),
-     * preset_getEffectiveAudioOut() (the display bridge),
-     * preset_applyVoiceAudioOutRuntime() (the DSP write).
      */
-    if (scene_index == scene_getActiveIndex())
-        audio_out_step_override[slot].active = 0u;
     return preset_applyKitAudioRouting(scene_index, slot);
 }
 
@@ -1674,7 +1568,6 @@ void preset_applySceneSettings(uint8_t scene_index)
      * unchanged).
      */
     preset_clearAllFxSendStepOverrides();
-    preset_clearAllAudioOutStepOverrides(scene_index);
     presetMorph_clearAllStepAutomationOverrides(scene_index);
     instrumentManager_clearSlot6Track7StepDecayOverride();
 
@@ -3547,6 +3440,9 @@ static uint16_t preset_backgroundTrackChunks(uint8_t src_scene, uint8_t track)
  * copied whole.
  * S106 P4: track_sustain_mode is a per-track bit like lop and rmp: a track
  * whose sustain mode differs is not identical, and the track copy carries it.
+ * S106 P7: the generator type/ato byte and the two lane rows are per-track
+ * Scene settings: a track whose generator differs is not identical (S098 P1),
+ * and the track copy carries them.
  * Affiliates: the copy and match functions below.
  */
 #define PRESET_TRACK_REGION_FIELDS(X) \
@@ -3555,7 +3451,10 @@ static uint16_t preset_backgroundTrackChunks(uint8_t src_scene, uint8_t track)
     X(track_loop_exclude) X(track_auto_smooth) X(track_sustain_mode)
 #define PRESET_TRACK_SETTINGS_FIELDS(X) \
     X(midi_channel) X(midi_note) \
-    X(track_morph_length) X(track_morph_scale) X(track_morph_shuffle)
+    X(track_morph_length) X(track_morph_scale) X(track_morph_shuffle) \
+    X(gen.type)
+/* S106 P7: per-track rows of the generator block (5 lanes each). */
+#define PRESET_TRACK_SETTINGS_ROWS(X) X(gen.lane) X(gen.lane_morph)
 #define PRESET_SLOT_SETTINGS_FIELDS(X) \
     X(voice_morph_amount) X(audio_out) X(fx_send_amount) X(fx_send_morph) \
     X(fader_setting)
@@ -3563,9 +3462,9 @@ static uint16_t preset_backgroundTrackChunks(uint8_t src_scene, uint8_t track)
     X(slot6_track7_decay) \
     X(slot6_track7_morph_decay)
 
-_Static_assert(sizeof(scene_settings_t) == 75u,
+_Static_assert(sizeof(scene_settings_t) == 152u,
                "scene_settings_t changed: classify the new field in the S098 "
-               "field lists (presetManager.c), then update 75");
+               "field lists (presetManager.c), then update 152");
 _Static_assert(sizeof(kit_settings_t) == 8u,
                "kit_settings_t changed: classify the new field in the S098 "
                "field lists (presetManager.c), then update 8");
@@ -3675,6 +3574,11 @@ static uint8_t preset_trackMatches(uint8_t track, uint8_t scene_a,
     if (sa->settings.f[track] != sb->settings.f[track]) return 0u;
     PRESET_TRACK_SETTINGS_FIELDS(PM_MATCH_TRACK_SETTING)
 #undef PM_MATCH_TRACK_SETTING
+#define PM_MATCH_TRACK_ROW(f) \
+    if (memcmp(sa->settings.f[track], sb->settings.f[track], \
+               sizeof(sa->settings.f[track])) != 0) return 0u;
+    PRESET_TRACK_SETTINGS_ROWS(PM_MATCH_TRACK_ROW)
+#undef PM_MATCH_TRACK_ROW
     return preset_trackStepsMatch(track, scene_a, scene_b);
 }
 
@@ -4067,6 +3971,11 @@ static uint8_t preset_copyBackgroundTrack(uint8_t track, uint8_t src_scene)
     dst_scene->settings.f[track] = src_scene_data->settings.f[track];
     PRESET_TRACK_SETTINGS_FIELDS(PM_COPY_TRACK_SETTING)
 #undef PM_COPY_TRACK_SETTING
+#define PM_COPY_TRACK_ROW(f) \
+    memcpy(dst_scene->settings.f[track], src_scene_data->settings.f[track], \
+           sizeof(dst_scene->settings.f[track]));
+    PRESET_TRACK_SETTINGS_ROWS(PM_COPY_TRACK_ROW)
+#undef PM_COPY_TRACK_ROW
     return 1u;
 }
 
@@ -4177,6 +4086,7 @@ uint8_t preset_buildBackgroundScene(uint8_t rebuild_in_place,
     }
     if (!rebuild_in_place) {
         *dst = *src;
+        scene_settingsReplaced(SCENE_BACKGROUND_INDEX);   /* S106 P7 RE5 */
         /*
          * D9b: Scene 17 has no chain of its own. A chain evaluated while a
          * background load runs must never fire a queued Scene change.

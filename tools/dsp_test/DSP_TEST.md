@@ -91,6 +91,13 @@ Everything generated goes to `build/` (`make clean` removes it).
 | `pat4_trackhdr` | S106 P4: the PAT4 track header written and read back (byte 6 = sustain mode; bytes 4/5 unchanged; the region size). One break |
 | `liverec_hold` | S106 P4: the sustain-mode release decision, R1 and R3a-R3c with Q23/Q24. One break |
 | `vc_strip` | S106 P4: the key hold's strip of a voice's queued hold bits. One break |
+| `seq_scenemask` | S106 P7: the 64-bit Scene automation restore mask, SM-1..SM-6. Two breaks (32 guard, 32-bit shift) |
+| `im_typeguard` | S106 P7: the shared runtime-type guard on reads and writes, TG-1..TG-5. One break (inclusive range) |
+| `scene_targets` | S106 P7: the 64-row Scene target table (layout B), ST-1..ST-7. Two breaks (shifted lane decode -> ST-3; `valid()` ignoring `gen_laneInUse()` -> ST-5, assessment A1) |
+| `scene_gen` | S106 P7: the generator Scene block and its AutoSave cells, SG-1..SG-3 and SG-5..SG-7. One break (shifted cell base) |
+| `scene_replaced` | S106 P7: RE5, every whole-Scene writer notifies (source scan). One break (deleted calls) |
+| `gen_engine` | S106 P7: the type-agnostic engine (GE-1..GE-14) and the routed read (GR-1..GR-7), with the host-only type `tst`. One break (inverted pass rule) |
+| `menu_genfield` | S106 P7: the Generator page's cell logic (MG-1..MG-7). Two breaks (field merge replaced by assignment -> MG-3; the browse ignoring edit mode -> MG-7, assessment A2) |
 | `samples` | catalogue v2 layout and commit order, WAV conversions, natural order and names |
 | `sampleoptimize` | the optimizer never grows a table, keeps `smpl`, keeps subfolders |
 | `special_tags` | descriptor special tags |

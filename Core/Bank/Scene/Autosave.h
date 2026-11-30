@@ -45,7 +45,14 @@
  * autosave_streamValidationUpdate(), filesystem_autosaveBootReaderBlocking(),
  * and HCNAMES Pattern/Effect provenance.
  */
-#define AUTOSAVE_HEADER_FORMAT_VERSION        3u
+/*
+ * S106 P7 (version 4): the Scene parameter allocation grows 118 -> 182 cells
+ * (live 76 -> 153, the generator block at 76..152) and the Effect region
+ * moves 128 -> 192 and shrinks 512 -> 448 (437 parameter cells; 419 live).
+ * Records and masks keep their size. A v3 record is rejected and a fresh
+ * baseline is created (no migration).
+ */
+#define AUTOSAVE_HEADER_FORMAT_VERSION        4u
 #define AUTOSAVE_HEADER_COMMIT_VALID        0xa5u
 
 /*
@@ -61,7 +68,7 @@
 #define AUTOSAVE_BANK_SECTION_BYTES         128u
 #define AUTOSAVE_SCENE_COUNT                 16u
 #define AUTOSAVE_SCENE_SECTION_BYTES       1920u
-#define AUTOSAVE_EFFECT_SECTION_BYTES       512u
+#define AUTOSAVE_EFFECT_SECTION_BYTES       448u
 #define AUTOSAVE_KIT_SECTION_BYTES         1280u
 #define AUTOSAVE_INSTRUMENTS_PER_KIT          6u
 #define AUTOSAVE_INSTRUMENT_RECORD_BYTES    192u
@@ -177,24 +184,24 @@
 /*
  * One Scene's relative regions and explicit parameter allocation.
  *
- * Scene source occupies bytes 8..9; parameters occupy bytes 10..127, of
- * which indices 0..44 exist (40 = Effect Morph amount, Session 072; 41..44 =
- * the bus compressor's cmp/cam/ctm/csc, S074). The
- * Effect region (128..639) holds a 3-byte type token, an 8-byte name, and
- * 419 live parameter bytes from Effect-relative offset 11. Kit begins at
- * 640: source at 8..9, parameters at 10..127, then six 192-byte Instruments,
- * ending at 1,920.
+ * Scene source occupies bytes 8..9; parameters occupy bytes 10..191, of
+ * which indices 0..152 exist (40 = Effect Morph amount, Session 072; 41..44 =
+ * the bus compressor's cmp/cam/ctm/csc, S074; 76..152 = the S106 P7 generator
+ * block). The Effect region (192..639) holds a 3-byte type token, an 8-byte
+ * name, and 419 live parameter bytes from Effect-relative offset 11. Kit
+ * begins at 640: source at 8..9, parameters at 10..127, then six 192-byte
+ * Instruments, ending at 1,920.
  */
 #define AUTOSAVE_SCENE_NAME_OFFSET              0u
 #define AUTOSAVE_SCENE_PARAMETERS_OFFSET       10u
-#define AUTOSAVE_SCENE_PARAMETER_ALLOC_BYTES  118u
-#define AUTOSAVE_SCENE_PARAMETER_LIVE_BYTES    76u  /* S080 G: +4 Scene chain cells (72..75) */
-#define AUTOSAVE_EFFECT_OFFSET                128u
+#define AUTOSAVE_SCENE_PARAMETER_ALLOC_BYTES  182u
+#define AUTOSAVE_SCENE_PARAMETER_LIVE_BYTES   153u  /* S106 P7: + generator block 76..152 */
+#define AUTOSAVE_EFFECT_OFFSET                192u
 #define AUTOSAVE_EFFECT_TYPE_OFFSET             0u
 #define AUTOSAVE_EFFECT_TYPE_BYTES              3u
 #define AUTOSAVE_EFFECT_NAME_OFFSET             3u
 #define AUTOSAVE_EFFECT_PARAMETERS_OFFSET      11u
-#define AUTOSAVE_EFFECT_PARAMETER_ALLOC_BYTES  501u
+#define AUTOSAVE_EFFECT_PARAMETER_ALLOC_BYTES  437u
 #define AUTOSAVE_EFFECT_PARAM_COUNT            419u
 #define AUTOSAVE_EFFECT_SOURCE_OFFSET \
     (AUTOSAVE_EFFECT_PARAMETERS_OFFSET + AUTOSAVE_EFFECT_PARAM_COUNT)
@@ -274,7 +281,13 @@ typedef enum {
      */
     AUTOSAVE_SCENE_PARAM_CHAIN_CONDITION_BASE = 72,
     AUTOSAVE_SCENE_PARAM_CHAIN_NEXT_BASE = 74,
-    AUTOSAVE_SCENE_PARAM_COUNT = 76
+    /*
+     * S106 P7: the generator block (scene_gen_settings_t), 77 cells in its
+     * byte order: type/ato 76..82, lanes 83..117, Morph lanes 118..152.
+     * Owner: scene_setGenByte().
+     */
+    AUTOSAVE_SCENE_PARAM_GEN_BASE = 76,
+    AUTOSAVE_SCENE_PARAM_COUNT = 153
 } autosave_scene_parameter_t;
 
 /*

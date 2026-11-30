@@ -70,6 +70,7 @@
 #include "PatternStackService.h"
 #include "LiveRecord.h"
 #include "copyClearService.h"
+#include "GeneratorEngine.h"
 
 /* -----------------------------------------------------------------------
 ** TIM6 registers (APB1, base 0x40001000)
@@ -266,6 +267,12 @@ void timebase_serviceFrontPanel(void)
      */
     liveRec_service();
     patSvc_tick();
+    /*
+     * S106 P7: one bounded generator pass after the Pattern stack service,
+     * so a rebuild reads the Pattern with this pass's queued edits applied
+     * (S106 P5 V11). With no type registered it only clears the dirty mask.
+     */
+    gen_service();
 
     /*
      * Advance one bounded held-COPY job after PatternStackService.

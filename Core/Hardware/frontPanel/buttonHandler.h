@@ -21,7 +21,11 @@
 #define SELECT_MODE_LOAD_SAVE   0x03
 /* SHIFT+PERF selects the Effect page; the retired Euklid mode is compiled out. */
 #define SELECT_MODE_FX          0x05
-/* 0x06 (SHIFT+MODE STEP) was the SOM generator; unused since S097. */
+/*
+ * SHIFT+MODE STEP: the Generator page (S106 P7; S106 P6 §3.1). Was the SOM
+ * generator until S097. buttonHandler_getMode() reports it; LEDs blink MODE3.
+ */
+#define SELECT_MODE_GEN         0x06
 #define SELECT_MODE_MENU        0x07
 
 /*

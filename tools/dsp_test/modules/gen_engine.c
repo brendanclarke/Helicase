@@ -1,225 +1,440 @@
 /*
- * gen_engine.c - host laws for GeneratorEngine (S106 P1).
+ * gen_engine.c - host laws GE-1 .. GE-14 (HP7) and GR-1 .. GR-7 (HP6) for
+ * the type-agnostic generator engine and the routed step read (S106 P7).
  *
- * What:       compiles GeneratorEngine.h/.c from their own text
- *             (build/gen/GeneratorEngine.host.h/.c, extract.py --body) over
- *             the stand-ins of gen_host.h, and checks (part 1, step 4):
- *               GE-1  off everywhere: after gen_init() and seven
- *                     gen_service() passes every mask is 0 and gen_readStep()
- *                     returns 0 with the default specials
- *                     (63/100/0/0/0/0/100);
- *               GE-4  packing: a two-part field { {1,4,3}, {0,6,1} } (the
- *                     `in3` shape) set to every value 0..13 into lanes of 0x7F
- *                     reads back, changes only bits 4..6 of lane 1 and bit 6
- *                     of lane 0, returns the lane mask 0x03, and clamps 15 to
- *                     13;
- *               GE-5  Morph: an ordered field 2 -> 10 gives 2 / 6 / 10 at
- *                     amounts 0 / 128 / 255; a ZERO_OFF field 0 -> 5 gives 0
- *                     at 127 and 5 at 128; an unordered field switches at 128;
- *               GE-8  overrides: gen_setStepOverride(2, 1, 0x55) requests
- *                     track 2 and the effective lane 1 is 0x55;
- *                     gen_clearAllStepOverrides() requests it again and lane 1
- *                     returns to its Normal value.
- * Why:        the engine decides what every generator track plays; the field
- *             packing is the single rule the menu, automation and the arp
- *             share. The Makefile break drops a split field's second part and
- *             must fail GE-4.
- * Inputs:     none.  Outputs: a line per failure; exit 1 on any.
+ * What:       compiles the firmware's GeneratorEngine.c with -DGEN_HOST_TEST
+ *             and the extracted seq_stepRead()/seq_stepAutoCount() over this
+ *             file's host state (gen_host.h), and checks the rebuild triggers,
+ *             the budget, the shared input scan, fields, Morph, the seeded
+ *             random source, the pass-through rule, the overlays, the type
+ *             change, the lane queries, RE5 and the routed read. HP6 and HP7
+ *             share one binary because both need the same engine object.
+ * Why:        a type must be data only (C2). tst is the whole test type:
+ *             one registry row, one field table and one build() - the engine
+ *             supplies everything else. The Makefile break inverts
+ *             gen_passes() (GE-9 must fail).
+ * Inputs:     none.  Outputs: one line per failed law; exit 1 on any.
  * Accessors:  make -C tools/dsp_test gen_engine.
- * Affiliates: gen_host.h, Core/Bank/Scene/Pattern/GeneratorEngine.c/.h.
+ * Affiliates: Core/Bank/Scene/Pattern/GeneratorEngine.c, sequencer.c.
  */
-#include "gen_pd.h"
-#include "gen_cfg.h"
-#include "gen_cc.h"
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 #include "gen_host.h"
-#include "GeneratorEngine.host.h"
+#include "GeneratorEngine.h"
 
-/*
- * Stand-ins that need the engine header's constants (gen_host.h is included
- * before it): the SceneData type getter's clamp to GEN_TYPE_COUNT, and the
- * type setter, which notifies the engine as the firmware setter does.
- */
-static uint8_t scene_getGenType(uint8_t s, uint8_t t)
+/* The shared host state (gen_host.h declares it). */
+scene_gen_settings_t host_gen[GEN_HOST_SCENES];
+uint8_t host_played[NUM_TRACKS];
+uint8_t host_active;
+uint8_t host_len[NUM_TRACKS] = { 16u, 16u, 16u, 16u, 16u, 16u, 16u };
+uint8_t host_amount[GEN_HOST_SCENES][6];
+uint8_t host_trig[GEN_HOST_SCENES][NUM_TRACKS][NUM_STEPS];
+pat_step_specials_t host_spec[GEN_HOST_SCENES][NUM_TRACKS][NUM_STEPS];
+pat_scene_region_t host_region[GEN_HOST_SCENES];
+uint32_t host_tim2;
+uint8_t host_sustain_calls;
+uint8_t host_release_calls;
+uint8_t host_release_brk;
+
+/* The firmware's index math, so gen_fieldsOfTarget() means what it means. */
+uint8_t sceneModTarget_genLaneOf(uint16_t id, uint8_t *track, uint8_t *lane)
 {
-	const uint8_t type = (uint8_t)(scene_getGenTypeRaw(s, t) & GEN_TYPE_MASK);
+    uint8_t index;
+    uint8_t k;
 
-	return (type < GEN_TYPE_COUNT) ? type : (uint8_t)GEN_TYPE_OFF;
+    if (id < 384u)
+        return 0u;
+    index = (uint8_t)(id - 384u);
+    if (index >= 8u && index <= 13u)
+        k = (uint8_t)(index - 8u);
+    else if (index >= 35u && index <= 63u)
+        k = (uint8_t)(index - 29u);
+    else
+        return 0u;
+    if (track) *track = (uint8_t)(k / 5u);
+    if (lane) *lane = (uint8_t)(k % 5u);
+    return 1u;
 }
 
-void gen_sceneSettingChanged(uint8_t scene_index, uint8_t track);
+#include "gen_engine_seqfuncs.c"
 
-static void scene_setGenType(uint8_t s, uint8_t t, uint8_t type)
+/* ---- the test type tst: one row, one field table, one build() ---- */
+static const gen_field_desc_t tstFields[] = {
+    { "ofs", "Offset  ", 0, 0u, 0u, 7u, 128u, 0u,
+      GEN_FIELD_ORDERED | GEN_FIELD_OFF_ZERO },
+    { "amt", "Amount  ", 0, 1u, 0u, 7u, 128u, 0u, GEN_FIELD_ORDERED }
+};
+
+static void tstBuild(const gen_build_ctx_t *ctx)
 {
-	if (s >= GEN_HOST_SCENES || t >= 7u)
-		return;
-	host_type[s][t] = (uint8_t)((host_type[s][t] & GEN_ATO_BIT) |
-	                            (type & GEN_TYPE_MASK));
-	gen_sceneSettingChanged(s, t);
+    uint8_t s;
+    gen_input_t in;
+
+    for (s = 0u; s < ctx->len; s++) {
+        int16_t n;
+
+        if (!gen_readInput(ctx->track, ctx->scene, s, &in))
+            continue;
+        ctx->trig[s >> 3] |= (uint8_t)(1u << (s & 7u));
+        n = (int16_t)in.note +
+            ((ctx->lane[0] == 0u) ? 0 : (int16_t)ctx->lane[0] - 64);
+        if (n < 0) n = 0;
+        if (n > 127) n = 127;
+        ctx->spec[s][0] = (uint8_t)n;
+        ctx->spec[s][1] = in.vel;
+        ctx->spec[s][2] = in.cond;
+        ctx->spec[s][3] = in.rlt;
+    }
 }
 
-#include "GeneratorEngine.host.c"
+const gen_type_desc_t gen_typeTst = {
+    "tst", "Test    ", tstFields, 2u,
+    GEN_F_PASS_WHEN_EMPTY | GEN_F_SUSTAIN_ON,
+    { PAT_SPECIAL_NOTE_BIT, PAT_SPECIAL_VEL_BIT, PAT_SPECIAL_COND_BIT,
+      PAT_SPECIAL_ROLL_BIT },
+    tstBuild
+};
 
+const gen_type_desc_t *const gen_hostRegistry[] = { &gen_typeOff, &gen_typeTst };
+const uint8_t gen_hostRegistryCount = 2u;
+
+/* ---- helpers ---- */
 static int failures;
 
 static void expect(int cond, const char *msg, unsigned a, unsigned b)
 {
-	if (!cond) {
-		printf("FAIL: %s (%u, %u)\n", msg, a, b);
-		failures++;
-	}
+    if (!cond) {
+        printf("FAIL: %s (%u, %u)\n", msg, a, b);
+        failures++;
+    }
 }
 
-static void ge1_offEverywhere(void)
+static void resetAll(void)
 {
-	pat_step_specials_t sp;
-	uint8_t i;
-	uint8_t trig;
+    unsigned i;
 
-	memset(host_type, 0, sizeof(host_type));
-	host_resetPatterns();
-	gen_init();
-	for (i = 0u; i < 7u; i++)
-		gen_service();
-	expect(gen_activeMask == 0u, "GE-1: activeMask 0", gen_activeMask, 0u);
-	expect(gen_readyMask == 0u, "GE-1: readyMask 0", gen_readyMask, 0u);
-	expect(gen_passMask == 0u, "GE-1: passMask 0", gen_passMask, 0u);
-	expect(gen_atoOffMask == 0u, "GE-1: atoOffMask 0", gen_atoOffMask, 0u);
-	for (i = 0u; i < 7u; i++) {
-		memset(&sp, 0xA5, sizeof(sp));
-		trig = gen_readStep(i, 0u, 1u, &sp);
-		expect(trig == 0u, "GE-1: readStep trigger 0", i, trig);
-		expect(sp.note == 63u && sp.velocity == 100u && sp.condition == 0u &&
-		       sp.roll == 0u && sp.timing == 0u && sp.rhythm == 0u &&
-		       sp.fill == 100u, "GE-1: readStep default specials", i,
-		       sp.note);
-	}
+    memset(host_gen, 0, sizeof(host_gen));
+    memset(host_amount, 0, sizeof(host_amount));
+    for (i = 0u; i < NUM_TRACKS; i++) {
+        host_played[i] = 0u;
+        host_len[i] = 16u;
+    }
+    host_active = 0u;
+    host_sustain_calls = host_release_calls = 0u;
+    host_release_brk = 0xFFu;
+    host_tim2 = 0u;
+    gen_readyMask = 0u;
+    gen_passMask = 0u;
+    gen_activeMask = 0u;
+    host_resetPatterns();
 }
 
-static void ge4_packing(void)
+/* Let every pending request finish (each pass builds at most one track). */
+static void drainRequests(void)
 {
-	static const gen_field_desc_t in3 = {
-		"in3", "Interval", 14u, 0u, 0u, 0, 0, 2u,
-		{ { 1u, 4u, 3u }, { 0u, 6u, 1u } }
-	};
-	uint8_t v;
+    unsigned i;
 
-	for (v = 0u; v < 14u; v++) {
-		uint8_t lane[GEN_LANES] = { 0x7Fu, 0x7Fu, 0x7Fu, 0x7Fu };
-		uint8_t touched = gen_fieldSet(&in3, v, lane);
-
-		expect(gen_fieldGet(&in3, lane) == v, "GE-4: value reads back", v,
-		       gen_fieldGet(&in3, lane));
-		expect((lane[0] & (uint8_t)~0x40u) == (0x7Fu & (uint8_t)~0x40u),
-		       "GE-4: lane 0 only bit 6 changes", v, lane[0]);
-		expect((lane[1] & (uint8_t)~0x70u) == (0x7Fu & (uint8_t)~0x70u),
-		       "GE-4: lane 1 only bits 4..6 change", v, lane[1]);
-		expect(lane[2] == 0x7Fu && lane[3] == 0x7Fu,
-		       "GE-4: lanes 2 and 3 untouched", lane[2], lane[3]);
-		expect(touched == 0x03u, "GE-4: touched mask 0x03", v, touched);
-	}
-	{
-		uint8_t lane[GEN_LANES] = { 0u, 0u, 0u, 0u };
-
-		(void)gen_fieldSet(&in3, 15u, lane);
-		expect(gen_fieldGet(&in3, lane) == 13u, "GE-4: 15 clamps to 13",
-		       gen_fieldGet(&in3, lane), 13u);
-	}
-}
-
-static void ge5_morph(void)
-{
-	static const gen_field_desc_t fields[3] = {
-		/* ordered 0..15 in lane 0 bits 0..3 */
-		{ "ord", "Ordered ", 16u, 0u, GEN_FIELD_ORDERED, 0, 0, 1u,
-		  { { 0u, 0u, 4u }, { 0u, 0u, 0u } } },
-		/* ordered, index 0 = off, in lane 1 bits 0..3 */
-		{ "zof", "ZeroOff ", 14u, 0u, GEN_FIELD_ORDERED | GEN_FIELD_ZERO_OFF,
-		  0, 0, 1u, { { 1u, 0u, 4u }, { 0u, 0u, 0u } } },
-		/* unordered 0..3 in lane 2 bits 0..1 */
-		{ "uno", "Unorderd", 4u, 0u, 0u, 0, 0, 1u,
-		  { { 2u, 0u, 2u }, { 0u, 0u, 0u } } },
-	};
-	static const gen_type_desc_t d = {
-		"tst", "Test    ", 3u, fields, 0u, 0, { 0u, 0u, 0u, 0u }, 0u, 0u,
-		0, 0, 0
-	};
-	uint8_t n[GEN_LANES] = { 0u, 0u, 0u, 0u };
-	uint8_t m[GEN_LANES] = { 0u, 0u, 0u, 0u };
-	uint8_t out[GEN_LANES];
-
-	(void)gen_fieldSet(&fields[0], 2u, n);
-	(void)gen_fieldSet(&fields[0], 10u, m);
-	(void)gen_fieldSet(&fields[1], 0u, n);
-	(void)gen_fieldSet(&fields[1], 5u, m);
-	(void)gen_fieldSet(&fields[2], 1u, n);
-	(void)gen_fieldSet(&fields[2], 3u, m);
-
-	gen_morphLanes(&d, n, m, 0u, out);
-	expect(gen_fieldGet(&fields[0], out) == 2u, "GE-5: ordered at 0 is 2",
-	       gen_fieldGet(&fields[0], out), 2u);
-	gen_morphLanes(&d, n, m, 128u, out);
-	expect(gen_fieldGet(&fields[0], out) == 6u, "GE-5: ordered at 128 is 6",
-	       gen_fieldGet(&fields[0], out), 6u);
-	gen_morphLanes(&d, n, m, 255u, out);
-	expect(gen_fieldGet(&fields[0], out) == 10u, "GE-5: ordered at 255 is 10",
-	       gen_fieldGet(&fields[0], out), 10u);
-
-	gen_morphLanes(&d, n, m, 127u, out);
-	expect(gen_fieldGet(&fields[1], out) == 0u, "GE-5: zero-off at 127 is 0",
-	       gen_fieldGet(&fields[1], out), 0u);
-	expect(gen_fieldGet(&fields[2], out) == 1u,
-	       "GE-5: unordered at 127 keeps Normal",
-	       gen_fieldGet(&fields[2], out), 1u);
-	gen_morphLanes(&d, n, m, 128u, out);
-	expect(gen_fieldGet(&fields[1], out) == 5u, "GE-5: zero-off at 128 is 5",
-	       gen_fieldGet(&fields[1], out), 5u);
-	expect(gen_fieldGet(&fields[2], out) == 3u,
-	       "GE-5: unordered at 128 switches",
-	       gen_fieldGet(&fields[2], out), 3u);
-}
-
-static void ge8_overrides(void)
-{
-	const uint8_t s = 4u;
-	uint8_t out[GEN_LANES];
-
-	memset(host_type, 0, sizeof(host_type));
-	gen_init();
-	gen_requestMask = 0u;
-	host_played[2] = s;
-	host_lane[s][2][0] = 0x11u;
-	host_lane[s][2][1] = 0x22u;
-	host_lane[s][2][2] = 0x33u;
-	host_lane[s][2][3] = 0x44u;
-
-	gen_setStepOverride(2u, 1u, 0x55u);
-	expect(((gen_requestMask >> 2) & 1u) == 1u,
-	       "GE-8: an override requests its track", gen_requestMask, 0u);
-	gen_effectiveLanes(2u, s, out);
-	expect(out[1] == 0x55u, "GE-8: the overridden lane is effective",
-	       out[1], 0x55u);
-	expect(out[0] == 0x11u && out[2] == 0x33u && out[3] == 0x44u,
-	       "GE-8: the other lanes stay Normal", out[0], out[2]);
-
-	gen_requestMask = 0u;
-	gen_clearAllStepOverrides();
-	expect(((gen_requestMask >> 2) & 1u) == 1u,
-	       "GE-8: clearing requests the track again", gen_requestMask, 0u);
-	gen_effectiveLanes(2u, s, out);
-	expect(out[1] == 0x22u, "GE-8: lane 1 returns to Normal", out[1], 0x22u);
+    for (i = 0u; i < 3u * NUM_TRACKS; i++)
+        gen_service();
 }
 
 int main(void)
 {
-	ge1_offEverywhere();
-	ge4_packing();
-	ge5_morph();
-	ge8_overrides();
+    uint8_t lane[GEN_LANES];
+    uint8_t mask[PATTERN_TRACK_BYTES];
+    unsigned i;
 
-	if (failures) {
-		printf("gen_engine: %d failure(s)\n", failures);
-		return 1;
-	}
-	printf("gen_engine: GE-1, GE-4, GE-5, GE-8 pass\n");
-	return 0;
+    /* GE-1: a switch clears ready and requests; another Scene does nothing;
+     * a type change clears ready. */
+    resetAll();
+    drainRequests();
+    gen_readyMask = 0x7Fu;
+    gen_tracksSwitched(0x01u);
+    expect((gen_readyMask & 0x01u) == 0u, "GE-1: switch clears ready", 0u, 0u);
+    host_gen[0].type[0] = 0u;
+    gen_readyMask = 0x7Fu;
+    gen_sceneSettingChanged(1u, 0u);
+    expect((gen_readyMask & 0x01u) != 0u, "GE-1: another Scene does nothing",
+           0u, 0u);
+    host_gen[0].type[0] = 1u;
+    gen_readyMask = 0x7Fu;
+    gen_sceneSettingChanged(0u, 0u);
+    expect((gen_readyMask & 0x01u) == 0u, "GE-1: type change clears ready",
+           0u, 0u);
+
+    /* GE-2: one track per gen_service() pass. */
+    resetAll();
+    drainRequests();
+    for (i = 0u; i < 3u; i++)
+        host_gen[0].type[i] = 1u;
+    gen_tracksSwitched(0x07u);
+    gen_service();
+    expect(__builtin_popcount(gen_readyMask & 0x07u) == 1,
+           "GE-2: one rebuild per pass", gen_readyMask, 0u);
+
+    /* GE-3: gen_buildNow() stops at the budget; the rest build later. */
+    resetAll();
+    drainRequests();
+    for (i = 0u; i < 4u; i++)
+        host_gen[0].type[i] = 1u;
+    gen_tracksSwitched(0x0Fu);
+    host_tim2 = 0u;
+    gen_buildNow(0x0Fu);
+    expect(__builtin_popcount(gen_readyMask & 0x0Fu) == 1,
+           "GE-3: the budget allows one build", gen_readyMask, 0u);
+    gen_service();
+    expect(__builtin_popcount(gen_readyMask & 0x0Fu) == 2,
+           "GE-3: one more at the service pass", gen_readyMask, 0u);
+
+    /* GE-4: gen_relMask() marks empty rel steps only. */
+    resetAll();
+    host_region[0].address[0][3] = PAT_ADDR_SPECIALS_BIT | 1u;
+    host_spec[0][0][3].roll = SEQ_ROLL_REL;
+    host_trig[0][0][3] = 1u;              /* active: not an empty step */
+    host_region[0].address[0][5] = PAT_ADDR_SPECIALS_BIT | 1u;
+    host_spec[0][0][5].roll = SEQ_ROLL_REL;
+    gen_relMask(0u, 0u, 16u, mask);
+    expect((mask[0] & (1u << 3)) == 0u, "GE-4: an active step is not marked",
+           0u, 0u);
+    expect((mask[0] & (1u << 5)) != 0u, "GE-4: an empty rel step is marked",
+           0u, 0u);
+
+    /* GE-5: field get/set/merge keep the other bits. */
+    {
+        uint8_t l[GEN_LANES] = { 0x55u, 0x00u, 0u, 0u, 0u };
+        const gen_field_desc_t *f = &tstFields[1];
+
+        gen_fieldSet(f, 100u, l);
+        expect(gen_fieldGet(f, l) == 100u && l[0] == 0x55u,
+               "GE-5: set keeps lane 0", l[0], l[1]);
+        expect(gen_fieldMergeLane(f, 0x83u, 7u) == 0x07u,
+               "GE-5: merge keeps the other bits", 0u, 0u);
+    }
+
+    /* GE-6: gen_fieldText3(): off, +12, -5, names. */
+    {
+        char out[3];
+        gen_field_desc_t f = { 0, 0, 0, 0u, 0u, 7u, 128u, 0u,
+                               GEN_FIELD_SIGNED };
+        static const char names[3][4] = { "aaa", "bbb", "ccc" };
+        gen_field_desc_t g = { 0, 0, names, 0u, 0u, 2u, 3u, 0u, 0u };
+
+        gen_fieldText3(&tstFields[0], 0u, out);
+        expect(out[0] == 'o' && out[1] == 'f' && out[2] == 'f',
+               "GE-6: 0 with OFF_ZERO is off", 0u, 0u);
+        gen_fieldText3(&f, 76u, out);
+        expect(out[0] == '+' && out[1] == '1' && out[2] == '2',
+               "GE-6: signed +12", out[0], out[2]);
+        gen_fieldText3(&f, 59u, out);
+        expect(out[0] == '-' && out[2] == '5',
+               "GE-6: signed -5", out[0], out[2]);
+        gen_fieldText3(&g, 1u, out);
+        expect(out[0] == 'b' && out[1] == 'b' && out[2] == 'b',
+               "GE-6: names are used", out[0], out[2]);
+    }
+
+    /* GE-7: Morph ORDERED stepping and the 50 % switch. */
+    resetAll();
+    host_gen[0].type[0] = 1u;
+    host_gen[0].lane[0][1] = 10u;
+    host_gen[0].lane_morph[0][1] = 110u;
+    host_amount[0][0] = 127u;
+    gen_effectiveLanes(0u, 0u, lane);
+    expect(lane[1] == 60u, "GE-7: ORDERED 127 steps to 60", lane[1], 0u);
+    host_amount[0][0] = 255u;
+    gen_effectiveLanes(0u, 0u, lane);
+    expect(lane[1] == 110u, "GE-7: ORDERED 255 lands on Morph", lane[1], 0u);
+    host_gen[0].lane[0][0] = 0u;
+    host_gen[0].lane_morph[0][0] = 50u;
+    host_amount[0][0] = 127u;
+    gen_effectiveLanes(0u, 0u, lane);
+    expect(lane[0] == 0u, "GE-7: OFF_ZERO keeps Normal below 50 %", lane[0], 0u);
+    host_amount[0][0] = 128u;
+    gen_effectiveLanes(0u, 0u, lane);
+    expect(lane[0] == 50u, "GE-7: OFF_ZERO switches at 50 %", lane[0], 0u);
+
+    /* GE-8: the seeded random source repeats. */
+    expect(gen_rand8(0x12345678u, 7u) == gen_rand8(0x12345678u, 7u) &&
+           gen_rand8(0x12345678u, 7u) != gen_rand8(0x12345678u, 8u),
+           "GE-8: gen_rand8 repeats per (seed, k)", 0u, 0u);
+
+    /* GE-9: ofs 0 passes through (PASS_WHEN_EMPTY). */
+    resetAll();
+    drainRequests();
+    host_gen[0].type[0] = 1u;
+    gen_tracksSwitched(0x01u);
+    gen_service();
+    expect((gen_passMask & 0x01u) != 0u, "GE-9: ofs 0 passes through",
+           gen_passMask, 0u);
+
+    /* GE-10: overlays set/clear; the transport clear lands at the service. */
+    resetAll();
+    drainRequests();
+    host_gen[0].type[0] = 1u;
+    host_gen[0].lane[0][2] = 1u;
+    gen_tracksSwitched(0x01u);
+    gen_buildNow(0x01u);
+    gen_setStepOverride(0u, 2u, 77u);
+    gen_effectiveLanes(0u, 0u, lane);
+    expect(lane[2] == 77u, "GE-10: the overlay wins", lane[2], 0u);
+    gen_clearAllStepOverrides();
+    gen_service();
+    gen_effectiveLanes(0u, 0u, lane);
+    expect(lane[2] == 1u, "GE-10: the transport clear restores the lane",
+           lane[2], 0u);
+
+    /* GE-11: a type change resets both lane sets, keeps ato, sets sustain
+     * only in the primary Scene and releases holds only on the played Scene. */
+    resetAll();
+    host_gen[0].type[0] = 0x80u;      /* off, ato set */
+    memset(host_gen[0].lane[0], 0x55, GEN_LANES);
+    memset(host_gen[0].lane_morph[0], 0x55, GEN_LANES);
+    gen_setType(0u, 0u, 1u, 1u);
+    expect(host_gen[0].type[0] == 0x81u, "GE-11: type keeps ato",
+           host_gen[0].type[0], 0u);
+    expect(host_gen[0].lane[0][0] == 0u &&
+           host_gen[0].lane_morph[0][0] == 0u,
+           "GE-11: both lane sets take the defaults",
+           host_gen[0].lane[0][0], host_gen[0].lane_morph[0][0]);
+    expect(host_sustain_calls == 1u, "GE-11: sustain on for the primary Scene",
+           host_sustain_calls, 0u);
+    expect(host_release_calls == 1u && host_release_brk == 0u,
+           "GE-11: holds released on the played Scene", host_release_calls, 0u);
+    host_sustain_calls = host_release_calls = 0u;
+    gen_setType(1u, 1u, 1u, 0u);
+    expect(host_sustain_calls == 0u, "GE-11: no sustain auto-on for fan-out",
+           host_sustain_calls, 0u);
+    expect(host_release_calls == 0u, "GE-11: no release off the played Scene",
+           host_release_calls, 0u);
+    {
+        uint8_t before = host_gen[0].type[0];
+
+        gen_setType(0u, 0u, 1u, 1u);
+        expect(host_gen[0].type[0] == before,
+               "GE-11: an unchanged type writes nothing", 0u, 0u);
+    }
+
+    /* GE-12: laneInUse and fieldsOfTarget. */
+    resetAll();
+    host_gen[0].type[0] = 1u;
+    expect(gen_laneInUse(0u, 0u) != 0u && gen_laneInUse(0u, 1u) != 0u &&
+           gen_laneInUse(0u, 2u) == 0u,
+           "GE-12: only lanes with a field are in use", 0u, 0u);
+    expect(gen_fieldsOfTarget(0u, 0u, 384u + 8u) == 0x01u,
+           "GE-12: lane 0 drives field 0", 0u, 0u);
+    expect(gen_fieldsOfTarget(0u, 0u, 384u + 9u) == 0x02u,
+           "GE-12: lane 1 drives field 1", 0u, 0u);
+
+    /* GE-13: RE5 requests every track playing the Scene. */
+    resetAll();
+    drainRequests();
+    host_gen[0].type[0] = 1u;
+    host_gen[0].type[2] = 1u;
+    host_played[0] = 0u;
+    host_played[2] = 0u;
+    host_played[4] = 1u;
+    drainRequests();
+    gen_readyMask = 0x7Fu;
+    gen_sceneReplaced(0u);
+    expect((gen_readyMask & 0x05u) == 0u && (gen_readyMask & 0x10u) != 0u,
+           "GE-13: the Scene's tracks are as if switched",
+           gen_readyMask, 0u);
+
+    /* GE-14: tst needs no engine code - it is this file's row, table and
+     * build; the engine dispatched it above. */
+    expect(gen_typeCount() == 2u && gen_typeDesc(1u) == &gen_typeTst,
+           "GE-14: the test type is data only", gen_typeCount(), 0u);
+
+    /* GR-1: with only off registered the read is the Pattern bit and
+     * specials (the inert-identity gate). */
+    resetAll();
+    host_trig[0][2][7] = 1u;
+    host_spec[0][2][7].note = 40u;
+    host_spec[0][2][7].roll = 3u;
+    {
+        pat_step_specials_t sp;
+
+        expect(seq_stepRead(2u, 0u, 7u, &sp) == 1u && sp.note == 40u &&
+               sp.roll == 3u,
+               "GR-1: an off track reads the Pattern", sp.note, sp.roll);
+    }
+
+    /* GR-2: tst routed - trigger and specials both come from the store. */
+    resetAll();
+    drainRequests();
+    host_gen[0].type[0] = 1u;
+    host_gen[0].lane[0][0] = 64u;      /* no transpose */
+    host_trig[0][0][2] = 1u;
+    host_spec[0][0][2].note = 50u;
+    host_spec[0][0][2].velocity = 111u;
+    host_spec[0][0][2].roll = 1u;
+    gen_tracksSwitched(0x01u);
+    gen_buildNow(0x01u);
+    {
+        pat_step_specials_t sp;
+
+        expect(seq_stepRead(0u, 0u, 2u, &sp) == 1u && sp.note == 50u &&
+               sp.velocity == 111u && sp.roll == 1u,
+               "GR-2: the routed read comes from the store", sp.note,
+               sp.velocity);
+
+        /* GR-3: the store does not follow a later Pattern edit (an input
+         * sus does not reach the output until the next build). */
+        host_spec[0][0][2].roll = 4u;   /* sus in the input */
+        expect(seq_stepRead(0u, 0u, 2u, &sp) == 1u && sp.roll == 1u,
+               "GR-3: the built note keeps its own roll", sp.roll, 0u);
+    }
+
+    /* GR-4: a Pattern rel on an empty store step opens no window. */
+    {
+        pat_step_specials_t sp;
+
+        expect(seq_stepRead(0u, 0u, 5u, &sp) == 0u &&
+               SEQ_ROLL_IS_RATE(sp.roll) == 0u,
+               "GR-4: no Pattern rel on a routed track", sp.roll, 0u);
+    }
+
+    /* GR-5: a pass-through track reads the Pattern. */
+    resetAll();
+    drainRequests();
+    host_gen[0].type[0] = 1u;          /* ofs 0 -> pass */
+    host_trig[0][0][4] = 1u;
+    host_spec[0][0][4].note = 33u;
+    gen_tracksSwitched(0x01u);
+    gen_service();
+    {
+        pat_step_specials_t sp;
+
+        expect((gen_passMask & 0x01u) != 0u &&
+               seq_stepRead(0u, 0u, 4u, &sp) == 1u && sp.note == 33u,
+               "GR-5: pass reads the Pattern", sp.note, 0u);
+    }
+
+    /* GR-6: ready clear reads 0 with defaults. */
+    {
+        pat_step_specials_t sp;
+
+        gen_readyMask = 0u;
+        expect(gen_readStep(0u, 2u, &sp) == 0u && sp.note == 63u &&
+               sp.fill == 100u,
+               "GR-6: not ready reads 0 with defaults", sp.note, sp.fill);
+    }
+
+    /* GR-7: ato off queues no automation count. */
+    resetAll();
+    drainRequests();
+    host_gen[0].type[0] = 1u;          /* ato off */
+    gen_tracksSwitched(0x01u);
+    gen_service();
+    host_region[0].address[0][1] = PAT_ADDR_SPECIALS_BIT | 1u;
+    expect(seq_stepAutoCount(0u, 0u, 1u) == 0u,
+           "GR-7: ato off reads no automation", 0u, 0u);
+
+    if (failures) {
+        printf("gen_engine: %d failure(s)\n", failures);
+        return 1;
+    }
+    printf("gen_engine: GE-1..GE-14 and GR-1..GR-7 pass\n");
+    return 0;
 }

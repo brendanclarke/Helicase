@@ -4,6 +4,7 @@
 #include "MidiPitch.h"
 #include "MidiDefs.h"
 #include "InstrumentManager.h"   /* S104 P1: the track-7 decay row mapping */
+#include "GeneratorEngine.h"      /* S106 P7: the one change notice */
 #include <string.h>
 
 /*
@@ -305,6 +306,57 @@ void scene_setTrackMidiChannel(uint8_t scene_index, uint8_t track,
     scene_storeParameterByte(
         scene_index, &scene->settings.midi_channel[track],
         (uint8_t)(AUTOSAVE_SCENE_PARAM_MIDI_CHANNEL_BASE + track), channel);
+}
+
+void scene_setGenByte(uint8_t scene_index, uint8_t offset, uint8_t value)
+{
+    scene_t *scene = scene_get(scene_index);
+
+    /*
+     * Store one generator byte (S106 P7; contract in SceneData.h).
+     *
+     * What: offset < NUM_TRACKS is a type byte (bit 7 = ato, kept); every
+     * other offset is a lane or a Morph-endpoint lane, masked to 7 bits.
+     * Unknown type ids are stored as given and read as off by the engine
+     * (gen_typeDesc()), so a file from a later firmware loads safely. Why:
+     * one setter for the contiguous block (S106 P7 plan W4) - the AutoSave
+     * cell is the offset plus the block base, in the same order as the
+     * getter and the apply. Inputs: Scene, offset 0..76, value. Output: the
+     * byte, its AutoSave cell, the card-clean bit; the engine is told
+     * (S106 P7 step 5). Context: foreground.
+     */
+    if (!scene || offset >= SCENE_GEN_BYTES)
+        return;
+    if (offset >= SCENE_GEN_OFFSET_LANE)
+        value = (uint8_t)(value & 0x7Fu);
+    scene_storeParameterByte(
+        scene_index, &((uint8_t *)&scene->settings.gen)[offset],
+        (uint8_t)(AUTOSAVE_SCENE_PARAM_GEN_BASE + offset), value);
+    /* S106 P7: the engine rebuilds a track whose played Scene changed. */
+    gen_sceneSettingChanged(scene_index,
+                            (uint8_t)((offset < SCENE_GEN_OFFSET_LANE)
+                                      ? offset
+                                      : ((offset - SCENE_GEN_OFFSET_LANE) %
+                                         (NUM_TRACKS * SCENE_GEN_LANES)) /
+                                        SCENE_GEN_LANES));
+}
+
+const scene_gen_settings_t *scene_getGenSettings(uint8_t scene_index)
+{
+    const scene_t *scene = scene_getConst(scene_index);
+
+    /* The generator block, read-only (S106 P7); NULL for a bad index. */
+    return scene ? &scene->settings.gen : 0;
+}
+
+void scene_settingsReplaced(uint8_t scene_index)
+{
+    /*
+     * RE5 (S106 P7 plan W5): one notice for every direct whole-Scene write.
+     * Owners register by a call here; the generator engine is the first
+     * (S106 P7 step 5). Setter writes notify their owners per byte instead.
+     */
+    gen_sceneReplaced(scene_index);
 }
 
 uint8_t scene_getTrackMidiChannel(uint8_t scene_index, uint8_t track)
@@ -1194,6 +1246,7 @@ void scene_settingsDefaults(scene_settings_t *out)
     if (!out)
         return;
     memset(out, 0, sizeof(*out));
+    /* S106 P7: the generator block defaults to 0: off, ato off. */
     for (i = 0u; i < NUM_TRACKS; i++) {
         /* S083: tracks follow G and have no note root until assigned. */
         out->midi_channel[i] = MIDI_CHANNEL_NONE;
@@ -1255,6 +1308,13 @@ uint8_t scene_commitSettings(uint8_t scene_index, const scene_settings_t *src)
         scene_setChainCondition(scene_index, i, image.chain_condition[i]);
         scene_setChainNext(scene_index, i, image.chain_next[i]);
     }
+    /*
+     * S106 P7: copy/clear carry the generator block, byte by byte through
+     * its setter (AutoSave cells, card-clean, engine notice). Fan-out is the
+     * caller's: copy/clear pass one Scene at a time.
+     */
+    for (i = 0u; i < SCENE_GEN_BYTES; i++)
+        scene_setGenByte(scene_index, i, ((const uint8_t *)&image.gen)[i]);
     return (uint8_t)(memcmp(&before, &scene->settings, sizeof(before)) != 0);
 }
 

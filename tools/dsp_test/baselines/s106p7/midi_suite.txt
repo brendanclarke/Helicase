@@ -1,0 +1,7 @@
+./notemap_test
+PASS (0 failures)
+./notemode_test
+PASS (0 failures)
+notemap_break_omni: caught (NM-OMNI fails as expected)
+notemode_break_hold: caught (NM-HOLD fails as expected)
+notemode_break_count: caught (NM-KEY2 fails as expected)

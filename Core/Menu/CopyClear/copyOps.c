@@ -457,8 +457,8 @@ uint8_t ccCopy_retarget(const cc_retarget_ctx_t *ctx, uint16_t src_target,
                 return 0u;
             return ccCopy_track7Alternate(ctx->dst_scene, dst_target);
         }
+        /* S106 P7 (D1): audio out / shuffle are no longer Scene targets. */
         if ((desc->kind == SCENE_MOD_TARGET_KIND_VOICE_MORPH ||
-             desc->kind == SCENE_MOD_TARGET_KIND_AUDIO_OUT ||
              desc->kind == SCENE_MOD_TARGET_KIND_FX_SEND) &&
             desc->voice_slot == src_slot && src_slot != dst_slot)
             return ccCopy_sceneTargetForSlot(desc->kind, dst_slot, dst_target);

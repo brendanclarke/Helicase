@@ -14,6 +14,10 @@
 #               pat4_trackhdr       modules/pat4_trackhdr.c (S106 P4: PAT4 track header; + 1 break)
 #               liverec_hold        modules/liverec_hold.c (S106 P4: the hold's release decision; + 1 break)
 #               vc_strip            modules/vc_strip.c (S106 P4: the key hold's strip; + 1 break)
+#               seq_scenemask       modules/seq_scenemask.c (S106 P7: the 64-bit
+#                                   Scene automation mask; + 2 breaks)
+#               im_typeguard        modules/im_typeguard.c (S106 P7: the shared
+#                                   runtime-type guard; + 1 break)
 #               samples             modules/samples.c (+ catalogue and row
 #                                   resampler break builds)
 #               crumpbit            modules/crumpbit.c (+ 25 breaks: P6
@@ -59,6 +63,11 @@ CAT_HOST_SRC := $(ROOT)/Core/SampleRom/SampleMemory.c \
                 $(ROOT)/Core/SampleRom/SampleInstall.c catalogue_host.c
 CAT_HOST_INC := -I. -I$(ROOT)/Core/SampleRom -include cat_host.h
 OSC_HOST_INC := $(CAT_HOST_INC) -I$(ROOT)/Core/MIDI -Wno-unknown-attributes
+GEN_HOST_INC := -I. -I$(GEN) -I$(ROOT) -I$(ROOT)/Core \
+  -I$(ROOT)/Core/Bank/Scene -I$(ROOT)/Core/Bank/Scene/Pattern \
+  -I$(ROOT)/Core/Bank/Scene/Preset -I$(ROOT)/Core/Sequencer \
+  -I$(ROOT)/Core/Hardware -I$(ROOT)/Core/Hardware/frontPanel \
+  -I$(ROOT)/Core/DSP/Instruments -I$(ROOT)/Core/DSPAudio -I$(ROOT)/Core/MIDI
 
 .PHONY: all clean oscillator modulation voice_control vc_strip sequencer \
         instrument_manager im_trigger samples sampleoptimize run_modes special_tags \
@@ -68,13 +77,15 @@ OSC_HOST_INC := $(CAT_HOST_INC) -I$(ROOT)/Core/MIDI -Wno-unknown-attributes
         elf_s099_snapshot elf_s099_check \
         space space_cpu_check colloid colloid_tables colloid_cpu_check \
         tetrakt tetrakt_tables tetrakt_cpu_check katran katran_tables katran_cpu_check \
-        distortion dist_makeup_table scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space
+        distortion dist_makeup_table scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space \
+        seq_scenemask im_typeguard scene_targets scene_gen scene_replaced gen_engine menu_genfield
 all: oscillator modulation voice_control vc_strip sequencer seq_steplen seq_conditions seq_tempo seq_rollclass instrument_manager im_trigger samples \
      sampleoptimize run_modes special_tags stock_tables voicefold fold_tables pwm_tables \
      crumpbit crumpbit_tables alkaline alkaline_tables alk_post_tables lfo lfo_rate_table \
      space colloid colloid_tables distortion dist_makeup_table tetrakt tetrakt_tables \
      katran katran_tables \
-     buscomp scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space
+     buscomp scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space \
+     seq_scenemask im_typeguard scene_targets scene_gen scene_replaced gen_engine menu_genfield
 
 # S101 P3: the Spc chain's spatializer and the Cymbal/HiHat LP (voiceSpace.c),
 # laws SP-RING .. LP1-STAB (modules/voice_space.c), and two breaks that must
@@ -478,6 +489,237 @@ seq_conditions: | $(GEN)
 	  echo "seq_conditions_break: FAILED (the 255 -> 0 wrap was not caught)"; \
 	  exit 1; else echo "seq_conditions_break: caught (SC-WRAP fails as expected)"; fi
 
+# S106 P7: the 64-bit Scene automation restore mask, laws SM-1 .. SM-6 in
+# modules/seq_scenemask.c. Break: the 32 guard (SM-5 fails) and the 32-bit
+# shift (SM-1 fails).
+seq_scenemask: | $(GEN)
+	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.c \
+	  --func seq_sceneAutoUpdate --func seq_sceneAutoRead \
+	  --func seq_markSceneAutomationBit --func seq_clearSceneAutomationBit \
+	  --out $(GEN)/seq_scenemask_funcs.c
+	$(HOSTCC) $(HOSTFLAGS) -I$(GEN) modules/seq_scenemask.c \
+	  -o build/seq_scenemask -lm
+	./build/seq_scenemask
+	mkdir -p build/break_scenemask_guard
+	sed 's/if (index >= 64u)/if (index >= 32u)/' \
+	  $(GEN)/seq_scenemask_funcs.c > build/break_scenemask_guard/seq_scenemask_funcs.c
+	@grep -q 'if (index >= 32u)' build/break_scenemask_guard/seq_scenemask_funcs.c || \
+	  { echo "seq_scenemask_break_guard: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_scenemask_guard -I$(GEN) $(HOSTFLAGS) \
+	  modules/seq_scenemask.c -o build/seq_scenemask_break_guard -lm
+	@if ./build/seq_scenemask_break_guard >/dev/null 2>&1; then \
+	  echo "seq_scenemask_break_guard: FAILED (the 32 guard was not caught)"; \
+	  exit 1; else echo "seq_scenemask_break_guard: caught (SM-5 fails as expected)"; fi
+	mkdir -p build/break_scenemask_shift
+	sed 's/seq_sceneAutoUpdate(0u, 1ull << index);/seq_sceneAutoUpdate(0u, (uint64_t)(1u << index));/' \
+	  $(GEN)/seq_scenemask_funcs.c > build/break_scenemask_shift/seq_scenemask_funcs.c
+	@grep -q '(uint64_t)(1u << index)' build/break_scenemask_shift/seq_scenemask_funcs.c || \
+	  { echo "seq_scenemask_break_shift: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_scenemask_shift -I$(GEN) $(HOSTFLAGS) \
+	  modules/seq_scenemask.c -o build/seq_scenemask_break_shift -lm
+	@if ./build/seq_scenemask_break_shift >/dev/null 2>&1; then \
+	  echo "seq_scenemask_break_shift: FAILED (the 32-bit shift was not caught)"; \
+	  exit 1; else echo "seq_scenemask_break_shift: caught (SM-1 fails as expected)"; fi
+
+# S106 P7: the shared runtime-type guard on reads and writes, laws TG-1 ..
+# TG-5 in modules/im_typeguard.c. Break: the inclusive range test; TG-4 must
+# fail.
+im_typeguard: | $(GEN)
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/InstrumentManager.c \
+	  --func instrumentManager_descriptorInEntry \
+	  --out $(GEN)/im_typeguard_funcs.c
+	$(HOSTCC) $(HOSTFLAGS) -I$(GEN) modules/im_typeguard.c \
+	  -o build/im_typeguard
+	./build/im_typeguard
+	mkdir -p build/break_typeguard
+	sed 's/descriptor < own->descriptors + own->descriptor_count/descriptor <= own->descriptors + own->descriptor_count/' \
+	  $(GEN)/im_typeguard_funcs.c > build/break_typeguard/im_typeguard_funcs.c
+	@grep -q 'descriptor <= own->descriptors' build/break_typeguard/im_typeguard_funcs.c || \
+	  { echo "im_typeguard_break: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_typeguard -I$(GEN) $(HOSTFLAGS) \
+	  modules/im_typeguard.c -o build/im_typeguard_break
+	@if ./build/im_typeguard_break >/dev/null 2>&1; then \
+	  echo "im_typeguard_break: FAILED (the inclusive range was not caught)"; \
+	  exit 1; else echo "im_typeguard_break: caught (TG-4 fails as expected)"; fi
+
+# S106 P7: the Scene target table after D1 and layout B, laws ST-1 .. ST-7 in
+# modules/scene_targets.c. Breaks: the lane decode's index - 29u (ST-3 must
+# fail); valid() ignoring gen_laneInUse() (ST-5 must fail; assessment A1).
+scene_targets: | $(GEN)
+	$(EX) --src $(ROOT)/Core/Bank/Scene/SceneModTargets.h \
+	  --typedef scene_mod_target_kind_t --typedef scene_mod_target_use_t \
+	  --typedef scene_mod_target_descriptor_t \
+	  --macro SCENE_MOD_GEN_LANES --macro SCENE_MOD_GEN_LANE_COUNT \
+	  --out $(GEN)/scene_targets_types.h
+	$(EX) --src $(ROOT)/Core/Bank/Scene/SceneModTargets.c \
+	  --macro SCENE_MOD_TARGET_BASE --macro SCENE_MOD_TARGET_ID \
+	  --macro SCENE_MOD_TARGET_COUNT --macro SCENE_MOD_GEN_LANE_ROW \
+	  --object scene_mod_targets \
+	  --func sceneModTarget_isSceneTarget \
+	  --func sceneModTarget_indexFromId --func sceneModTarget_idFromIndex \
+	  --func sceneModTarget_copyPadded \
+	  --func sceneModTarget_descriptor --func sceneModTarget_valid \
+	  --func sceneModTarget_genLaneOf --func sceneModTarget_genLaneId \
+	  --func sceneModTarget_formatShort --func sceneModTarget_formatFull \
+	  --func sceneModTarget_step --func sceneModTarget_count \
+	  --out $(GEN)/scene_targets_funcs.c
+	$(HOSTCC) $(HOSTFLAGS) -I$(GEN) modules/scene_targets.c \
+	  -o build/scene_targets -lm
+	./build/scene_targets
+	mkdir -p build/break_scene_targets
+	sed 's/(uint8_t)(index - 29u)/(uint8_t)(index - 28u)/' \
+	  $(GEN)/scene_targets_funcs.c > build/break_scene_targets/scene_targets_funcs.c
+	@grep -q '(uint8_t)(index - 28u)' build/break_scene_targets/scene_targets_funcs.c || \
+	  { echo "scene_targets_break: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_scene_targets -I$(GEN) $(HOSTFLAGS) \
+	  modules/scene_targets.c -o build/scene_targets_break -lm
+	@if ./build/scene_targets_break >/dev/null 2>&1; then \
+	  echo "scene_targets_break: FAILED (the shifted lane decode was not caught)"; \
+	  exit 1; else echo "scene_targets_break: caught (ST-3 fails as expected)"; fi
+	# S106 P7 assessment A1: valid() no longer asks the engine; ST-5 must fail.
+	mkdir -p build/break_scene_targets_inuse
+	sed 's/gen_laneInUse(track, lane))/1u)/' \
+	  $(GEN)/scene_targets_funcs.c > build/break_scene_targets_inuse/scene_targets_funcs.c
+	@grep -q 'sceneModTarget_genLaneOf(id, &track, &lane) &&' build/break_scene_targets_inuse/scene_targets_funcs.c && \
+	  ! grep -q 'gen_laneInUse(track, lane))' build/break_scene_targets_inuse/scene_targets_funcs.c || \
+	  { echo "scene_targets_break_inuse: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_scene_targets_inuse -I$(GEN) $(HOSTFLAGS) \
+	  modules/scene_targets.c -o build/scene_targets_break_inuse -lm
+	@if ./build/scene_targets_break_inuse >/dev/null 2>&1; then \
+	  echo "scene_targets_break_inuse: FAILED (a lane valid without its type was not caught)"; \
+	  exit 1; else echo "scene_targets_break_inuse: caught (ST-5 fails as expected)"; fi
+
+# S106 P7: the generator Scene block and its AutoSave cells, laws SG-1..SG-3
+# and SG-5..SG-7 in modules/scene_gen.c. Break: the cell base 76 -> 77;
+# SG-1 and SG-5 must fail.
+scene_gen: | $(GEN)
+	$(EX) --src $(ROOT)/Core/Bank/Scene/SceneData.h \
+	  --macro SCENE_GEN_LANES --macro SCENE_GEN_OFFSET_TYPE \
+	  --macro SCENE_GEN_OFFSET_LANE --macro SCENE_GEN_OFFSET_MORPH \
+	  --macro SCENE_GEN_BYTES \
+	  --typedef scene_gen_settings_t --typedef scene_settings_t \
+	  --out $(GEN)/scene_gen_types.h
+	$(EX) --src $(ROOT)/Core/Bank/Scene/Autosave.h \
+	  --typedef autosave_scene_parameter_t \
+	  --out $(GEN)/scene_gen_av.h
+	$(EX) --src $(ROOT)/Core/Hardware/SD/storageTypes.h \
+	  --typedef storage_status_t \
+	  --out $(GEN)/scene_gen_st.h
+	$(EX) --src $(ROOT)/Core/Bank/Scene/SceneData.c \
+	  --func scene_storeParameterByte --func scene_setGenByte \
+	  --out $(GEN)/scene_gen_scenedata.c
+	$(EX) --src $(ROOT)/Core/Bank/Scene/Autosave.c \
+	  --func autosave_getSceneParameter \
+	  --out $(GEN)/scene_gen_autosave.c
+	$(EX) --src $(ROOT)/Core/Hardware/SD/storageTypes.c \
+	  --func storage_trimLeft --func storage_parseU8 \
+	  --func storage_parseCsvU8 \
+	  --out $(GEN)/scene_gen_storage.c
+	$(EX) --src $(ROOT)/Core/Hardware/SD/filesystem.c \
+	  --func filesystem_appendChar --func filesystem_appendText \
+	  --func filesystem_appendU16 \
+	  --func filesystem_formatAssignmentCsvU8Line \
+	  --out $(GEN)/scene_gen_filesystem.c
+	$(HOSTCC) $(HOSTFLAGS) -I$(GEN) modules/scene_gen.c \
+	  -o build/scene_gen -lm
+	./build/scene_gen
+	mkdir -p build/break_scene_gen
+	sed 's/(uint8_t)(AUTOSAVE_SCENE_PARAM_GEN_BASE + offset)/(uint8_t)(77u + offset)/' \
+	  $(GEN)/scene_gen_scenedata.c > build/break_scene_gen/scene_gen_scenedata.c
+	@grep -q '(uint8_t)(77u + offset)' build/break_scene_gen/scene_gen_scenedata.c || \
+	  { echo "scene_gen_break: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_scene_gen -I$(GEN) $(HOSTFLAGS) \
+	  modules/scene_gen.c -o build/scene_gen_break -lm
+	@if ./build/scene_gen_break >/dev/null 2>&1; then \
+	  echo "scene_gen_break: FAILED (the shifted cell base was not caught)"; \
+	  exit 1; else echo "scene_gen_break: caught (SG-1/SG-5 fail as expected)"; fi
+
+# S106 P7: RE5, every direct whole-Scene writer notifies (modules/
+# scene_replaced.py). Break: the filesystem calls deleted; SR-1 must fail.
+scene_replaced: | $(GEN)
+	python3 modules/scene_replaced.py $(ROOT)
+	mkdir -p build/break_replaced/Core/Hardware/SD \
+	  build/break_replaced/Core/Bank/Scene/Preset
+	sed '/S106 P7 RE5/d' $(ROOT)/Core/Hardware/SD/filesystem.c \
+	  > build/break_replaced/Core/Hardware/SD/filesystem.c
+	sed '/S106 P7 RE5/d' $(ROOT)/Core/Bank/Scene/Preset/presetManager.c \
+	  > build/break_replaced/Core/Bank/Scene/Preset/presetManager.c
+	@grep -q 'scene_settingsReplaced' build/break_replaced/Core/Hardware/SD/filesystem.c && \
+	  { echo "scene_replaced_break: sed did not apply"; exit 1; } || true
+	@if python3 modules/scene_replaced.py build/break_replaced >/dev/null 2>&1; then \
+	  echo "scene_replaced_break: FAILED (a missing notify was not caught)"; \
+	  exit 1; else echo "scene_replaced_break: caught (SR-1 fails as expected)"; fi
+
+# S106 P7: the type-agnostic generator engine and the routed read, laws GE-1
+# .. GE-14 and GR-1 .. GR-7 in modules/gen_engine.c. The test type tst is the
+# module's own row, field table and build(). Break: gen_passes() inverted;
+# GE-9 must fail.
+gen_engine: | $(GEN)
+	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.c \
+	  --func seq_stepRead --func seq_stepAutoCount \
+	  --out $(GEN)/gen_engine_seqfuncs.c
+	$(HOSTCC) $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h modules/gen_engine.c \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  -o build/gen_engine -lm
+	./build/gen_engine
+	mkdir -p build/break_gen_engine
+	sed 's/if ((d->flags \& GEN_F_PASS_WHEN_EMPTY) == 0u)/if ((d->flags \& GEN_F_PASS_WHEN_EMPTY) != 0u)/' \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  > build/break_gen_engine/GeneratorEngine.c
+	@grep -q 'GEN_F_PASS_WHEN_EMPTY) != 0u' build/break_gen_engine/GeneratorEngine.c || \
+	  { echo "gen_engine_break: sed did not apply"; exit 1; }
+	$(HOSTCC) $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h modules/gen_engine.c \
+	  build/break_gen_engine/GeneratorEngine.c \
+	  -o build/gen_engine_break -lm
+	@if ./build/gen_engine_break >/dev/null 2>&1; then \
+	  echo "gen_engine_break: FAILED (the inverted pass rule was not caught)"; \
+	  exit 1; else echo "gen_engine_break: caught (GE-9 fails as expected)"; fi
+
+# S106 P7: the Generator page's cell logic, laws MG-1 .. MG-7 in
+# modules/menu_genfield.c. Breaks: the field merge replaced by an assignment
+# (MG-3 must fail); the browse ignoring edit mode (MG-7 must fail; A2).
+menu_genfield: | $(GEN)
+	$(EX) --src $(ROOT)/Core/Bank/Scene/Preset/ParameterArray.h \
+	  --enum ParamEnums --out $(GEN)/menu_genfield_ids.h
+	$(EX) --src $(ROOT)/Core/Menu/menu.c \
+	  --func menu_isGenParam --func menu_genCellVisible \
+	  --func menu_genCellValue --func menu_genCellCommit \
+	  --out $(GEN)/menu_genfield_funcs.c
+	$(HOSTCC) $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h modules/menu_genfield.c \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  -o build/menu_genfield -lm
+	./build/menu_genfield
+	mkdir -p build/break_menu_genfield
+	sed 's/gen_fieldMergeLane(f, old, (uint8_t)value)/(uint8_t)value/' \
+	  $(GEN)/menu_genfield_funcs.c > build/break_menu_genfield/menu_genfield_funcs.c
+	@grep -q 'scene_setGenByte(s, off, (uint8_t)value)' build/break_menu_genfield/menu_genfield_funcs.c || \
+	  { echo "menu_genfield_break: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_menu_genfield $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h \
+	  modules/menu_genfield.c \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  -o build/menu_genfield_break -lm
+	@if ./build/menu_genfield_break >/dev/null 2>&1; then \
+	  echo "menu_genfield_break: FAILED (the lost lane bits were not caught)"; \
+	  exit 1; else echo "menu_genfield_break: caught (MG-3 fails as expected)"; fi
+	# S106 P7 assessment A2: the browse ignores edit mode; MG-7 must fail.
+	mkdir -p build/break_menu_genfield_browse
+	sed 's/(menu_genBrowsing \&\& editModeActive) ? menu_genCandidate/menu_genBrowsing ? menu_genCandidate/' \
+	  $(GEN)/menu_genfield_funcs.c > build/break_menu_genfield_browse/menu_genfield_funcs.c
+	@grep -q 'return menu_genBrowsing ? menu_genCandidate' build/break_menu_genfield_browse/menu_genfield_funcs.c || \
+	  { echo "menu_genfield_break_browse: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_menu_genfield_browse $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h \
+	  modules/menu_genfield.c \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  -o build/menu_genfield_break_browse -lm
+	@if ./build/menu_genfield_break_browse >/dev/null 2>&1; then \
+	  echo "menu_genfield_break_browse: FAILED (an abandoned browse was not caught)"; \
+	  exit 1; else echo "menu_genfield_break_browse: caught (MG-7 fails as expected)"; fi
+
 # S104 P1: tempo in 1/100 BPM (laws in modules/seq_tempo.c). Break: the
 # integer 60000 / bpm period must fail TP-PERIOD at 133.00.
 seq_tempo: | $(GEN)
@@ -523,6 +765,7 @@ seq_rollclass: | $(GEN)
 	  --func seq_triggerVoiceEx --func seq_lenStart --func seq_relStart \
 	  --func seq_firePlainStep --func seq_fireStepTrigger --func seq_stepNoTrigger \
 	  --func seq_keyHoldFlags --func seq_keyHoldBegin --func seq_keyHoldEnd \
+	  --func seq_releaseTrackHolds \
 	  --out $(GEN)/rc_funcs.c
 	$(HOSTCC) $(HOSTFLAGS) modules/seq_rollclass.c $(ROOT)/Core/Sequencer/StepScale.c \
 	  -o build/seq_rollclass -lm
@@ -620,11 +863,14 @@ liverec_hold: | $(GEN)
 	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.h \
 	  --macro SEQ_ROLL_SUS --macro SEQ_ROLL_LEG --macro SEQ_ROLL_SL \
 	  --macro SEQ_ROLL_REL --out $(GEN)/lh_roll.h
+	$(EX) --src $(ROOT)/Core/Sequencer/LiveRecord.h \
+	  --macro LIVEREC_KEY_SOUNDING --out $(GEN)/lh_key.h
 	$(EX) --src $(ROOT)/Core/Sequencer/LiveRecord.c \
 	  --macro LIVEREC_HOLD --macro LIVEREC_HOLD_OVERLAY --macro LIVEREC_HOLD_SUS \
 	  --macro LIVEREC_HOLD_SL --macro LIVEREC_HOLD_MULTI --macro LIVEREC_HOLD_KEEP \
 	  --typedef liveRec_holdIn_t --typedef liveRec_holdOut_t \
 	  --func liveRec_holdRelPos --func liveRec_holdLen --func liveRec_holdDecide \
+	  --func liveRec_holdValue \
 	  --out $(GEN)/lh_funcs.c
 	$(HOSTCC) $(HOSTFLAGS) modules/liverec_hold.c -o build/liverec_hold -lm
 	./build/liverec_hold
@@ -1726,7 +1972,11 @@ FW_ELF ?= $(ROOT)/build/lxr02.elf
 # Tetrakt's osc_renderTyped() call moved the LTO partitions, so 16 loops
 # changed register text at equal instruction counts and osc_wtbPlanBlock
 # unrolled (worst block 199 -> 120); the mixer's 58 loops are equal.
-P4BASE ?= baselines/s096p1/p4base
+# S106 P7 (assessment A4): the default follows the newest accepted baseline,
+# B-1 of S106 P7 (c22a5607). The S096 P1 baseline no longer matched the tree
+# before P7 (89 loops, 68 exact at c22a5607), so the bare target failed and
+# every session passed P4BASE by hand. Pass P4BASE to compare another phase.
+P4BASE ?= baselines/s106p7/p4base
 P4_OSC_SYMS := SVF_calcBlockZDF calcFmBlock calcNextOscSampleBlock \
   calcNextOscSampleRingBlock calcNextOscSampleSyncBlock calcNoiseRingBlock \
   calcSampleOscFmBlock calcSampleOscRingBlock calcSampleOscSyncBlock \
@@ -1777,7 +2027,9 @@ elf_p4_check:
 #             MISSING or GREW).
 # Accessors:  make -C tools/dsp_test elf_s099_snapshot | elf_s099_check
 #             [S099BASE=baselines/s099p1/<phase>].
-S099BASE ?= baselines/s099p1/pre
+# S106 P7 (assessment A4): the default is S106 P7's B-1 (c22a5607); the S099
+# P1 "pre" baseline no longer matched the tree before P7 (15 loops, 14 exact).
+S099BASE ?= baselines/s106p7/s099
 S099_SYMS := DiodeLadder_renderB2Osc DiodeLadder_renderB2Osc2 \
   DiodeLadder_renderB2OscPwm DiodeLadder_renderB2OscPwmWt alk_renderWav alk_renderWtb \
   col_oscPairStore col_oscPairAdd col_pwmPairStore col_pwmPairAdd col_warpStore \

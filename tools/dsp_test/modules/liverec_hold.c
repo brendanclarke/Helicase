@@ -24,6 +24,18 @@
 #include <string.h>
 
 #include "lh_roll.h"
+#include "lh_key.h"
+
+/* S106 P7 V6: the type-flag input of liveRec_holdValue(). */
+#define GEN_F_LEGATO_INPUT 0x04u
+#define NUM_TRACKS 7u
+static uint8_t liveRec_target;
+static uint8_t host_typeflags[NUM_TRACKS];
+static uint8_t gen_typeFlags(uint8_t scene, uint8_t track)
+{
+    (void)scene;
+    return (track < 7u) ? host_typeflags[track] : 0u;
+}
 #include "lh_funcs.c"
 
 static unsigned failures;
@@ -166,6 +178,21 @@ int main(void)
     if (out.step[0] != 14u || out.roll[0] != SEQ_ROLL_SUS ||
         out.step[2] != 1u || out.fill[2] != 50u)
         fail("LH-15", "wrap", out.step[2], 1u);
+
+    /* LH-16 (S106 P7 V6): the overlapping note's rlt. */
+    liveRec_target = 0u;
+    host_typeflags[2] = 0u;
+    if (liveRec_holdValue(2u, LIVEREC_KEY_SOUNDING) != SEQ_ROLL_SL)
+        fail("LH-16", "a sounding note is s-l", liveRec_holdValue(2u, 0u),
+             SEQ_ROLL_SL);
+    if (liveRec_holdValue(2u, 0u) != SEQ_ROLL_SUS)
+        fail("LH-16", "a silent non-flagged note is sus",
+             liveRec_holdValue(2u, 0u), SEQ_ROLL_SUS);
+    host_typeflags[2] = GEN_F_LEGATO_INPUT;
+    if (liveRec_holdValue(2u, 0u) != SEQ_ROLL_SL)
+        fail("LH-16", "the legato-input flag makes any instrument s-l",
+             liveRec_holdValue(2u, 0u), SEQ_ROLL_SL);
+    host_typeflags[2] = 0u;
 
     printf("liverec_hold failures: %u\n", failures);
     return failures ? 1 : 0;

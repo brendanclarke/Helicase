@@ -94,6 +94,8 @@ const char shortNames[][4] = {
     {"sdb"},
     /* S104 P1: the Global MIDI Omni channel (menu.h SHORT_OMN). */
     {"omn"},
+    /* S106 P7: menu.h SHORT_GEN, SHORT_ATO. */
+    {"gen"},{"ato"},
 };
 
 /*
@@ -207,6 +209,8 @@ const char longNames[][10] = {
     {"Tracking"},{"Intermod"},{"Sideband"},
     /* S104 P1: the Global MIDI Omni channel (menu.h LONG_OMNI_CH). */
     {"Omni Ch"},
+    /* S106 P7: menu.h LONG_READ_AUTO. */
+    {"ReadAuto"},
 };
 
 _Static_assert(sizeof(shortNames) / sizeof(shortNames[0]) == SHORT_LABEL_COUNT,

@@ -1,5 +1,7 @@
 #include "SceneModTargets.h"
 #include "MenuText.h"
+#include "PatternData.h"
+#include "GeneratorEngine.h"
 #include <string.h>
 
 #define SCENE_MOD_TARGET_BASE ((uint16_t)INSTRUMENT_VOICE_ID_COUNT)
@@ -7,6 +9,21 @@
     ((scene_mod_target_id_t)(SCENE_MOD_TARGET_BASE + (uint16_t)(index_)))
 #define SCENE_MOD_TARGET_COUNT \
     ((uint8_t)(sizeof(scene_mod_targets) / sizeof(scene_mod_targets[0])))
+
+/*
+ * One generator lane row (S106 P7, layout B).
+ *
+ * What: the row of lane k at table index index_: kind GEN_LANE, track in
+ * voice_slot, 0..127, step automation only, no name strings (the formatters
+ * build them, SD1). Why: lanes are rows like every other target, so the
+ * descriptor pointer has no lifetime rule; the formatters keep 35 name pairs
+ * out of flash. Every field is initialised (no -Wmissing-field-initializers,
+ * P2 L17).
+ */
+#define SCENE_MOD_GEN_LANE_ROW(index_, k_) \
+    { SCENE_MOD_TARGET_ID(index_), SCENE_MOD_TARGET_KIND_GEN_LANE, \
+      (uint8_t)((k_) / SCENE_MOD_GEN_LANES), 0u, 127u, \
+      SCENE_MOD_TARGET_USE_AUTOMATION, 0, 0, 0 }
 
 /*
  * Scene target metadata.
@@ -48,32 +65,14 @@ static const scene_mod_target_descriptor_t scene_mod_targets[] = {
       SCENE_MOD_TARGET_USE_AUTOMATION,
       "Voice", "7 Decay", "7dc" },
     /*
-     * Step-only per-voice audio-route targets (IDs 392..397).
-     *
-     * Inputs: seven-bit Pattern values. Output: values are clamped by the
-     * descriptor and applied through the active Scene's Preset route setter.
-     * No velocity/LFO flags are assigned because a six-value route selector
-     * is discrete. Affiliate: seq_applySceneAutomation() and Menu's VOICE
-     * mix Scene-setting cells.
+     * S106 P7 (D1, layout B): indices 8..13 were the audio-out targets
+     * (1ou..6ou). Audio out is no longer step-automatable; the setting, its
+     * cell and its persistence stay. The IDs carry generator lanes k 0..5
+     * (track 1 lanes 1..5, track 2 lane 1).
      */
-    { SCENE_MOD_TARGET_ID(8u), SCENE_MOD_TARGET_KIND_AUDIO_OUT, 0u,
-      0u, 5u, SCENE_MOD_TARGET_USE_AUTOMATION,
-      "Voice", "1 AudOut", "1ou" },
-    { SCENE_MOD_TARGET_ID(9u), SCENE_MOD_TARGET_KIND_AUDIO_OUT, 1u,
-      0u, 5u, SCENE_MOD_TARGET_USE_AUTOMATION,
-      "Voice", "2 AudOut", "2ou" },
-    { SCENE_MOD_TARGET_ID(10u), SCENE_MOD_TARGET_KIND_AUDIO_OUT, 2u,
-      0u, 5u, SCENE_MOD_TARGET_USE_AUTOMATION,
-      "Voice", "3 AudOut", "3ou" },
-    { SCENE_MOD_TARGET_ID(11u), SCENE_MOD_TARGET_KIND_AUDIO_OUT, 3u,
-      0u, 5u, SCENE_MOD_TARGET_USE_AUTOMATION,
-      "Voice", "4 AudOut", "4ou" },
-    { SCENE_MOD_TARGET_ID(12u), SCENE_MOD_TARGET_KIND_AUDIO_OUT, 4u,
-      0u, 5u, SCENE_MOD_TARGET_USE_AUTOMATION,
-      "Voice", "5 AudOut", "5ou" },
-    { SCENE_MOD_TARGET_ID(13u), SCENE_MOD_TARGET_KIND_AUDIO_OUT, 5u,
-      0u, 5u, SCENE_MOD_TARGET_USE_AUTOMATION,
-      "Voice", "6 AudOut", "6ou" },
+    SCENE_MOD_GEN_LANE_ROW(8u, 0u),  SCENE_MOD_GEN_LANE_ROW(9u, 1u),
+    SCENE_MOD_GEN_LANE_ROW(10u, 2u), SCENE_MOD_GEN_LANE_ROW(11u, 3u),
+    SCENE_MOD_GEN_LANE_ROW(12u, 4u), SCENE_MOD_GEN_LANE_ROW(13u, 5u),
     /*
      * Step-only per-voice FX-send targets (IDs 398..403).
      *
@@ -147,25 +146,36 @@ static const scene_mod_target_descriptor_t scene_mod_targets[] = {
       0u, 127u, SCENE_MOD_TARGET_USE_AUTOMATION, "Track", "6 Scale", "6sc" },
     { SCENE_MOD_TARGET_ID(34u), SCENE_MOD_TARGET_KIND_TRACK_SCALE, 6u,
       0u, 127u, SCENE_MOD_TARGET_USE_AUTOMATION, "Track", "7 Scale", "7sc" },
-    { SCENE_MOD_TARGET_ID(35u), SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE, 0u,
-      0u, 127u, SCENE_MOD_TARGET_USE_AUTOMATION, "Track", "1 Shuf", "1sh" },
-    { SCENE_MOD_TARGET_ID(36u), SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE, 1u,
-      0u, 127u, SCENE_MOD_TARGET_USE_AUTOMATION, "Track", "2 Shuf", "2sh" },
-    { SCENE_MOD_TARGET_ID(37u), SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE, 2u,
-      0u, 127u, SCENE_MOD_TARGET_USE_AUTOMATION, "Track", "3 Shuf", "3sh" },
-    { SCENE_MOD_TARGET_ID(38u), SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE, 3u,
-      0u, 127u, SCENE_MOD_TARGET_USE_AUTOMATION, "Track", "4 Shuf", "4sh" },
-    { SCENE_MOD_TARGET_ID(39u), SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE, 4u,
-      0u, 127u, SCENE_MOD_TARGET_USE_AUTOMATION, "Track", "5 Shuf", "5sh" },
-    { SCENE_MOD_TARGET_ID(40u), SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE, 5u,
-      0u, 127u, SCENE_MOD_TARGET_USE_AUTOMATION, "Track", "6 Shuf", "6sh" },
-    { SCENE_MOD_TARGET_ID(41u), SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE, 6u,
-      0u, 127u, SCENE_MOD_TARGET_USE_AUTOMATION, "Track", "7 Shuf", "7sh" },
+    /*
+     * S106 P7 (D1, layout B): indices 35..41 were the shuffle targets
+     * (1sh..7sh). Shuffle is no longer step-automatable (its Normal value,
+     * Morph endpoint and menu edit stay). Indices 35..63 carry generator
+     * lanes k 6..34, so the block is full: 64 rows, 0 spare.
+     */
+    SCENE_MOD_GEN_LANE_ROW(35u, 6u),  SCENE_MOD_GEN_LANE_ROW(36u, 7u),
+    SCENE_MOD_GEN_LANE_ROW(37u, 8u),  SCENE_MOD_GEN_LANE_ROW(38u, 9u),
+    SCENE_MOD_GEN_LANE_ROW(39u, 10u), SCENE_MOD_GEN_LANE_ROW(40u, 11u),
+    SCENE_MOD_GEN_LANE_ROW(41u, 12u), SCENE_MOD_GEN_LANE_ROW(42u, 13u),
+    SCENE_MOD_GEN_LANE_ROW(43u, 14u), SCENE_MOD_GEN_LANE_ROW(44u, 15u),
+    SCENE_MOD_GEN_LANE_ROW(45u, 16u), SCENE_MOD_GEN_LANE_ROW(46u, 17u),
+    SCENE_MOD_GEN_LANE_ROW(47u, 18u), SCENE_MOD_GEN_LANE_ROW(48u, 19u),
+    SCENE_MOD_GEN_LANE_ROW(49u, 20u), SCENE_MOD_GEN_LANE_ROW(50u, 21u),
+    SCENE_MOD_GEN_LANE_ROW(51u, 22u), SCENE_MOD_GEN_LANE_ROW(52u, 23u),
+    SCENE_MOD_GEN_LANE_ROW(53u, 24u), SCENE_MOD_GEN_LANE_ROW(54u, 25u),
+    SCENE_MOD_GEN_LANE_ROW(55u, 26u), SCENE_MOD_GEN_LANE_ROW(56u, 27u),
+    SCENE_MOD_GEN_LANE_ROW(57u, 28u), SCENE_MOD_GEN_LANE_ROW(58u, 29u),
+    SCENE_MOD_GEN_LANE_ROW(59u, 30u), SCENE_MOD_GEN_LANE_ROW(60u, 31u),
+    SCENE_MOD_GEN_LANE_ROW(61u, 32u), SCENE_MOD_GEN_LANE_ROW(62u, 33u),
+    SCENE_MOD_GEN_LANE_ROW(63u, 34u),
 };
 
 /* Scene targets occupy block 6, exactly 64 IDs before Effect block 7. */
 _Static_assert(SCENE_MOD_TARGET_COUNT <= 64u,
                "Scene target table exceeds its 64-ID block");
+
+/* S106 P7: layout B fills the block exactly; a 65th row has no ID. */
+_Static_assert(SCENE_MOD_TARGET_COUNT == 64u,
+               "layout B: 29 surviving rows + 35 generator lanes = 64");
 
 static void sceneModTarget_copyPadded(char *dst, const char *src, uint8_t width)
 {
@@ -237,6 +247,19 @@ uint8_t sceneModTarget_valid(uint16_t id, scene_mod_target_use_t use)
      * table without changing traversal logic; Effect parameters are the
      * separate block-7 namespace owned by EffectsManager.
      */
+    /*
+     * S106 P7: a generator lane is offered only while the track's played
+     * type has a field on it (gen_laneInUse()); with no type registered in
+     * firmware none is offered (C3).
+     */
+    if (descriptor && descriptor->kind == SCENE_MOD_TARGET_KIND_GEN_LANE) {
+        uint8_t track;
+        uint8_t lane;
+
+        return (uint8_t)(((descriptor->use_flags & (uint8_t)use) != 0u) &&
+                         sceneModTarget_genLaneOf(id, &track, &lane) &&
+                         gen_laneInUse(track, lane));
+    }
     return (uint8_t)(descriptor &&
                      ((descriptor->use_flags & (uint8_t)use) != 0u));
 }
@@ -328,6 +351,44 @@ uint16_t sceneModTarget_idFromIndex(uint8_t index)
     return scene_mod_targets[index].id;
 }
 
+uint8_t sceneModTarget_genLaneOf(uint16_t id, uint8_t *track, uint8_t *lane)
+{
+    uint8_t index;
+    uint8_t k;
+
+    /*
+     * Decode a generator lane ID (S106 P7, layout B).
+     *
+     * Inputs: any target ID; optional outputs. Output: 1 and track 0..6 /
+     * lane 0..4 for a lane ID (index 8..13 -> k 0..5, index 35..63 ->
+     * k 6..34), else 0. Pure; any context (TIM3 restore, drain, menu).
+     */
+    if (!sceneModTarget_indexFromId(id, &index))
+        return 0u;
+    if (index >= 8u && index <= 13u)
+        k = (uint8_t)(index - 8u);
+    else if (index >= 35u && index <= 63u)
+        k = (uint8_t)(index - 29u);
+    else
+        return 0u;
+    if (track)
+        *track = (uint8_t)(k / SCENE_MOD_GEN_LANES);
+    if (lane)
+        *lane = (uint8_t)(k % SCENE_MOD_GEN_LANES);
+    return 1u;
+}
+
+uint16_t sceneModTarget_genLaneId(uint8_t track, uint8_t lane)
+{
+    uint8_t k;
+
+    /* Encode (track, lane) as its lane ID (S106 P7, layout B). */
+    if (track >= NUM_TRACKS || lane >= SCENE_MOD_GEN_LANES)
+        return INSTRUMENT_PARAM_INVALID;
+    k = (uint8_t)(track * SCENE_MOD_GEN_LANES + lane);
+    return (uint16_t)(SCENE_MOD_TARGET_BASE + ((k < 6u) ? (8u + k) : (29u + k)));
+}
+
 uint8_t sceneModTarget_count(void)
 {
     /*
@@ -398,6 +459,17 @@ void sceneModTarget_formatShort(uint16_t id, char out[3])
         memcpy(out, menuText_off, 3);
         return;
     }
+    /* S106 P7 (SD1): a lane row has no strings; build "1g1".."7g5". */
+    if (descriptor->kind == SCENE_MOD_TARGET_KIND_GEN_LANE) {
+        uint8_t track;
+        uint8_t lane;
+
+        (void)sceneModTarget_genLaneOf(id, &track, &lane);
+        out[0] = (char)('1' + track);
+        out[1] = 'g';
+        out[2] = (char)('1' + lane);
+        return;
+    }
     sceneModTarget_copyPadded(out, descriptor->short_name, 3u);
 }
 
@@ -417,6 +489,18 @@ void sceneModTarget_formatFull(uint16_t id, char out_category[8],
      */
     if (!descriptor) {
         memcpy(out_category, menuText_off, 3);
+        return;
+    }
+    /* S106 P7 (SD1): "Track" / "1 Gen 1" built from the index rule. */
+    if (descriptor->kind == SCENE_MOD_TARGET_KIND_GEN_LANE) {
+        uint8_t track;
+        uint8_t lane;
+
+        (void)sceneModTarget_genLaneOf(id, &track, &lane);
+        sceneModTarget_copyPadded(out_category, "Track", 8u);
+        sceneModTarget_copyPadded(out_long, "1 Gen 1", 8u);
+        out_long[0] = (char)('1' + track);
+        out_long[6] = (char)('1' + lane);
         return;
     }
     sceneModTarget_copyPadded(out_category, descriptor->category, 8u);

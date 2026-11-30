@@ -21,15 +21,6 @@ typedef enum {
      */
     SCENE_MOD_TARGET_KIND_SLOT6_TRACK7_AMP_DECAY,
     /*
-     * Per-voice audio output route.
-     *
-     * Inputs: voice_slot selects the instrument and the stored value is a
-     * mixer route enum. Output: step automation reaches the retained Scene
-     * route through preset_setVoiceAudioOut(); this discrete selector is not
-     * exposed to velocity or LFO modulation.
-     */
-    SCENE_MOD_TARGET_KIND_AUDIO_OUT,
-    /*
      * Per-voice FX send amount.
      *
      * Inputs: voice_slot and a 0..127 stored value. Output: step automation
@@ -49,19 +40,49 @@ typedef enum {
      * Per-track step-automation targets (S078 §5.5).
      *
      * Inputs: voice_slot carries the track index 0..6; the stored 7-bit value
-     * is a length (1..128), scale CC (0..127), or shuffle (0..127). Output:
-     * step automation sets a runtime-only overlay consumed by
-     * presetMorphEngine.c's effective track getters, so the retained Pattern
-     * Normal values are never overwritten. Why: these three are the morphable
-     * track timing parameters, offered to the Scene automation category only
-     * (no velocity/LFO flags). Affiliates: SceneModTargets.c table rows
-     * 405..425, seq_applySceneAutomation(),
-     * presetMorph_setTrackParamStepOverride().
+     * is a length (1..128) or scale CC (0..127). Output: step automation sets
+     * a runtime-only overlay consumed by presetMorphEngine.c's effective track
+     * getters, so the retained Pattern Normal values are never overwritten.
+     * Why: these are the morphable track timing parameters, offered to the
+     * Scene automation category only (no velocity/LFO flags). Affiliates:
+     * SceneModTargets.c table rows 405..418, seq_applySceneAutomation(),
+     * presetMorph_setTrackParamStepOverride(). S106 P7 (D1): shuffle left the
+     * automatable set; its Normal value, Morph endpoint and menu edit stay.
      */
     SCENE_MOD_TARGET_KIND_TRACK_LENGTH,
     SCENE_MOD_TARGET_KIND_TRACK_SCALE,
-    SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE
+    /*
+     * Generator lane, one 7-bit lane of one track's generator (S106 P7,
+     * layout B; S106 P6 §6.4).
+     *
+     * What: lane k = 5 x track + lane (track 0..6, lane 0..4) occupies index
+     * 8 + k for k < 6 and 29 + k otherwise, the IDs audio out and shuffle held
+     * before they left the automatable set (D1). Every other Scene target keeps
+     * its ID. voice_slot carries the track; the lane comes from the index
+     * (sceneModTarget_genLaneOf()). Rows carry no name strings: the formatters
+     * build "1g1".."7g5" and "Track" / "1 Gen 1" (no strings in flash, and a
+     * NULL short name keeps lanes out of MIDI Learn files, AQ7). Output: step
+     * automation sets a runtime lane overlay in GeneratorEngine
+     * (gen_setStepOverride()). A lane is valid for automation only while the
+     * track's type has a field on it (gen_laneInUse()), so with no type
+     * registered no lane is offered. Type-agnostic: every generator type uses
+     * the same 35 lanes. Affiliates: SceneModTargets.c lane rows,
+     * seq_applySceneAutomation(), GeneratorEngine.h.
+     */
+    SCENE_MOD_TARGET_KIND_GEN_LANE
 } scene_mod_target_kind_t;
+
+/* S106 P7: generator lanes in the Scene target namespace (layout B). */
+#define SCENE_MOD_GEN_LANES        5u   /* lanes per track; = SCENE_GEN_LANES */
+#define SCENE_MOD_GEN_LANE_COUNT  35u   /* 7 tracks x 5 */
+/*
+ * Decode / encode a generator lane ID (S106 P7).
+ * sceneModTarget_genLaneOf(): 1 and track/lane for a lane ID, else 0.
+ * sceneModTarget_genLaneId(): the ID of (track, lane), or
+ * INSTRUMENT_PARAM_INVALID. Pure index arithmetic; any context.
+ */
+uint8_t sceneModTarget_genLaneOf(uint16_t id, uint8_t *track, uint8_t *lane);
+uint16_t sceneModTarget_genLaneId(uint8_t track, uint8_t lane);
 
 typedef enum {
     SCENE_MOD_TARGET_USE_VELOCITY   = 1u << 0,

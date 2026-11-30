@@ -1053,7 +1053,7 @@ typedef struct {
 #define FS_STAGE_PARAMETER_CAPACITY   512u
 #define FS_STAGE_PARAMETER_IMAGE_COUNT 3u
 #define FS_STAGE_EFFECT_RESERVE_BYTES 420u
-#define FS_STAGE_CACHE_BYTES          2048u
+#define FS_STAGE_CACHE_BYTES          2128u   /* S106 P7: scene_settings_t 75 -> 152 B */
 
 /*
  * The payload stage is destructive parser/commit storage only.  It must not
@@ -18477,6 +18477,7 @@ static void filesystem_initSceneStage(filesystem_scene_stage_t *stage)
     if (!stage)
         return;
     memset(stage, 0, sizeof(*stage));
+    /* S106 P7: the generator block defaults to 0: off, ato off. */
     scene_effectRecordDefaults(&stage->effect);
     for (track = 0u; track < NUM_TRACKS; track++) {
         stage->settings.midi_channel[track] = MIDI_CHANNEL_NONE;
@@ -18548,6 +18549,7 @@ static uint8_t filesystem_commitSceneStage(void)
         if (!target)
             continue;
         target->settings = fs_stage_workspace.scene_stage.settings;
+        scene_settingsReplaced(scene_index);   /* S106 P7 RE5 */
         target->effect = fs_stage_workspace.scene_stage.effect;
         target->kit = fs_stage_workspace.scene_stage.kit;
         pat_initScene(scene_index);
@@ -19074,6 +19076,14 @@ static uint8_t filesystem_formatLiteralLine(char *dst, uint16_t cap,
     return (uint8_t)pos;
 }
 
+/*
+ * S106 P7: the longest sceneset line is gen_lane_morph with 35 values of up
+ * to 3 digits: key, '=', 35 x "127", 34 commas, '\n', NUL = 156 B.
+ */
+_Static_assert(sizeof("gen_lane_morph=") - 1u + 35u * 3u + 34u + 2u <=
+                   FS_TEXT_LINE_MAX,
+               "sceneset gen_lane_morph line must fit FS_TEXT_LINE_MAX");
+
 static uint8_t filesystem_nextScenesetLine(char *dst, uint16_t cap,
                                            void *raw)
 {
@@ -19184,6 +19194,21 @@ static uint8_t filesystem_nextScenesetLine(char *dst, uint16_t cap,
         return filesystem_formatAssignmentCsvU8Line(
             dst, cap, "chain_next", scene->settings.chain_next,
             SCENE_CHAIN_SLOT_COUNT);
+    case 20u:
+        /*
+         * S106 P7: the generator block, appended so no earlier line moves.
+         * Parser keys: storageTypes.c gen_type / gen_lane / gen_lane_morph.
+         */
+        return filesystem_formatAssignmentCsvU8Line(
+            dst, cap, "gen_type", scene->settings.gen.type, NUM_TRACKS);
+    case 21u:
+        return filesystem_formatAssignmentCsvU8Line(
+            dst, cap, "gen_lane", &scene->settings.gen.lane[0][0],
+            NUM_TRACKS * SCENE_GEN_LANES);
+    case 22u:
+        return filesystem_formatAssignmentCsvU8Line(
+            dst, cap, "gen_lane_morph", &scene->settings.gen.lane_morph[0][0],
+            NUM_TRACKS * SCENE_GEN_LANES);
     default:
         return 0u;
     }
@@ -32360,6 +32385,7 @@ static uint8_t filesystem_bootReaderNarrowLoadScene(
         return 0u;
     }
     scene->settings = fs_stage_workspace.scene_stage.settings;
+    scene_settingsReplaced(scene_index);   /* S106 P7 RE5 (boot reader) */
     return 1u;
 }
 

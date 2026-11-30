@@ -173,6 +173,34 @@ typedef enum {
 #define SCENE_BUS_COMP_DEFAULT_AMOUNT  0u
 #define SCENE_BUS_COMP_DEFAULT_TIME    0u
 
+/*
+ * Generator settings of one Scene (S106 P7; S106 P6 §6.1).
+ *
+ * What: per track, the generator type (bits 0..6; 0 = off, the registry order
+ * is the storage schema) with ato in bit 7, five 7-bit Normal lanes and
+ * their five Morph endpoints. The three arrays are one contiguous 77-byte
+ * block, so one setter (scene_setGenByte()) and one AutoSave range cover all
+ * of them by byte offset. Why: every generator type uses the same lanes; a
+ * type's fields are bit ranges inside them (GeneratorEngine.h field table),
+ * so a later type needs no new Scene bytes. Defaults: all zero (off, ato off,
+ * lanes 0). Persistence: AutoSave Scene cells 76..152 (v4); sceneset keys
+ * gen_type, gen_lane, gen_lane_morph. RAM: 77 B x 17 Scenes. Writers:
+ * scene_setGenByte() (menu, AutoSave apply, copy/clear) and the whole-Scene
+ * commits (Scene Load, the boot reader, the Scene 17 build). Readers:
+ * GeneratorEngine (scene_getGenSettings()). Affiliates:
+ * PRESET_TRACK_SETTINGS_FIELDS/ROWS (presetManager.c).
+ */
+#define SCENE_GEN_LANES           5u
+#define SCENE_GEN_OFFSET_TYPE     0u
+#define SCENE_GEN_OFFSET_LANE     (NUM_TRACKS)
+#define SCENE_GEN_OFFSET_MORPH    (NUM_TRACKS + NUM_TRACKS * SCENE_GEN_LANES)
+#define SCENE_GEN_BYTES           (NUM_TRACKS * (1u + 2u * SCENE_GEN_LANES))
+typedef struct {
+    uint8_t type[NUM_TRACKS];
+    uint8_t lane[NUM_TRACKS][SCENE_GEN_LANES];
+    uint8_t lane_morph[NUM_TRACKS][SCENE_GEN_LANES];
+} scene_gen_settings_t;
+
 typedef struct {
     /*
      * Scene-level global Morph amount, 0..255.
@@ -286,6 +314,8 @@ typedef struct {
      */
     uint8_t chain_condition[SCENE_CHAIN_SLOT_COUNT];
     uint8_t chain_next[SCENE_CHAIN_SLOT_COUNT];
+    /* S106 P7: generator type/ato and lanes (scene_gen_settings_t above). */
+    scene_gen_settings_t gen;
     /*
      * Autosave extension rule for Scene settings.
      *
@@ -297,6 +327,10 @@ typedef struct {
      * Autosave's Scene parameter enum and Preset's retained setters.
      */
 } scene_settings_t;
+
+_Static_assert(sizeof(scene_gen_settings_t) == SCENE_GEN_BYTES &&
+               SCENE_GEN_BYTES == 77u,
+               "the generator block is 77 contiguous bytes (S106 P7)");
 
 typedef struct {
     /*
@@ -434,6 +468,22 @@ uint8_t scene_editLayoutMatches(uint8_t scene_a, uint8_t scene_b);
  */
 void scene_setTrackMidiChannel(uint8_t scene_index, uint8_t track,
                                uint8_t channel);
+/*
+ * Store one byte of a Scene's generator block (S106 P7).
+ * Inputs: Scene, byte offset 0..76 (SCENE_GEN_OFFSET_*), value (lanes are
+ * masked to 7 bits; the type byte keeps bit 7 = ato). Output: a changed byte
+ * marks AutoSave cell AUTOSAVE_SCENE_PARAM_GEN_BASE + offset and the Scene's
+ * card-clean bit (scene_storeParameterByte()), then tells GeneratorEngine.
+ */
+void scene_setGenByte(uint8_t scene_index, uint8_t offset, uint8_t value);
+/* The Scene's generator block, read-only, or NULL (S106 P7). */
+const scene_gen_settings_t *scene_getGenSettings(uint8_t scene_index);
+/*
+ * A Scene's settings were replaced as a whole (S106 P7, RE5).
+ * Called after every direct whole-Scene write (Scene/Bank Load, the boot
+ * reader, the Scene 17 build); setter writes notify per byte instead.
+ */
+void scene_settingsReplaced(uint8_t scene_index);
 /*
  * Read one track's MIDI channel setting.
  *

@@ -2155,7 +2155,25 @@ static float pwg_run(uint8_t form, int mode)
 	unsigned b, i, k = 0u;
 	float mx = 0.0f;
 
+	/*
+	 * S106 P7 (F2): CO-PWG reads host state the earlier groups leave behind.
+	 *
+	 * What: the group starts from a fixed RNG seed and a fixed initial
+	 * oscillator phase. Why: Colloid_initVoice() salts its phase starts
+	 * with the voice object's address (col_rngSeed((uintptr_t)voice)),
+	 * which a position-independent host binary randomises per process, so
+	 * the law flipped between identical reruns (S106 P4 notes: 0, 1 and 2
+	 * failures); the shared RNG stream moved it with the group order too.
+	 * Pinning both makes CO-PWG independent of the other groups and of
+	 * ASLR. Inputs: none. Output: CO-PWG is deterministic. Firmware text
+	 * unchanged.
+	 */
+	host_rng = 0x1234567u;
 	voice_init(); host_running = 1u;
+	for (i = 0u; i < COL_OSC_MAX; i++) {
+		V.phase[i] = 0x12345678u + i * 0x11111111u;
+		V.motPhase[i] = 0x2468ACE0u + i * 0x01010101u;
+	}
 	Colloid_setOscType(&V, COL_TYP_PWM);
 	V.osc.waveform = form;
 	V.osc.position = 100u; V.posSpread = 97.0f / 127.0f;

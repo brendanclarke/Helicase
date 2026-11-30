@@ -212,3 +212,12 @@ void seq_keyHoldEnd(uint8_t track)
 	if (1)
 		instrumentManager_requestGateRelease(track, 0u);
 }
+
+void seq_releaseTrackHolds(uint8_t track, uint8_t brk)
+{
+	if (track >= NUM_TRACKS)
+		return;
+	instrumentManager_requestGateRelease(track, brk);
+	seq_susHoldClear(track);
+	seq_keyOwnUpdate(track, 0u);
+}

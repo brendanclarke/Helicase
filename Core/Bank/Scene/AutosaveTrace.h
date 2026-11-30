@@ -401,6 +401,15 @@ typedef enum {
      * ('x' branch).
      */
     AUTOSAVE_TRACE_STAGE_SCENE_SWITCH = 'x',
+    /*
+     * y: one word of a fault capsule from before the last reset (S106 P7,
+     * E3; DEV only). flags = the word index 0..55 (main.c FAULT_W_*), value32
+     * = the word. Written once at boot when backup SRAM holds a capsule
+     * (magic 'DIAG'); the capsule is then consumed. Producer:
+     * faultCapture_bootEmit() (main.c). Consumer: the Appendix B decoder of
+     * S106_P5_REVISIONS.md, with stage 'y' for 'Z' 0x40 + index.
+     */
+    AUTOSAVE_TRACE_STAGE_FAULT_CAPSULE = 'y',
 } autosave_trace_stage_t;
 
 #define AUTOSAVE_TRACE_MLRN_WRITE    0x01u

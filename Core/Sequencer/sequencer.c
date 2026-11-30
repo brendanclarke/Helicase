@@ -60,6 +60,7 @@
 #include "config.h"
 #include "PatternTrace.h"
 #include "PatternStackService.h"
+#include "GeneratorEngine.h"   /* S106 P7: the routed read and the switch hooks */
 #include "SceneModTargets.h"
 #include "InstrumentManager.h"
 #include "presetManager.h"
@@ -1615,16 +1616,75 @@ static void seq_liveRecResetMarks(void)
 
 
 /*
- * Scene-target step-automation restore bitmap (+4 B normal SRAM1).
+ * Scene-target step-automation restore bitmap (S106 P7, F1: 64-bit).
  *
- * What: one bit per current Scene target-table entry. Why: Scene-target step
- * values are runtime overlays, so transport restore must know which retained
- * values need to be re-applied without serializing or dirtying them. Lifetime:
- * static until the next restore/clear. Owner: Sequencer. Affiliates:
- * seq_applySceneAutomation(), seq_restoreAllSceneAutomation(), and the
- * kind-specific Preset/InstrumentManager runtime overlays.
+ * What: one bit per Scene target-table entry (index 0..63). Why: Scene-target
+ * step values are runtime overlays, so a transport restore must know which
+ * retained values to re-apply. The table reaches index 63 once the generator
+ * lanes fill the 64-ID block (S106 P7 plan W3); the former 32-bit mask lost
+ * every index from 32 (a register LSL by 32..63 gives 0 on this core), so
+ * 5sc..7sc and the shuffle rows never set their bit and never restored.
+ * Writers: seq_sceneAutoUpdate() only. Contexts: the drain's set, the R12
+ * clear and the Scene-change clears run in the main loop; the transport
+ * restore and zeroing run in TIM3 (seq_handleMasterBoundary()) or the
+ * main loop (transport start/stop). A 64-bit read-modify-write is two words,
+ * so every write goes through the PRIMASK section below and every walk reads
+ * a snapshot (seq_sceneAutoRead()). RAM: 8 B SRAM1 (+4 against 32-bit).
+ * Affiliates: seq_applySceneAutomation(), seq_restoreAllSceneAutomation(),
+ * seq_clearSceneAutomationBit(), seq_clearSceneAutomationDirtyFor().
  */
-static uint32_t seq_scene_automation_dirty;
+static uint64_t seq_scene_automation_dirty;
+
+/*
+ * The only writer of seq_scene_automation_dirty (S106 P7, F1).
+ *
+ * What: mask = (mask & ~clearBits) | setBits, under PRIMASK (nesting-safe:
+ * the previous PRIMASK is restored, so a TIM3 caller is unaffected). Why: the
+ * main-loop writers raced the TIM3 restore with a plain read-modify-write; a
+ * restore that ran between the drain's overlay write and its bit set missed
+ * that target once. Inputs: two 64-bit masks. Output: the new mask.
+ * Flash: noinline - five call sites would each inline the section (the
+ * seq_keyOwnUpdate() precedent, S106 P5 revisions §3.2).
+ * Accessors: seq_markSceneAutomationBit(), seq_clearSceneAutomationBit(),
+ * seq_clearSceneAutomationDirty(), seq_clearSceneAutomationDirtyFor(),
+ * seq_clearAutomationDirty().
+ */
+static void seq_sceneAutoUpdate(uint64_t clearBits, uint64_t setBits)
+    __attribute__((noinline));
+static void seq_sceneAutoUpdate(uint64_t clearBits, uint64_t setBits)
+{
+    uint32_t primask = __get_PRIMASK();
+
+    __disable_irq();
+    seq_scene_automation_dirty =
+        (seq_scene_automation_dirty & ~clearBits) | setBits;
+    __set_PRIMASK(primask);
+}
+
+/* A consistent copy of the mask for a walk (S106 P7, F1). */
+static uint64_t seq_sceneAutoRead(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    uint64_t mask;
+
+    __disable_irq();
+    mask = seq_scene_automation_dirty;
+    __set_PRIMASK(primask);
+    return mask;
+}
+
+/*
+ * Set one restore bit (S106 P7, F1).
+ *
+ * Inputs: index 0..63 from sceneModTarget_indexFromId(); larger values are
+ * ignored. Output: the bit set. Accessor: seq_applySceneAutomation().
+ */
+static void seq_markSceneAutomationBit(uint8_t index)
+{
+    if (index >= 64u)
+        return;
+    seq_sceneAutoUpdate(0u, 1ull << index);
+}
 
 /*
  * Clear all pending transient automation restores.
@@ -1639,7 +1699,7 @@ static void seq_clearAutomationDirty(void)
 
     for (slot = 0u; slot < INSTRUMENT_SLOT_COUNT; slot++)
         seq_automation_dirty[slot] = 0u;
-    seq_scene_automation_dirty = 0u;
+    seq_sceneAutoUpdate(~0ull, 0u);   /* S106 P7 F1: one guarded write */
 }
 
 /*
@@ -1661,7 +1721,7 @@ static void seq_clearAutomationDirty(void)
  */
 void seq_clearSceneAutomationDirty(void)
 {
-    seq_scene_automation_dirty = 0u;
+    seq_sceneAutoUpdate(~0ull, 0u);   /* S106 P7 F1: one guarded write */
 }
 
 /*
@@ -1673,6 +1733,7 @@ void seq_clearSceneAutomationDirty(void)
  *  - a voice target (Morph amount, audio out, FX send) of a changed slot;
  *  - the slot 6/track 7 decay when slot 6 changes;
  *  - a track timing target of a changed track;
+ *  - S106 P7: a generator lane of a changed track (voice_slot is the track);
  *  - the Effect Morph amount when the Effect changes;
  *  - any bit whose descriptor no longer resolves.
  * Bits that belong to kept tracks and slots stay.
@@ -1695,13 +1756,14 @@ void seq_clearSceneAutomationDirty(void)
 static void seq_clearSceneAutomationDirtyFor(uint8_t track_mask,
                                              uint8_t effect_changed)
 {
-    uint32_t mask = seq_scene_automation_dirty;
+    uint64_t mask = seq_sceneAutoRead();
+    uint64_t drop_bits = 0u;
     uint8_t slot_mask = (uint8_t)(track_mask & 0x1Fu);
 
     if ((track_mask & 0x60u) != 0u)
         slot_mask = (uint8_t)(slot_mask | 0x20u);
     while (mask) {
-        uint8_t index = (uint8_t)__builtin_ctz(mask);
+        uint8_t index = (uint8_t)__builtin_ctzll(mask);
         const scene_mod_target_descriptor_t *descriptor =
             sceneModTarget_descriptor(sceneModTarget_idFromIndex(index));
         uint8_t drop = 1u;
@@ -1710,7 +1772,6 @@ static void seq_clearSceneAutomationDirtyFor(uint8_t track_mask,
         if (descriptor) {
             switch (descriptor->kind) {
             case SCENE_MOD_TARGET_KIND_VOICE_MORPH:
-            case SCENE_MOD_TARGET_KIND_AUDIO_OUT:
             case SCENE_MOD_TARGET_KIND_FX_SEND:
                 if (descriptor->voice_slot < INSTRUMENT_SLOT_COUNT)
                     drop = (uint8_t)((slot_mask >> descriptor->voice_slot) &
@@ -1722,7 +1783,7 @@ static void seq_clearSceneAutomationDirtyFor(uint8_t track_mask,
                 break;
             case SCENE_MOD_TARGET_KIND_TRACK_LENGTH:
             case SCENE_MOD_TARGET_KIND_TRACK_SCALE:
-            case SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE:
+            case SCENE_MOD_TARGET_KIND_GEN_LANE:
                 if (descriptor->voice_slot < NUM_TRACKS)
                     drop = (uint8_t)((track_mask >> descriptor->voice_slot) &
                                      1u);
@@ -1735,28 +1796,29 @@ static void seq_clearSceneAutomationDirtyFor(uint8_t track_mask,
             }
         }
         if (drop)
-            seq_scene_automation_dirty &= (uint32_t)~(1u << index);
+            drop_bits |= 1ull << index;
     }
+    /* S106 P7 F1: one guarded write for every dropped bit. */
+    if (drop_bits)
+        seq_sceneAutoUpdate(drop_bits, 0u);
 }
 
 /*
- * Clear one bit in the Scene-automation dirty mask (S081 §5.2).
+ * Clear one bit in the Scene-automation dirty mask (S081 §5.2; S106 P7 F1).
  *
- * What: clears the bit at position `index` in seq_scene_automation_dirty. Why:
- * when the user edits a Scene-target parameter from the menu, the per-target
- * clear (§5.2) must also clear that target's held bit so the restore path does
- * not revert the edit. The existing bulk clear (seq_clearSceneAutomationDirty)
- * clears all bits and is used at Scene changes. This per-bit version serves the
- * R12 menu-edit path. Inputs: index, the bit position from
- * sceneModTarget_indexFromId(). Outputs: one bit cleared. Affiliates:
- * seq_scene_automation_dirty, seq_restoreAllSceneAutomation, the per-target
- * clear functions in preset/presetMorphEngine.
+ * What: clears the bit at position `index`. Why: a menu edit of a Scene
+ * target clears that target's held bit so the restore path does not revert
+ * the edit (R12). S106 P7: the guard is 64, not 32; under the 32 guard a menu
+ * edit of a target at index 32..63 (5sc..7sc, every generator lane) left its
+ * bit set and the next transport reset put the automated value back.
+ * Inputs: index from sceneModTarget_indexFromId(). Outputs: one bit cleared.
+ * Affiliates: seq_sceneAutoUpdate(), seq_restoreAllSceneAutomation().
  */
 void seq_clearSceneAutomationBit(uint8_t index)
 {
-    if (index >= 32u)
+    if (index >= 64u)
         return;
-    seq_scene_automation_dirty &= (uint32_t)~(1u << index);
+    seq_sceneAutoUpdate(1ull << index, 0u);
 }
 
 /*
@@ -1834,7 +1896,7 @@ static void seq_restoreAllAutomation(void)
  */
 static void seq_restoreAllSceneAutomation(void)
 {
-    uint32_t mask = seq_scene_automation_dirty;
+    uint64_t mask = seq_sceneAutoRead();
     uint8_t scene_index = scene_getActiveIndex();
     const scene_t *scene = scene_getConst(scene_index);
 
@@ -1849,11 +1911,9 @@ static void seq_restoreAllSceneAutomation(void)
     presetMorph_clearAllStepAutomationOverrides(scene_index);
     instrumentManager_clearSlot6Track7StepDecayOverride();
     /*
-     * Clear the discrete Scene-setting overlays before retained values are
-     * reapplied below. Audio routing is restored through its DSP owner; the FX
-     * send overlay is consumed by the mixer and ramps back after this clear.
+     * Clear the FX send overlay before retained values are reapplied below; it
+     * is consumed by the mixer and ramps back after this clear.
      */
-    preset_clearAllAudioOutStepOverrides(scene_index);
     preset_clearAllFxSendStepOverrides();
     /*
      * S078 §5.5: drop every per-track timing overlay. Unlike the Scene-setting
@@ -1861,12 +1921,14 @@ static void seq_restoreAllSceneAutomation(void)
      * clear must happen before the retained-value pass below.
      */
     presetMorph_clearAllTrackParamStepOverrides();
+    /* S106 P7: drop every generator lane overlay; the tracks rebuild. */
+    gen_clearAllStepOverrides();
 
     if (!scene)
         return;
 
     while (mask) {
-        uint8_t index = (uint8_t)__builtin_ctz(mask);
+        uint8_t index = (uint8_t)__builtin_ctzll(mask);
         uint16_t id = sceneModTarget_idFromIndex(index);
         const scene_mod_target_descriptor_t *descriptor =
             sceneModTarget_descriptor(id);
@@ -1886,16 +1948,12 @@ static void seq_restoreAllSceneAutomation(void)
                 presetMorph_applyVoiceNow(scene_index,
                                           descriptor->voice_slot);
                 break;
-            case SCENE_MOD_TARGET_KIND_AUDIO_OUT:
-                (void)preset_applyKitAudioRouting(scene_index,
-                                                  descriptor->voice_slot);
-                break;
             case SCENE_MOD_TARGET_KIND_FX_SEND:
             case SCENE_MOD_TARGET_KIND_SLOT6_TRACK7_AMP_DECAY:
             /* S078 §5.5: track timing overlays are cleared above. */
             case SCENE_MOD_TARGET_KIND_TRACK_LENGTH:
             case SCENE_MOD_TARGET_KIND_TRACK_SCALE:
-            case SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE:
+            case SCENE_MOD_TARGET_KIND_GEN_LANE:
             /* `fxm` is cleared by the foreground FX reset latch, not in TIM3. */
             case SCENE_MOD_TARGET_KIND_EFFECT_MORPH:
             default:
@@ -2097,6 +2155,18 @@ void seq_refreshTrackEffectiveParams(void)
 		seq_effectiveTrackShuffle[track] =
 		    presetMorph_getTrackEffectiveShuffle(scene_index, track);
 	}
+}
+
+/*
+ * The effective (Morph- and automation-resolved) length of a track
+ * (S106 P7): the value TIM3 wraps at (S078: timing is read only from
+ * seq_effectiveTrack*[]). Inputs: track 0..6. Output: 1..128, or 16 for a
+ * bad track. Accessor: GeneratorEngine (build and wrap test). Byte read.
+ */
+uint8_t seq_getEffectiveTrackLength(uint8_t track)
+{
+    return (track < NUM_TRACKS) ? seq_effectiveTrackLength[track]
+                                : (uint8_t)NUM_STEPS_PER_BAR;
 }
 
 //------------------------------------------------------------------------------
@@ -2402,6 +2472,8 @@ void seq_setTrackPlayedScene(uint8_t track, uint8_t scene_index)
 	/* S078 §5.4: the reassigned track's Scene changed, rebuild its cache. */
 	seq_refreshTrackEffectiveParams();
 	seq_recomputePerTrackActive();
+	/* S106 P7: the moved track(s) rebuild for the new Scene (G10). */
+	gen_tracksSwitched((uint8_t)((track >= 5u) ? 0x60u : (1u << track)));
 }
 
 /*
@@ -2494,6 +2566,8 @@ void seq_assignTracksToScene(uint8_t trackMask, uint8_t scene_index)
 			preset_startSingleVoiceApply(slot, scene_index);
 		}
 	}
+	/* S106 P7 (SD13): build the moved tracks now, within the budget. */
+	gen_buildNow(trackMask);
 }
 
 /*
@@ -2997,6 +3071,8 @@ void seq_selectActivePattern(uint8_t pattern, uint8_t keep_mask,
 	seq_perTrackActive = 0u;
 	seq_loadPendigFlag = 0u;
 	seq_newPatternAvailable = 0u;
+	/* S106 P7: the changed tracks' generator rows are stale (G10). */
+	gen_tracksSwitched(change);
 	__set_PRIMASK(primask);
 	/*
 	 * Epochs move only when something changed (S081 C-6/C-10, P1B item 10;
@@ -3106,6 +3182,12 @@ void seq_selectActivePattern(uint8_t pattern, uint8_t keep_mask,
 	 * Affiliate: seq_clearSceneAutomationDirtyFor().
 	 */
 	seq_clearSceneAutomationDirtyFor(change, (uint8_t)(effect_same == 0u));
+	/*
+	 * S106 P7 (SD13): build the changed generator tracks now, within the
+	 * time budget; the rest build at the service cadence and stay silent
+	 * until then (G10). Foreground (menu_perfSceneChangeExecute()).
+	 */
+	gen_buildNow(change);
 }
 
 void seq_alignActivePatternToScene(uint8_t scene_index)
@@ -3198,6 +3280,9 @@ void seq_alignActivePatternToScene(uint8_t scene_index)
 	 * S076 Rule B: clear the Scene-target automation dirty bitmap.
 	 * Same rationale as seq_selectActivePattern() — see Change 15.
 	 */
+	/* S106 P7: Bank Load and boot realign every track (G10). */
+	gen_tracksSwitched(0x7Fu);
+	gen_buildNow(0x7Fu);
 	seq_clearSceneAutomationDirty();
 }
 
@@ -3238,6 +3323,7 @@ void seq_switchToBackgroundScene(void)
 	seq_perTrackActive = 0u;
 	seq_loadPendigFlag = 0u;
 	seq_newPatternAvailable = 0u;
+	gen_tracksSwitched(0x7Fu);   /* S106 P7: every track moves to Scene 17 */
 	seq_loopRefreshSceneSnapshots();
 	__set_PRIMASK(primask);
 	/*
@@ -3249,6 +3335,7 @@ void seq_switchToBackgroundScene(void)
 	seq_chainRepCount = 0u;
 	seq_chainStopped = 0u;
 	seq_refreshTrackEffectiveParams();
+	gen_buildNow(0x7Fu);
 }
 
 /*
@@ -3284,11 +3371,13 @@ void seq_moveTracksToBackgroundScene(uint8_t track_mask)
 	for (track = 0u; track < NUM_TRACKS; track++)
 		if (track_mask & (uint8_t)(1u << track))
 			seq_perTrackPattern[track] = SCENE_BACKGROUND_INDEX;
+	gen_tracksSwitched(track_mask);   /* S106 P7 */
 	seq_recomputePerTrackActive();
 	seq_loopRefreshSceneSnapshots();
 	__set_PRIMASK(primask);
 	seq_clearPendingSceneChange();
 	seq_refreshTrackEffectiveParams();
+	gen_buildNow(track_mask);
 }
 
 /*
@@ -3314,6 +3403,14 @@ static void seq_queueStepAutomations(uint8_t track, uint8_t step)
     uint8_t auto_count;
     uint8_t i;
     uint16_t base;
+
+    /*
+     * S106 P7 (G3, SD14): a generator track with ato off reads none of its
+     * steps' automation - on time or deferred (seq_fireDeferred() calls this
+     * too). Lanes can still be automated from other tracks' steps.
+     */
+    if ((gen_atoOffMask >> track) & 1u)
+        return;
 
     /*
      * Per-track automation region (S077 P2 §3.2).
@@ -3911,6 +4008,42 @@ static void seq_stepNoTrigger(uint8_t track, const pat_step_specials_t *sp)
 }
 
 /*
+ * Read one step as the track plays it (S106 P7; S106 P5 V1, P6 §6.3).
+ *
+ * What: on a routed track (generator active and not passing through) the
+ * trigger and the specials come from the generator store together
+ * (gen_readStep()); otherwise from the Pattern, as before. Why: V1 - the
+ * trigger test and every roll-sensitive specials read are routed together,
+ * so an input step's sus/rel never acts on the generator's output notes
+ * (seq_stepNoTrigger(), seq_fireDeferred()). Never route one without the
+ * other. Inputs: track, the track's played Scene, step. Output: the trigger
+ * bit; *sp the specials. Cost on an off track: one mask test. Context: TIM3
+ * (the step event, the deferred fire, the ramp predictor). Affiliates:
+ * gen_readStep(), pat_readStepSpecials(), pat_isStepActive().
+ */
+static uint8_t seq_stepRead(uint8_t track, uint8_t scene, uint8_t step,
+                            pat_step_specials_t *sp)
+{
+    if (((gen_activeMask & (uint8_t)~gen_passMask) >> track) & 1u)
+        return gen_readStep(track, step, sp);
+    *sp = pat_readStepSpecials(scene, track, step);
+    return pat_isStepActive(track, step, scene);
+}
+
+/*
+ * The automation entries a step queues (S106 P7; G3, SD14): 0 on a track
+ * whose generator reads no automation (ato off), else the Pattern count.
+ * TIM3-safe like pat_stepAutomationCount() (address entry and block header
+ * only). Accessors: the step event's early-fire test, seq_rampPredict().
+ */
+static uint8_t seq_stepAutoCount(uint8_t track, uint8_t scene, uint8_t step)
+{
+    if ((gen_atoOffMask >> track) & 1u)
+        return 0u;
+    return pat_stepAutomationCount(scene, track, step);
+}
+
+/*
  * Advance and service one fixed-grid step for one track.
  *
  * Input: track index at a sixteenth-note scheduler boundary. Output: its
@@ -4099,11 +4232,14 @@ static void seq_advanceTrackStep(uint8_t track)
 			uint16_t mute_addr = mute_region
 			    ? mute_region->address[track][(uint8_t)seq_stepIndex[track]]
 			    : PAT_ADDR_SENTINEL;
+			/* S106 P7: a routed track's output has its own condition. */
+			const uint8_t routed = gen_trackRoutes(track);
 
-			if ((mute_addr & PAT_ADDR_SPECIALS_BIT) != 0u) {
-				pat_step_specials_t msp = pat_readStepSpecials(
-				    seq_perTrackPattern[track], track,
-				    (uint8_t)seq_stepIndex[track]);
+			if (routed || (mute_addr & PAT_ADDR_SPECIALS_BIT) != 0u) {
+				pat_step_specials_t msp;
+
+				(void)seq_stepRead(track, seq_perTrackPattern[track],
+				                   (uint8_t)seq_stepIndex[track], &msp);
 				uint8_t cond = msp.condition;
 				uint8_t self_mute = 0u;
 
@@ -4160,8 +4296,20 @@ static void seq_advanceTrackStep(uint8_t track)
 		 * Bit 14 owns both conditional values and automation, so a non-trigger
 		 * step is still a complete playback step for automation purposes.
 		 */
-		pat_step_specials_t sp = pat_readStepSpecials(
-		    seq_perTrackPattern[track], track, (uint8_t)seq_stepIndex[track]);
+		pat_step_specials_t sp;
+		/*
+		 * S106 P7 (V1): the trigger and the specials are read once,
+		 * together, through seq_stepRead(); every later test of this step
+		 * uses step_active. On an off track this is the Pattern, as before.
+		 */
+		const uint8_t step_active = seq_stepRead(
+		    track, seq_perTrackPattern[track], (uint8_t)seq_stepIndex[track],
+		    &sp);
+		/* SD4: the live-record ring's fired bit reads the input Pattern. */
+		const uint8_t pat_active = gen_trackRoutes(track)
+		    ? pat_isStepActive(track, (uint8_t)seq_stepIndex[track],
+		                       seq_perTrackPattern[track])
+		    : step_active;
 		uint8_t step_allowed = seq_evaluateStepCondition(&sp, track);
 		/* Set when this step's own trigger is deferred (A1-3b); the step-allowed
 		 * automation block below is then skipped so the entries queue at the
@@ -4174,9 +4322,7 @@ static void seq_advanceTrackStep(uint8_t track)
 		 * Fired bit: bit 15 set and the condition passed, known at the step start
 		 * whether or not the trigger is deferred (S081 §9.1a, C-9a).
 		 */
-		rec_fired = (uint8_t)(step_allowed &&
-		    pat_isStepActive(track, (uint8_t)seq_stepIndex[track],
-		                     seq_perTrackPattern[track]));
+		rec_fired = (uint8_t)(step_allowed && pat_active);
 
 		/*
 		 * A running roll ends only when the next step has a trigger that fires
@@ -4198,8 +4344,7 @@ static void seq_advanceTrackStep(uint8_t track)
 		 * rel step cuts a running roll exactly as a plain step does.
 		 */
 		if (seq_rollActive[track] && !SEQ_ROLL_IS_RATE(sp.roll) &&
-		    pat_isStepActive(track, (uint8_t)seq_stepIndex[track],
-		                     seq_perTrackPattern[track]) &&
+		    step_active &&
 		    step_allowed) {
 			seq_rollActive[track] = 0u;
 			seq_rollWindow[track] = 0u;
@@ -4263,7 +4408,15 @@ static void seq_advanceTrackStep(uint8_t track)
 		      seq_rollCarries(track, &sp)))
 			seq_rollActive[track] &= (uint8_t)~SEQ_ROLL_CARRY;
 
-		if (pat_isStepActive(track, (uint8_t)seq_stepIndex[track], seq_perTrackPattern[track])) {
+		/*
+		 * S106 P7 (V1): live erase acts on the Pattern, gated by the
+		 * Pattern's own bit (P6 §6.3); the trigger fires from what the track
+		 * plays (step_active). On an off track pat_active == step_active, so
+		 * the branches run exactly as before.
+		 */
+		if (pat_active &&
+		    ((seq_eraseFullMask | seq_eraseSpecialsMask) &
+		     (uint8_t)(1u << track)) != 0u) {
 			if ((seq_eraseFullMask & (uint8_t)(1u << track)) != 0u) {
 				/*
 				 * Live erase (full) clears the trigger and queues reclamation.
@@ -4282,13 +4435,15 @@ static void seq_advanceTrackStep(uint8_t track)
 				                  (uint8_t)seq_stepIndex[track], 0u);
 				patSvc_enqueueErase(seq_perTrackPattern[track], track,
 				                    (uint8_t)seq_stepIndex[track]);
-			} else if ((seq_eraseSpecialsMask & (uint8_t)(1u << track)) != 0u) {
+			} else {
 				/* S081 G-5: specials erase keeps automation; TIM3 clears bit 15. */
 				pat_setStepActive(seq_perTrackPattern[track], track,
 				                  (uint8_t)seq_stepIndex[track], 0u);
 				patSvc_enqueueEraseSpecials(seq_perTrackPattern[track], track,
 				                            (uint8_t)seq_stepIndex[track]);
-			} else if (step_allowed && !trigger_suppressed) {
+			}
+		} else if (step_active) {
+			if (step_allowed && !trigger_suppressed) {
 				/*
 				 * Trigger emission: per-step roll or shuffle/micro-timing
 				 * deferral (S078 §3.2, S079 §4, §7).
@@ -4458,8 +4613,8 @@ static void seq_advanceTrackStep(uint8_t track)
              * header, so it is TIM3-safe like seq_queueStepAutomations().
              */
             if (seq_trackShufflePending[track] && !deferred_this_step &&
-                pat_stepAutomationCount(seq_perTrackPattern[track], track,
-                                        (uint8_t)seq_stepIndex[track]) != 0u)
+                seq_stepAutoCount(track, seq_perTrackPattern[track],
+                                  (uint8_t)seq_stepIndex[track]) != 0u)
                 seq_fireDeferred(track);
             if (!deferred_this_step) {
                 /* S081 §5.3: the Effect step marker is removed (R13); the
@@ -4567,11 +4722,6 @@ static uint8_t seq_applySceneAutomation(uint16_t target, uint8_t value)
         /* `7dc` is layer 0 (S104 P1). */
         instrumentManager_setSlot6Track7StepDecayOverride(0u, value);
         break;
-	case SCENE_MOD_TARGET_KIND_AUDIO_OUT:
-		/* Keep the live superpage value aligned with the DSP route. */
-		preset_applyVoiceAudioOutRuntime(descriptor->voice_slot, value);
-		preset_setAudioOutStepOverride(descriptor->voice_slot, value);
-		break;
 	case SCENE_MOD_TARGET_KIND_FX_SEND:
 		/* Store the runtime overlay consumed by the mixer on the next block. */
 		preset_setFxSendStepOverride(descriptor->voice_slot, value);
@@ -4581,55 +4731,54 @@ static uint8_t seq_applySceneAutomation(uint16_t target, uint8_t value)
 		effects_setMorphAutomation(effect_expand7Linear(value));
 		break;
 	case SCENE_MOD_TARGET_KIND_TRACK_LENGTH:
-	case SCENE_MOD_TARGET_KIND_TRACK_SCALE:
-	case SCENE_MOD_TARGET_KIND_TRACK_SHUFFLE: {
+	case SCENE_MOD_TARGET_KIND_TRACK_SCALE: {
 		/*
-		 * Per-track timing step automation (S078 §5.5).
+		 * Per-track timing step automation (S078 §5.5; S106 P7: length and
+		 * scale only - shuffle left the automatable set, D1).
 		 *
-		 * What: routes the 7-bit Pattern value to a runtime-only overlay
-		 * for the target track's length, scale, or shuffle. Why: the
-		 * overlay is consumed by the effective track getters, so step
-		 * automation changes playback without overwriting the retained
-		 * Pattern Normal values or raising a Pattern dirty bit.
-		 * Inputs: descriptor->voice_slot carries the track index.
-		 * Outputs: presetMorph overlay set. Affiliates:
+		 * What: routes the 7-bit Pattern value to a runtime-only overlay for
+		 * the target track's length or scale. Why: the overlay is consumed by
+		 * the effective track getters, so step automation changes playback
+		 * without overwriting the retained Pattern Normal values or raising a
+		 * Pattern dirty bit. Inputs: descriptor->voice_slot carries the track.
+		 * Outputs: presetMorph overlay and the effective cache. Affiliates:
 		 * presetMorph_setTrackParamStepOverride(),
 		 * seq_restoreAllSceneAutomation() (the transport clear).
 		 */
-		presetMorph_trackParam_t param;
+		const presetMorph_trackParam_t param =
+			(descriptor->kind == SCENE_MOD_TARGET_KIND_TRACK_LENGTH)
+			? PRESETMORPH_TRACK_LENGTH : PRESETMORPH_TRACK_SCALE;
 
 		if (descriptor->voice_slot >= NUM_TRACKS)
 			return 0u;
-		switch (descriptor->kind) {
-		case SCENE_MOD_TARGET_KIND_TRACK_LENGTH:
-			param = PRESETMORPH_TRACK_LENGTH;
-			break;
-		case SCENE_MOD_TARGET_KIND_TRACK_SCALE:
-			param = PRESETMORPH_TRACK_SCALE;
-			break;
-		default:
-			param = PRESETMORPH_TRACK_SHUFFLE;
-			break;
-		}
 		presetMorph_setTrackParamStepOverride(descriptor->voice_slot,
 		                                      param, value);
-		/*
-		 * S078 §5.10: step automation writes the effective cache directly so
-		 * playback changes on the next DDA tick; the overlay keeps the value
-		 * stable until the transport/Pattern restore recomputes it.
-		 */
+		/* S078 §5.10: write the effective cache for the next DDA tick. */
 		if (param == PRESETMORPH_TRACK_LENGTH)
 			seq_effectiveTrackLength[descriptor->voice_slot] = value;
-		else if (param == PRESETMORPH_TRACK_SCALE)
-			seq_effectiveTrackScale[descriptor->voice_slot] = value;
 		else
-			seq_effectiveTrackShuffle[descriptor->voice_slot] = value;
+			seq_effectiveTrackScale[descriptor->voice_slot] = value;
+		break; }
+	case SCENE_MOD_TARGET_KIND_GEN_LANE: {
+		/*
+		 * A generator lane step value (S106 P7; RE2, lanes only, AQ3).
+		 * What: a runtime overlay of one lane (gen_setStepOverride());
+		 * the engine rebuilds the track at its next pass. Retained lanes
+		 * are untouched. Inputs: voice_slot = track; the lane from the
+		 * index rule. Restore: gen_clearAllStepOverrides().
+		 */
+		uint8_t lane;
+
+		if (!sceneModTarget_genLaneOf(target, 0, &lane))
+			return 0u;
+		gen_setStepOverride(descriptor->voice_slot, lane, value);
 		break; }
 	default:
 		return 0u;
 	}
 
-	seq_scene_automation_dirty |= (1u << index);
+	/* S106 P7 F1: the guarded 64-bit setter (index 0..63). */
+	seq_markSceneAutomationBit(index);
 	return 1u;
 }
 
@@ -5173,6 +5322,7 @@ static void seq_rampPredict(uint8_t track, const pat_scene_region_t *region,
     uint8_t repeatInc;
     int16_t b;
     pat_step_specials_t spb;
+    uint8_t b_active;
     uint16_t interval;
     uint16_t r;
     uint16_t ticksToB;
@@ -5180,22 +5330,23 @@ static void seq_rampPredict(uint8_t track, const pat_scene_region_t *region,
 
     ctx->b = 0u;
     ctx->endQ4 = 0u;
-    if (pat_stepAutomationCount(scene, track,
-                                (uint8_t)seq_stepIndex[track]) == 0u)
+    if (seq_stepAutoCount(track, scene,
+                          (uint8_t)seq_stepIndex[track]) == 0u)
         return;
     if ((seq_mutedTracks & bit) || (seq_eraseFullMask & bit))
         return;
     b = seq_rampNextStep(track, region, &repeatInc);
-    if (b < 0 || pat_stepAutomationCount(scene, track, (uint8_t)b) == 0u)
+    if (b < 0 || seq_stepAutoCount(track, scene, (uint8_t)b) == 0u)
         return;
-    spb = pat_readStepSpecials(scene, track, (uint8_t)b);
+    /* S106 P7 (V1): B as the track plays it. */
+    b_active = seq_stepRead(track, scene, (uint8_t)b, &spb);
     if (!seq_rampConditionPredict(&spb, track, repeatInc))
         return;
     interval = stepScale_ticksQ8(seq_effectiveTrackScale[track]);
     r = seq_trackAccumulator[track];
     ticksToB = (interval > r) ? (uint16_t)((interval - r + 255u) >> 8u) : 1u;
     /* B's automation is deferred with B's trigger (shuffle + micro-timing). */
-    if (pat_isStepActive(track, (uint8_t)b, scene) &&
+    if (b_active &&
         (seq_eraseSpecialsMask & bit) == 0u) {
         uint8_t shuffle = seq_effectiveTrackShuffle[track];
 
@@ -7194,16 +7345,20 @@ static void seq_fireDeferred(uint8_t track)
 	if (muted)
 		return;                 /* P1B item 7: automation kept, no trigger */
 	if (roll) {
-		pat_step_specials_t sp = pat_readStepSpecials(
-		    seq_perTrackPattern[track], track, step);
+		pat_step_specials_t sp;
+
+		/* S106 P7 (V1): the deferred fire re-reads what the track plays. */
+		(void)seq_stepRead(track, seq_perTrackPattern[track], step, &sp);
 		seq_rollBegin(track, &sp);
 	} else {
 		/* S096 P3: a plain deferred fire starts the step's length window
 		 * (re-reads the specials: no stored fill, 0 B). S106 P4: through
 		 * seq_firePlainStep(), the plain path the on-time step also uses, so
 		 * a deferred sus/leg/s-l/rel keeps its meaning (plan §4.2). */
-		pat_step_specials_t sp = pat_readStepSpecials(
-		    seq_perTrackPattern[track], track, step);
+		pat_step_specials_t sp;
+
+		/* S106 P7 (V1): the deferred fire re-reads what the track plays. */
+		(void)seq_stepRead(track, seq_perTrackPattern[track], step, &sp);
 
 		seq_firePlainStep(track, &sp, seq_trackShuffleVel[track],
 		                  seq_trackShuffleNote[track]);
@@ -8190,6 +8345,29 @@ uint8_t seq_jumpMasterTicks(int32_t delta)
 	__set_PRIMASK(primask);
 	return 1u;
 }
+
+/*
+ * End a track's held notes (S106 P7; V10, PQ10).
+ *
+ * What: requests the slot's gate release (brk 1 also sets the Colloid's
+ * susBreak, as mute needs), clears the track's step hold (seq_susHoldMask)
+ * and its key-gesture ownership (seq_keyOwnMask). Why: mute did this inline;
+ * a generator type change needs the same (V10: a pass or off track holding a
+ * sus note must not hold into the first arp note). One helper, two callers.
+ * Inputs: track 0..6, brk 0/1. Outputs: the release request and the two
+ * mask bits. Context: foreground. Accessors: seq_setMute() (brk 1),
+ * gen_setType() (brk 0). Affiliates: instrumentManager_requestGateRelease(),
+ * seq_susHoldClear(), seq_keyOwnUpdate().
+ */
+void seq_releaseTrackHolds(uint8_t track, uint8_t brk)
+{
+	if (track >= NUM_TRACKS)
+		return;
+	instrumentManager_requestGateRelease(track, brk);
+	seq_susHoldClear(track);
+	seq_keyOwnUpdate(track, 0u);
+}
+
 //------------------------------------------------------------------------------
 void seq_setMute(uint8_t trackNr, uint8_t isMuted)
 {
@@ -8215,12 +8393,12 @@ void seq_setMute(uint8_t trackNr, uint8_t isMuted)
 			 */
 			voiceControl_noteOff(trackNr);
 			midiOut_trackNoteOff(trackNr);
-			instrumentManager_requestGateRelease(trackNr, 1u);
 			/* S106 P4: the forced release above also ends a step hold.
 			 * S106 P5 revisions F1: and a key gesture's ownership, so its
-			 * later key-up releases nothing. */
-			seq_susHoldClear(trackNr);
-			seq_keyOwnUpdate(trackNr, 0u);
+			 * later key-up releases nothing. S106 P7: through
+			 * seq_releaseTrackHolds(), shared with the generator type
+			 * change. */
+			seq_releaseTrackHolds(trackNr, 1u);
 		} else {
 			//unmute track
 			seq_mutedTracks &= ~(1<<trackNr);
