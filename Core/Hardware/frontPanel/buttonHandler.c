@@ -443,6 +443,32 @@ typedef struct {
 
 static bh_overlay_track_t bh_overlay[NUM_TRACKS];
 
+/*
+ * Overlay singles held by the live arp (S106 P9, Q6; RAM row L, 1 B).
+ *
+ * What: bit t = track t's overlay single (a PERF VOICE press with the BAR
+ * overlay, or a MIDI note while the overlay is on) was handed to the live
+ * arp (midiNoteMode_arpKeyOn()) under bh_overlay[t].note, so its end, or a
+ * new gesture on the track, must take that key out of the arp's held set
+ * (midiNoteMode_arpKeyOff()). Why: a single has no live-engine entry, so
+ * nothing else would remember that the arp holds its key; a MIDI note that
+ * replaces the overlay's gesture would otherwise leave the old key held
+ * for ever. Writers: buttonHandler_overlayStart(),
+ * buttonHandler_overlayArpRelease(). Context: foreground.
+ */
+static uint8_t bh_overlayArpMask;
+
+/* Take a track's overlay single out of the live arp, if it holds one. */
+static void buttonHandler_overlayArpRelease(uint8_t track)
+{
+    const uint8_t bit = (uint8_t)(1u << track);
+
+    if ((bh_overlayArpMask & bit) == 0u)
+        return;
+    bh_overlayArpMask &= (uint8_t)~bit;
+    midiNoteMode_arpKeyOff(track, (uint8_t)(bh_overlay[track].note & 0x7Fu));
+}
+
 /* Voice mask of the panel-held overlay triggers (S083 keeps this). */
 static uint8_t bh_overlayVoiceMask = 0u;
 
@@ -1218,6 +1244,8 @@ static void buttonHandler_overlayStart(uint8_t track, uint8_t which,
     e = &bh_overlay[track];
     if (type > BH_OVERLAY_TYPE_MAX)
         type = 0u;
+    /* S106 P9 (Q6): a new gesture replaces an arp-held single too. */
+    buttonHandler_overlayArpRelease(track);
     if (e->count != 0u) {                 /* a new gesture replaces the old */
         uint8_t wasRoll = (uint8_t)(e->count == 0xFFu);
 
@@ -1242,6 +1270,33 @@ static void buttonHandler_overlayStart(uint8_t track, uint8_t which,
      * is applied first (seq_keyHoldBegin(), plan §5.9). A wide Tetrakt track
      * (layers != 0) never holds; rolls keep their own gates (Q10).
      */
+    /*
+     * S106 P9 (Q6; S106_P9_REVISIONS.md W5): on an arp track a single (not
+     * a Tetrakt layer) is a live arp key: it joins the arp's held set and the
+     * sequencer plays the arp, one note per step of the track; the single
+     * itself triggers nothing and starts no key hold. It is still reported
+     * to LiveRecord as before (G30). Its end (VOICE up, or the MIDI note-off,
+     * which now always ends it) or a replacing gesture takes it out of the
+     * set (buttonHandler_overlayArpRelease()). A single that passes (one key,
+     * every interval off) plays as before. Flams and rolls keep the overlay
+     * engine.
+     */
+    if (type < BH_OVERLAY_TYPE_FLAM_FIRST && layers == 0u) {
+        static const uint8_t arpVel[4] = {127u, 100u, 64u, 32u};
+
+        if (midiNoteMode_arpKeyOn(track, pitch, arpVel[type])) {
+            bh_overlayArpMask |= (uint8_t)(1u << track);
+            buttonHandler_overlayReport(track, pitch, isDef, arpVel[type],
+                                        LIVEREC_HIT_SINGLE, 0u, 0u, source,
+                                        ageUs, layers);
+            e->heldMidiNote = heldMidiNote;
+            return;
+        }
+        /* Not taken: not an arp track (the release is then a no-op), or a
+         * single that passes, whose key stays in the held set so a second
+         * key can make a chord; either way its end releases it. */
+        bh_overlayArpMask |= (uint8_t)(1u << track);
+    }
     hold = (layers == 0u && type < BH_OVERLAY_TYPE_ROLL_FIRST)
            ? seq_keyHoldFlags(track) : 0u;
     if (hold != 0u)
@@ -1344,6 +1399,8 @@ static void buttonHandler_overlayTrigger(uint8_t voiceNr)
  */
 static void buttonHandler_overlayEndTrack(uint8_t track)
 {
+    /* S106 P9 (Q6): an arp-held single leaves the arp's held set. */
+    buttonHandler_overlayArpRelease(track);
     seq_liveStop(track);
     buttonHandler_overlayDrain(track);
     if (track == bh_chroma.track)        /* S102 P1: the keyboard's note ends */
@@ -1627,10 +1684,13 @@ void buttonHandler_overlayMidiNoteOff(uint8_t track, uint8_t midiNote)
          * (count 1) keeps it (B-12), but without the hold: it fires with a
          * normal gate, and the drain ends the recording hold it opens.
          */
-        if (bh_overlay[t].count == 0u)
+        if (bh_overlay[t].count == 0u) {
+            /* S106 P9 (Q6): a MIDI note-off ends an arp-held single's key. */
+            buttonHandler_overlayArpRelease(t);
             buttonHandler_overlayEndHold(t);
-        else
+        } else {
             seq_liveFlamClearHold(t);
+        }
     }
 }
 

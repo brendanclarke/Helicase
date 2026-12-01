@@ -154,6 +154,86 @@ void instrumentManager_setMidiHold(uint8_t slot, uint8_t on)
 uint8_t midiIn_globalChannel(void) { return host_global_channel; }
 uint8_t buttonHandler_overlayActive(void) { return host_overlay; }
 
+/*
+ * S106 P9: the live arp's stand-ins (NM-ARP1..8).
+ * gen_arpLiveNote(): note = keys[p % nKeys] + 100 * 0 (the key itself),
+ * fill 50, velocity as given; returns 0 for one key when host_arp_pass.
+ * It records the position, the key count and the first key it was given.
+ * The seq_liveArp* calls are counted with their last values; the fired
+ * count is scripted (host_arp_fired, taken once).
+ */
+static uint8_t host_arp_tracks;
+static uint8_t host_arp_pass;
+static uint8_t host_arp_fired;
+static uint8_t arp_last_p, arp_last_n, arp_last_key0;
+static unsigned arp_begin, arp_set, arp_end;
+static uint8_t arp_last_note, arp_last_track;
+/* S106 P9 Step Multiple: the stand-in's mul6, and the last one published. */
+static uint8_t host_arp_mul6 = 6u;
+static uint8_t arp_last_mul6;
+
+uint8_t gen_arpTrackIsArp(uint8_t track)
+{
+	return (uint8_t)(track < 7u && ((host_arp_tracks >> track) & 1u));
+}
+uint8_t gen_arpLiveNote(uint8_t track, const uint8_t *keys, uint8_t nKeys,
+                        uint8_t vel, uint8_t p, gen_arp_live_note_t *out)
+{
+	if (!gen_arpTrackIsArp(track) || nKeys == 0u ||
+	    (nKeys == 1u && host_arp_pass))
+		return 0u;
+	arp_last_p = p;
+	arp_last_n = nKeys;
+	arp_last_key0 = keys[0];
+	out->note = keys[p % nKeys];
+	out->vel = vel;
+	out->fill = 50u;
+	out->mul6 = host_arp_mul6;
+	return 1u;
+}
+void seq_liveArpBegin(uint8_t track, uint8_t note, uint8_t vel, uint8_t fill,
+                      uint8_t mul6)
+{
+	(void)vel; (void)fill;
+	arp_begin++;
+	arp_last_track = track;
+	arp_last_note = note;
+	arp_last_mul6 = mul6;
+}
+void seq_liveArpSet(uint8_t track, uint8_t note, uint8_t vel, uint8_t fill,
+                    uint8_t mul6)
+{
+	(void)vel; (void)fill;
+	arp_set++;
+	arp_last_track = track;
+	arp_last_note = note;
+	arp_last_mul6 = mul6;
+}
+void seq_liveArpEnd(uint8_t track)
+{
+	arp_end++;
+	arp_last_track = track;
+}
+uint8_t seq_liveArpTakeFired(uint8_t track)
+{
+	uint8_t n = host_arp_fired;
+
+	(void)track;
+	host_arp_fired = 0u;
+	return n;
+}
+static void reset_arp(void)
+{
+	host_arp_tracks = 0u;
+	host_arp_pass = 0u;
+	host_arp_fired = 0u;
+	arp_last_p = arp_last_n = arp_last_key0 = 0xFFu;
+	arp_begin = arp_set = arp_end = 0u;
+	arp_last_note = arp_last_track = 0xFFu;
+	host_arp_mul6 = 6u;
+	arp_last_mul6 = 0u;
+}
+
 static void reset_scene(void)
 {
 	memset(host_slot_type, 0, sizeof(host_slot_type));
@@ -172,6 +252,7 @@ static void reset_scene(void)
 	order_no = begin_seq = ex_seq = end_seq = release_seq = 0u;
 	begin_calls = end_calls = 0u;
 	begin_track = end_track = 0xFFu;
+	reset_arp();   /* S106 P9 */
 	midiNoteMode_init();
 	host_reset_calls();
 }
@@ -683,6 +764,109 @@ int main(void)
 		      "NM-KEY8: no hold flag, no begin");
 		(void)midiNoteMode_noteOff(2u, 10u, 60u, 0u, 0u);
 		CHECK(end_calls == 0u, "NM-KEY8: no hold end");
+	}
+
+	/* S106 P9: the live arp (MNM_ARP, NM-ARP1..9). */
+	{
+		/* NM-ARP1: an arp track is MNM_ARP ahead of PARA and LAYER4. */
+		reset_scene();
+		host_slot_type[0][0] = INSTRUMENT_TYPE_COL;
+		host_slot_type[0][1] = INSTRUMENT_TYPE_TKT;
+		host_track_channel[0][0] = 2u;
+		host_arp_tracks = 0x03u;
+		CHECK(midiNoteMode_trackMode(0u, 0u, 2u) == MNM_ARP,
+		      "NM-ARP1: an arp Colloid on its own channel is not PARA");
+		CHECK(midiNoteMode_trackMode(0u, 1u, 10u) == MNM_ARP,
+		      "NM-ARP1: an arp Tetrakt is not LAYER4");
+		host_arp_tracks = 0u;
+		CHECK(midiNoteMode_trackMode(0u, 0u, 2u) == MNM_PARA,
+		      "NM-ARP1: not arp: PARA as before");
+
+		/* NM-ARP2: a key on an arp track triggers nothing, arms the arp
+		 * at position 0, counts and reports like a normal key. */
+		reset_scene();
+		host_slot_type[0][2] = INSTRUMENT_TYPE_COL;
+		host_arp_tracks = 0x04u;
+		host_keyhold = SEQ_TRIG_HOLD;
+		(void)midiNoteMode_noteOn(2u, 10u, 60u, 0u, 60u, 90u, 0u);
+		CHECK(normal_calls == 0u && begin_calls == 0u,
+		      "NM-ARP2: no direct trigger, no key hold");
+		CHECK(arp_begin == 1u && arp_last_track == 2u && arp_last_p == 0u &&
+		      arp_last_note == 60u, "NM-ARP2: the arp arms at position 0");
+		CHECK((last_lr.keyFlags & LIVEREC_KEY_NOTE) != 0u && last_lr.note == 60u,
+		      "NM-ARP2: the key is reported as input (G30)");
+
+		/* NM-ARP3: a second key keeps the arp armed and the position. */
+		(void)midiNoteMode_noteOn(2u, 10u, 64u, 0u, 64u, 90u, 0u);
+		CHECK(arp_begin == 1u && arp_set == 1u && arp_last_n == 2u &&
+		      arp_last_p == 0u, "NM-ARP3: no new begin; two keys; same place");
+
+		/* NM-ARP4: notes played advance the position before the refill. */
+		host_arp_fired = 3u;
+		midiNoteMode_service();
+		CHECK(arp_last_p == 3u && arp_last_note == 64u,
+		      "NM-ARP4: three notes played: position 3");
+		midiNoteMode_service();
+		CHECK(arp_last_p == 3u, "NM-ARP4: no notes played: position kept");
+
+		/* NM-ARP5: a key-up keeps the arp; the last ends it and the hold. */
+		release_calls = 0u;
+		(void)midiNoteMode_noteOff(2u, 10u, 60u, 0u, 0u);
+		CHECK(arp_end == 0u && arp_last_n == 1u && release_calls == 0u,
+		      "NM-ARP5: one key left: the arp goes on");
+		(void)midiNoteMode_noteOff(2u, 10u, 64u, 0u, 120u);
+		CHECK(arp_end == 1u && release_calls == 1u && release_age == 120u,
+		      "NM-ARP5: the last key-up ends the arp and the hold");
+
+		/* NM-ARP6: a single key that passes plays itself; a second key
+		 * makes a chord that arms the arp. */
+		reset_scene();
+		host_slot_type[0][2] = INSTRUMENT_TYPE_COL;
+		host_arp_tracks = 0x04u;
+		host_arp_pass = 1u;
+		(void)midiNoteMode_noteOn(2u, 10u, 62u, 0u, 62u, 90u, 0u);
+		CHECK(normal_calls == 1u && arp_begin == 0u,
+		      "NM-ARP6: a passing key plays itself");
+		(void)midiNoteMode_noteOn(2u, 10u, 65u, 0u, 65u, 90u, 0u);
+		CHECK(normal_calls == 1u && arp_begin == 1u && arp_last_n == 2u &&
+		      arp_last_key0 == 62u, "NM-ARP6: two keys arm the chord arp");
+
+		/* NM-ARP7: the track stops being arp: the service ends it. */
+		host_arp_tracks = 0u;
+		midiNoteMode_service();
+		CHECK(arp_end == 1u, "NM-ARP7: no longer arp: the arp ends");
+		(void)midiNoteMode_noteOff(2u, 10u, 62u, 0u, 0u);
+		(void)midiNoteMode_noteOff(2u, 10u, 65u, 0u, 0u);
+		CHECK(arp_end == 1u, "NM-ARP7: later key-ups end nothing more");
+
+		/* NM-ARP8: the overlay's entry (Q6) arms without a LiveRecord
+		 * report and releases its key. */
+		reset_scene();
+		host_slot_type[0][3] = INSTRUMENT_TYPE_COL;
+		host_arp_tracks = 0x08u;
+		CHECK(midiNoteMode_arpKeyOn(3u, 70u, 100u) == 1u && arp_begin == 1u &&
+		      last_lr.note == 0u, "NM-ARP8: the overlay key arms, no report");
+		midiNoteMode_arpKeyOff(3u, 70u);
+		CHECK(arp_end == 1u, "NM-ARP8: its release ends the arp");
+		CHECK(midiNoteMode_arpKeyOn(4u, 70u, 100u) == 0u,
+		      "NM-ARP8: a non-arp track does not take the key");
+
+		/* NM-ARP9 (S106 P9 Step Multiple): the note source's mul6 reaches
+		 * the sequencer at the arm and at every refill, so a changed
+		 * multiple applies from the next note. */
+		reset_scene();
+		host_slot_type[0][3] = INSTRUMENT_TYPE_COL;
+		host_arp_tracks = 0x08u;
+		host_arp_mul6 = 9u;
+		(void)midiNoteMode_arpKeyOn(3u, 70u, 100u);
+		CHECK(arp_begin == 1u && arp_last_mul6 == 9u,
+		      "NM-ARP9: the arm carries mul6");
+		host_arp_mul6 = 16u;
+		host_arp_fired = 1u;
+		midiNoteMode_service();
+		CHECK(arp_set >= 1u && arp_last_mul6 == 16u,
+		      "NM-ARP9: a refill carries the new mul6");
+		midiNoteMode_arpKeyOff(3u, 70u);
 	}
 
 	printf("%s (%u failures)\n", failures ? "FAIL" : "PASS", failures);

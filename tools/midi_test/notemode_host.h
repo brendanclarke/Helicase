@@ -101,6 +101,29 @@ void instrumentManager_setMidiHold(uint8_t slot, uint8_t on);
 uint8_t midiIn_globalChannel(void);
 uint8_t buttonHandler_overlayActive(void);
 
+/*
+ * S106 P9: the live arp's dependencies (GeneratorEngine.h, sequencer.h),
+ * declared with the firmware's names and widths. notemode_test.c backs
+ * them: host_arp_tracks (bit t = track t is arp), host_arp_pass (a single
+ * key passes), a deterministic note source, and recorders for the
+ * sequencer's live arp API.
+ */
+typedef struct {
+	uint8_t note;
+	uint8_t vel;
+	uint8_t fill;
+	uint8_t mul6;       /* S106 P9 Step Multiple */
+} gen_arp_live_note_t;
+uint8_t gen_arpTrackIsArp(uint8_t track);
+uint8_t gen_arpLiveNote(uint8_t track, const uint8_t *keys, uint8_t nKeys,
+                        uint8_t vel, uint8_t p, gen_arp_live_note_t *out);
+void seq_liveArpBegin(uint8_t track, uint8_t note, uint8_t vel, uint8_t fill,
+                      uint8_t mul6);
+void seq_liveArpSet(uint8_t track, uint8_t note, uint8_t vel, uint8_t fill,
+                    uint8_t mul6);
+void seq_liveArpEnd(uint8_t track);
+uint8_t seq_liveArpTakeFired(uint8_t track);
+
 /* Recorded calls. */
 void host_reset_calls(void);
 unsigned host_normal_calls(void);

@@ -1375,6 +1375,8 @@ const enum Datatypes parameter_dtypes[NUM_PARAMS] = {
     [PAR_GEN_FIELD5] = (uint8_t)(DTYPE_0B127 | ((DTYPE_TAG_GEN_FIELD0 + 5u) << 4)),
     [PAR_GEN_FIELD6] = (uint8_t)(DTYPE_0B127 | ((DTYPE_TAG_GEN_FIELD0 + 6u) << 4)),
     [PAR_GEN_ATO]    = DTYPE_ON_OFF,
+    /* S106 P9: the aux field (Step Multiple), named by gen_fieldText3(). */
+    [PAR_GEN_AUX]    = (uint8_t)(DTYPE_0B127 | (DTYPE_TAG_GEN_AUX << 4)),
 };
 
 /* -----------------------------------------------------------------------
@@ -2361,6 +2363,7 @@ static uint8_t menu_genHeldLaneByte(uint8_t pos, uint8_t haveStep,
 static uint8_t menu_genSearchBit(uint16_t target, uint8_t track);
 static uint8_t menu_genCellSearchHit(uint8_t pos, uint8_t laneMask);
 static uint8_t menu_genFieldMax(uint16_t p);
+static void menu_genKeepCursorVisible(void);
 static uint8_t menu_lfoTargetPairForKind(instrument_binding_kind_t kind,
                                          uint8_t *pair_out,
                                          uint8_t *is_voice_out,
@@ -3568,6 +3571,12 @@ menu_formatDtype3(uint8_t dtype, uint8_t value, char *out)
                                          (uint8_t)((dtype >> 4) -
                                                    DTYPE_TAG_GEN_FIELD0)),
                            value, out);
+            return 1u;
+        }
+        /* S106 P9: the type's aux field cell (the arp's Step Multiple). */
+        if ((uint8_t)(dtype >> 4) == DTYPE_TAG_GEN_AUX) {
+            gen_fieldText3(gen_auxDesc(menu_getViewedPattern(),
+                                       menu_getActiveVoice()), value, out);
             return 1u;
         }
         /* S099 P2: the Effect Depth (dpt) names 0..2, the Juno modes; S105
@@ -5349,7 +5358,8 @@ static uint8_t menu_genCandidate;
 
 static uint8_t menu_isGenParam(uint16_t p)
 {
-    return (uint8_t)(p >= PAR_GEN_TYPE && p <= PAR_GEN_COMMIT);
+    /* S106 P9: PAR_GEN_AUX is appended after PAR_GEN_COMMIT. */
+    return (uint8_t)(p >= PAR_GEN_TYPE && p <= PAR_GEN_AUX);
 }
 
 /* Is the cell shown for the active track's type in the viewed Scene? */
@@ -5365,6 +5375,9 @@ static uint8_t menu_genCellVisible(uint16_t p)
                                        (uint8_t)(p - PAR_GEN_FIELD0)) != 0);
     if (p == PAR_GEN_ATO)
         return (uint8_t)(gen_trackType(scene, track) != &gen_typeOff);
+    /* S106 P9: the aux cell shows when the type has an aux field. */
+    if (p == PAR_GEN_AUX)
+        return (uint8_t)(gen_auxDesc(scene, track) != 0);
     return 0u;   /* PAR_GEN_COMMIT: later (AQ8) */
 }
 
@@ -5384,12 +5397,18 @@ static uint8_t menu_genCellLabels(const menu_cell_t *cell, const char **sh,
 {
     const gen_field_desc_t *f;
 
-    if (!cell || cell->kind != MENU_CELL_STATIC ||
-        cell->static_param < PAR_GEN_FIELD0 ||
-        cell->static_param > PAR_GEN_FIELD6)
+    if (!cell || cell->kind != MENU_CELL_STATIC)
         return 0u;
-    f = gen_fieldDesc(menu_getViewedPattern(), menu_getActiveVoice(),
-                      (uint8_t)(cell->static_param - PAR_GEN_FIELD0));
+    if (cell->static_param == PAR_GEN_AUX) {
+        /* S106 P9: the aux cell is named by the type's aux descriptor. */
+        f = gen_auxDesc(menu_getViewedPattern(), menu_getActiveVoice());
+    } else {
+        if (cell->static_param < PAR_GEN_FIELD0 ||
+            cell->static_param > PAR_GEN_FIELD6)
+            return 0u;
+        f = gen_fieldDesc(menu_getViewedPattern(), menu_getActiveVoice(),
+                          (uint8_t)(cell->static_param - PAR_GEN_FIELD0));
+    }
     if (!f)
         return 0u;
     if (sh)  *sh = f->name3;
@@ -5415,6 +5434,9 @@ static uint16_t menu_genCellValue(uint16_t p)
                                 : (uint16_t)(g->type[track] & GEN_TYPE_MASK);
     if (p == PAR_GEN_ATO)
         return (uint16_t)((g->type[track] & GEN_ATO_BIT) != 0u);
+    /* S106 P9: the aux field has no Morph view (it is never Morphed). */
+    if (p == PAR_GEN_AUX)
+        return gen_auxGet(menu_getViewedPattern(), track);
     if (p >= PAR_GEN_FIELD0 && p <= PAR_GEN_FIELD6)
         return gen_fieldGet(
             gen_fieldDesc(menu_getViewedPattern(), track,
@@ -5432,7 +5454,10 @@ static uint16_t menu_genCellValue(uint16_t p)
  * lane in the Morph view) of the viewed Scene and of every edit-mask Scene
  * whose type is the same (a field means nothing in another type), then
  * drops its lane's step overlay and restore bit (R12). ato flips bit 7 the
- * same way. Output: 1 (handled).
+ * same way. S106 P9: the aux cell writes the type byte's aux bits
+ * (gen_auxSet()) the same way - the Scene value, also while steps are held
+ * (it has no per-step value, lane or target) - and the ato flip keeps
+ * them. Output: 1 (handled).
  */
 static uint8_t menu_genCellCommit(uint16_t p, uint16_t value)
 {
@@ -5458,7 +5483,7 @@ static uint8_t menu_genCellCommit(uint16_t p, uint16_t value)
         f = gen_fieldDesc(viewed, track, (uint8_t)(p - PAR_GEN_FIELD0));
         if (!f)
             return 1u;
-    } else if (p != PAR_GEN_ATO) {
+    } else if (p != PAR_GEN_ATO && p != PAR_GEN_AUX) {
         return 1u;
     }
     for (s = 0u; s <= SCENE_BACKGROUND_INDEX; s++) {
@@ -5476,9 +5501,12 @@ static uint8_t menu_genCellCommit(uint16_t p, uint16_t value)
                                       : g->lane[track][f->lane];
 
             scene_setGenByte(s, off, gen_fieldMergeLane(f, old, (uint8_t)value));
+        } else if (p == PAR_GEN_AUX) {
+            gen_auxSet(s, track, (uint8_t)value);
         } else {
+            /* S106 P9: keep the type id and the aux bits; flip ato only. */
             scene_setGenByte(s, (uint8_t)(SCENE_GEN_OFFSET_TYPE + track),
-                             (uint8_t)((g->type[track] & GEN_TYPE_MASK) |
+                             (uint8_t)((g->type[track] & (uint8_t)~GEN_ATO_BIT) |
                                        (value ? GEN_ATO_BIT : 0u)));
         }
     }
@@ -5698,6 +5726,42 @@ void menu_genCycleScreens(void)
         menuIndex = (uint8_t)(1u << PAGE_SHIFT);
     else
         menuIndex = 0u;
+    menu_endlessPotMappingChanged();
+}
+
+/*
+ * Keep the Generator page's cursor on a shown cell (S106 P9; the P8
+ * assessment's A4, S106_P8_IMPLEMENTATION.md §9.3).
+ *
+ * What: after the active track changes, a cursor left on a cell the new
+ * track's type does not have - a field beyond its count on sub-page 0, or
+ * anywhere on sub-page 1 when ato is not shown (type off) - moves to the
+ * gen cell (sub-page 0, cell 0); edit mode ends (an open gen browse is
+ * abandoned, P7 A2) and the pots remap. A shown cell keeps the cursor.
+ * Why: menu_resolveCell() turns a hidden generator cell into an empty one,
+ * so turns did nothing and only a TRACK re-press got out (from an arp
+ * track on vel or ato to an off track). Caller: menu_setActiveVoice() on
+ * GENERATOR_PAGE. Context: foreground. Affiliates: menu_genCellVisible(),
+ * menu_genSubPageVisible(), menu_genCycleScreens().
+ */
+static void menu_genKeepCursorVisible(void)
+{
+    const uint8_t sub = (uint8_t)((menuIndex & MASK_PAGE) >> PAGE_SHIFT);
+    const uint8_t pos = (uint8_t)(menuIndex & MASK_PARAMETER);
+    uint8_t hidden;
+
+    if (sub == 0u)
+        hidden = (uint8_t)(pos >= 1u && pos <= GEN_FIELDS_MAX &&
+                           !menu_genCellVisible((uint16_t)(PAR_GEN_FIELD0 +
+                                                           pos - 1u)));
+    else
+        /* S106 P9: cell 1 is the aux cell, hidden for a type without one. */
+        hidden = (uint8_t)(!menu_genSubPageVisible(1u) ||
+                           (pos == 1u && !menu_genCellVisible(PAR_GEN_AUX)));
+    if (!hidden)
+        return;
+    editModeActive = 0u;
+    menuIndex = 0u;
     menu_endlessPotMappingChanged();
 }
 
@@ -7635,6 +7699,16 @@ static void menu_clampCellValue(const menu_cell_t *cell, uint16_t *value)
              */
             if (*value > menu_genFieldMax(cell->static_param))
                 *value = menu_genFieldMax(cell->static_param);
+            return;
+        case PAR_GEN_AUX: {
+            /* S106 P9: the aux field clamps to its own count, as a field. */
+            const gen_field_desc_t *af = gen_auxDesc(menu_getViewedPattern(),
+                                                     menu_getActiveVoice());
+            const uint8_t amax = af ? (uint8_t)(af->count - 1u) : 0u;
+
+            if (*value > amax)
+                *value = amax;
+        }
             return;
         default:
             break;
@@ -21287,6 +21361,7 @@ void menu_parseGlobalParam(uint16_t paramNr, uint8_t value)
     case PAR_GEN_FIELD6:
     case PAR_GEN_ATO:
     case PAR_GEN_COMMIT:
+    case PAR_GEN_AUX:       /* S106 P9 */
         break;
 
     case PAR_QUANTISATION:
@@ -21700,8 +21775,10 @@ void menu_setActiveVoice(uint8_t v)
         va_resetOverlay();
         menu_activeVoice = v;
         /* S106 P7 (G29): the Generator page's SEQ row shows the new track. */
-        if (menu_activePage == GENERATOR_PAGE)
+        if (menu_activePage == GENERATOR_PAGE) {
             led_updatePatternTrackView(v, seq_getTrackPlayedScene(v), 0u, 0u);
+            menu_genKeepCursorVisible();   /* S106 P9 (P8 assessment A4) */
+        }
         /*
          * Active-track change updates rtk (S081 §11, §19.6, B-5a).
          *

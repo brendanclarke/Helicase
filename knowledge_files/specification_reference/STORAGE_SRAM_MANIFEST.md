@@ -4,14 +4,96 @@ Where every byte of the STM32F765VIH6's on-chip storage goes: program flash,
 sample flash, ITCM, DTCM, SRAM1 and SRAM2. It also records the rules for
 changing any of it.
 
-- **Current as of:** Session 099 (2026-11-20),
-  `dev-ph7-alkaline`. Flash (FS_OS=0, default): **730,296 B** after P2 §9
-  (730,936 B after P3; headroom ≈22,728). ITCM **15,432 / 16,384 B**
-  (94.2 %, 952 B free). SRAM1: `ColloidVoice` 1,224 B, `AlkalineVoice`
-  640 B (both inside existing 1,264 B union slot). No new SRAM1 bytes.
-  `instrumentManager_rightBlock[6]` 24 B .bss. DTCM: voice units from
-  existing FxBuffer arena. FXBUF 126,656 B unchanged.
+- **Current as of:** Session 106 (2026-11-30),
+  `dev-ph7-alkaline`. Flash: **731,780 B** (headroom **21,884 B**).
+  ITCM **15,424 / 16,384 B** (94.1 %, 960 B free). SRAM1: generator
+  store 3,696 B, generator foreground state ~140 B, scene_gen_settings_t
+  77 × 17 = 1,309 B, AutoSave v4 stage cache 2,122 B (+74 B). .bss
+  **428,040 B**. .data 460 B. `ColloidVoice` 1,248 B,
+  `KatranVoice` **1,116 B**, `AlkalineVoice` 640 B, `TetraktVoice` **1,128 B**
+  — all inside existing 1,264 B union slot. DTCM: voice units from
+  existing FxBuffer arena. FXBUF 126,656 B unchanged. Short labels:
+  223 / 256.
   The entries below run newest first.
+- **S106 changes (2026-11-29/30):** Pattern generators: type-agnostic
+  engine, arpeggiator (Pattern + live MIDI), sustain/legato/release step
+  specials, Scene-change crash fix, 64-bit automation mask, step multiple,
+  HardFault capture. See `pattern_generators/PATTERN_GENERATORS.md`.
+  - **Flash:** 710,780 B → **731,780 B** (+21,000 B). Headroom **21,884 B**.
+  - **ITCM:** 15,424 B (unchanged).
+  - **SRAM1 new statics:**
+    - `gen_trig[7][16]` 112 B, `gen_spec[7][128][4]` 3,584 B (store,
+      row S, .bss)
+    - Generator foreground state ~140 B (masks, built cache, overlays,
+      cursors; row R, .bss)
+    - `scene_gen_settings_t` 77 B per Scene × 17 = 1,309 B (in
+      `scene_settings_t`, .bss)
+    - AutoSave stage cache: 2,048 → 2,122 B (+74 B, cells 76–77)
+    - Build probe (DEV only): 12 B (row P)
+    - `seq_scene_automation_dirty`: uint32_t → uint64_t (+4 B)
+    - Live arp state: `seq_liveArp*` arrays ~40 B (.bss)
+    - `midiNoteMode_arpPos[7]` + `midiNoteMode_arpArmed` 8 B (.bss)
+  - **Image SHA-256:** `55731f22f4cc00a91a7c2ccd9c9a42e67f9c267fc5f9094cf5316d9e8be4b76e`
+- **S105 changes (2026-11-26):** Katran Part A rework (band filter,
+  per-oscillator types, ring/FM, sidebands, output drive, synced rate,
+  chaos 7→4, labels/pages).
+  - **Flash:** 706,428 B → **710,780 B** (+4,352 B). Headroom **42,884 B**.
+  - **ITCM:** 15,424 B (unchanged). No Katran functions in ITCM.
+  - **SRAM1 union:** `KatranVoice` 1,100 → **1,116 B** (+16 B: band filter
+    40 B, per-oscillator type/bind members, FM/sideband/drive/rate state;
+    removed F1 SVF 104 B + F2 12 B). Within 1,200 B gate and 1,264 B slot.
+  - **SRAM1 statics:** no change.
+  - **DTCM:** no change.
+- **S104 changes (2026-11-25/26):** step conditions, track-button preview,
+  Load/Save pot 1, MIDI Omni, DJ mode, Tetrakt four track-7 decays,
+  Tetrakt looped samples, one-shot LFO waves.
+  - **Flash:** 697,176 B → **706,428 B** (+9,252 B). Headroom **47,100 B**.
+  - **ITCM:** 15,424 B (unchanged).
+  - **SRAM1 statics (+152 B):** DJ mode +28 B, Omni +18 B, Tetrakt
+    track-7 +106 B.
+  - **SRAM1 union:** `TetraktVoice` 1,080 → **1,128 B** (+48 B: looped
+    samples `loopStartPh`/`loopEndPh` 8 B × 4 layers + seam state).
+    Within 1,264 B slot.
+- **S103 changes (2026-11-24):** Katran drone/noise synth, Colloid mono
+  filter balance, paraphonic release hold, short-label merge.
+  - **Flash:** 674,520 B → 697,176 B (+22,656 B). Headroom 56,488 B.
+  - **ITCM:** 15,424 B (unchanged). No Katran functions in ITCM.
+  - **SRAM1 new statics (24 B):** `midiNoteMode_relStart[6]` uint32_t
+    stamps (paraphonic release hold, `MidiNoteModes.c`).
+  - **SRAM1 union:** `KatranVoice` **1,100 B** (new type, inside
+    existing 1,264 B slot). `ColloidVoice` 1,220 → **1,248 B** (+28 B,
+    7 mono* floats for spr/mot filter balance). Both within reserve.
+  - **DTCM:** 2 FxBuffer voice units per Katran (2,048 × int16 each).
+  - **Short labels:** 249 → **223** ids (of 256 max). Tiers A–D merge.
+  - **`menu_instrumentLoadIndex[]`:** +1 entry (+2 B SRAM1 .bss).
+- **S102 changes (2026-11-22/24):** Chromatic keyboard overlay. +944 B
+  flash, +41 B SRAM1 (approved 2026-11-24).
+  - **Flash:** 673,576 B → 674,520 B (+944 B). Headroom 79,144 B.
+  - **ITCM:** 15,424 B (unchanged).
+  - **SRAM1 new statics (41 B):** `bh_chroma` 10 B `.data`
+    (`buttonHandler.c`); `bh_chromaNotes` 18 B `.bss`
+    (`buttonHandler.c`); `dout_ownedMask` 5 B, `dout_ownedData` 5 B,
+    `dout_sw43Owned` 1 B (all `.bss`, `dout.c`);
+    `voiceControl_watchTrack` 1 B `.data`, `voiceControl_watchNote`
+    1 B `.bss` (`MidiVoiceControl.c`).
+  - **DTCM:** no new allocations.
+- **S101 changes (2026-11-29/30):** Flash reductions (F1 `FS_OS=1`,
+  F3 stock tables merged, F4 transients to card), CPU reductions
+  (Package P), Spc voice chain spatializer.
+  - **Flash:** 733,548 B (start, FS_OS=0) → 666,700 B (after F1+F3+F4
+    flash reductions) → 668,532 B (after P2 CPU reductions, +1,832 B) →
+    673,576 B (after P3 Spc spatializer, +5,044 B). Net: −59,972 B.
+  - **ITCM:** 15,432 B → 15,424 B (LTO effects, −8 B). Headroom 960 B.
+  - **SRAM1:** `ColloidVoice` 1,224 → 1,220 B (CL5 stagger fields).
+    `TetraktVoice` 1,064 → 1,080 B (A2q `envMul` + `ctlPhase`).
+    Both still inside 1,264 B union slot.
+  - **DTCM:** `VoiceSpace` 80 B/voice (mirrored ring buffer 2,176 + 32
+    mirror), allocated from existing FxBuffer arena under Spc chain.
+  - **Stock tables:** `stockTableRows[31][1024]` merged layout; saw/rec
+    level 0 lifted to 1 (flash −4,096 B).
+  - **Transients:** built-in click loop removed; transients now on card
+    at `SD_CARD/samples/LXR*.wav`; `TRANSIENT_USER_FIRST` 2 (flash
+    −26,460 B).
 - **S099 changes (2026-11-19/20):** Chopped PWM waves (R-S), Advanced
   types (clx, alx) with BBD chorus, PWM Sin removal, amp-attack removal,
   effect page rework, chorus simplification, step editing, AutoSave trace

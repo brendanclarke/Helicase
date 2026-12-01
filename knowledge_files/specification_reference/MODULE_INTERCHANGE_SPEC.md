@@ -1,7 +1,9 @@
 # Module Interchange Spec
 
 This is the current direct-call ownership and API-boundary map through Session
-099 (S081 documented after S082; S083 MIDI in "Core/MIDI"), including typed HCNAMES, `.fx` Effect storage, AutoSave boot restore, typed Instrument-index
+106 (S081 documented after S082; S083 MIDI in "Core/MIDI"; S106 generator
+engine and arp in "Core/Bank/Scene/Pattern/GeneratorEngine", sustain specials
+and routed read in "Core/Sequencer/sequencer"), including typed HCNAMES, `.fx` Effect storage, AutoSave boot restore, typed Instrument-index
 repair, AsyncFATFS directory publication, the Phase 4 dynamic Pattern storage
 system, step automation editing/playback (Session 065), the VOICE-page
 held-step automation overlay (Session 066), the Pattern Stack Service with
@@ -273,6 +275,30 @@ AutoSave trace fix; `099_SESSION_HANDOFF_LOG.md`):
   priority rule §0 (binding, permanent): diagnostics must never take
   priority over core system functions. See `DEV_MODES.md`.
 
+and the Session 101 additions (CPU/flash reductions, Spc spatializer;
+`101_SESSION_HANDOFF_LOG.md`):
+
+- **P1 B1:** `filesystem_drainPollEligible()` gates AutoSave drain poll
+  burst. `afatfs_isFlushed()` new read-only query. Saves ~6–8 k
+  cycles/block when idle.
+- **P1 B3:** `timebase_serviceFrontPanelInput()` split into
+  `FP_DUE_SCAN` (buttons, every render commit) and `FP_DUE_SERVICE`
+  (pots, main-loop cadence). Debounce reduced from 10 ms to 6–7 ms.
+- **P2 A1:** `modNode_controlBlock()` replaces three separate mixer
+  control calls with a single staggered-slot dispatcher. Control every
+  other block per slot; dirty-bit re-apply on the off block. 7.0 k →
+  3.78 k cycles.
+- **P2 E1:** `mixer_addFxReturnToOutput()` uses per-block constants
+  (`mixer_floatToMxScaled()`). At most 1 int16 LSB difference.
+- **P2 Q-C9:** `MIXER_PROBE_MAX` diagnostic screen shows per-slot cycle
+  maxima. See `DEV_MODES.md`.
+- **P3 Spc:** `voiceSpace.c/.h` added. `VOICE_CHAIN_SPACE` (2, Spc)
+  third voice chain. `VoiceSpace` 80 B/voice (mirrored ring buffer).
+  LP1 TPT SVF output filter. 5 cells: tim/fbk/spr + spt/spc.
+  `voiceChainNames` updated (3 entries). `chn` not automatable; stored
+  automation silently skipped. `instrumentManager_slotUsesSrr()` returns
+  0 under Spc.
+
 The DSP internals behind these APIs are described in
 `INSTRUMENTS_DSP_REFERENCE.md`, `MIXER_SYSTEM_DSP_REFERENCE.md`,
 `EFFECTS_MODULES_DSP_REFERENCE.md`, `SPACE_GROUP_EFFECTS_MODULE_REFERENCE.md`,
@@ -506,7 +532,10 @@ closes latched menus.
 While BAR `<` or `>` is on (`bh_overlayActive` 1/2, set by the BAR buttons in
 PERF or by CC2 on G), a VOICE press in PERF and every received MIDI note on a
 mapped track fire the overlay's trigger type instead of a plain hit. One
-executor serves panel and MIDI.
+executor serves panel and MIDI. The chromatic keyboard overlay (S102) is a
+third caller: flam and roll types use `buttonHandler_overlayStart()`;
+single types bypass the engine and call `midiNoteMode_noteOn/Off()` directly
+(see `PERFORMANCE_RECORD_SPEC.md` §2.7, `MENU_UI_SPEC.md` §5.5).
 
 **Trigger types** (`pb<`/`pb>` = `PAR_PERF_BTN_LT/RT`, `settings.cfg
 perf_btn_lt/rt`, 0..14; names `perfBtnTypeNames`, the count is entry [0][0]):
@@ -960,6 +989,58 @@ direct `pat_*` mutation calls to `patSvc_*` routing. TIM3's automation read
 path is not routed through the service — it reads address entries directly,
 which are always consistent due to the publication ordering fix.
 
+## Core/Bank/Scene/Pattern/GeneratorEngine (S106)
+
+Affiliate modules: GeneratorArp, SceneData, PatternData, SceneModTargets,
+sequencer, presetMorphEngine, timebase, menu, LiveRecord.
+
+Purpose: type-agnostic per-track, per-Scene pattern generator engine. A track
+whose type is not off and does not pass through plays generated triggers and
+specials from a device-wide RAM store (`gen_trig[7][16]` + `gen_spec[7][128][4]`
+= 3,696 B). The engine owns the store, TIM3 masks, the registry, the rebuild
+cycle, the routed read, the field/lane model, Morph, step overlays, and the
+aux field. A type adds a file (e.g. `GeneratorArp.c`) with a registry row,
+a field table, and one `build()` function. Full specification:
+`pattern_generators/PATTERN_GENERATORS.md`.
+
+| API | Use | Usual callers / clients |
+|---|---|---|
+| `gen_typeCount()` / `gen_typeDesc(type)` / `gen_trackType(scene, track)` | Registry queries. | Menu, SceneModTargets |
+| `gen_fieldDesc(scene, track, field)` / `gen_fieldGet(f, lane)` / `gen_fieldSet(f, value, lane)` / `gen_fieldMergeLane(f, laneByte, value)` / `gen_fieldText3(f, value, out)` | Field read/write/format. | Menu (Generator page, held-step editing) |
+| `gen_fieldIsOff(f, value)` / `gen_fieldNumber(f, value)` | Off and number decode of field values (the one decode of the off and sign flags). | Morph, pass rule, page text, GeneratorArp |
+| `gen_fieldsOfTarget(scene, track, target)` | Bitmask of fields on a lane target's lane. | Menu (target underline) |
+| `gen_auxDesc(scene, track)` / `gen_auxGet(scene, track)` / `gen_auxSet(scene, track, value)` | Aux field (the type byte's bits 3–6; e.g. the arp's Step Multiple). | Menu (PAR_GEN_AUX), gen_rebuildTrack |
+| `gen_laneInUse(track, lane)` | 1 when the played type has a field on this lane. | SceneModTargets |
+| `gen_laneStoredValue(scene, target, &value)` | The Normal lane byte for a lane target ID. | LiveRecord (LATCH seed), Menu (step-automation seed) |
+| `gen_trackRoutes(track)` | 1 when the track plays the store (active, not pass). | LiveRecord (V8 echo-mark suppression), Menu |
+| `gen_typeFlags(scene, track)` | The type's flags (e.g. `GEN_F_LEGATO_INPUT`). | LiveRecord (V6) |
+| `gen_setType(scene, track, type, primary)` | Type change: resets lanes to defaults, writes type byte with ato and aux defaults, optionally sets sustain mode. | Menu (Generator page type cell) |
+| `gen_effectiveLanes(track, scene, out)` | Resolved lanes (Morph + step overlay). | gen_rebuildTrack, gen_service |
+| `gen_readStep(track, step, sp)` | Read one generated step (trigger + 4 specials). **TIM3-safe.** | sequencer `seq_stepRead()` (the routed read) |
+| `gen_outputBit(track, step)` | The trigger the page shows (generated for routed, Pattern otherwise). | Menu (Generator page LEDs) |
+| `gen_takeUiChanged()` | Tracks rebuilt since last call. | Menu |
+| `gen_readInput(track, scene, step, in)` / `gen_relMask(track, scene, len, mask)` / `gen_rand8(seed, k)` | Shared build helpers (Pattern reads, repeatable random). | Type build functions |
+| `gen_tracksSwitched(mask)` | Tracks moved to another played Scene. **Any context (PRIMASK).** | sequencer Scene-switch code |
+| `gen_sceneSettingChanged(scene, track)` | A generator byte changed. | `scene_setGenByte()` |
+| `gen_sceneReplaced(scene)` | Scene load, copy. | SceneData |
+| `gen_patternChanged(scene)` | Pattern edit notification. **Any context.** | `pat_markSceneDirty()` |
+| `gen_service()` | One bounded foreground pass (500 Hz). | timebase |
+| `gen_buildNow(mask)` | Switch-time burst (300 µs budget). | sequencer |
+| `gen_setStepOverride(track, lane, value)` / `gen_clearStepOverride(track, lane)` / `gen_clearAllStepOverrides()` | Step-automation lane overlays (drain, menu edit, transport restore). | sequencer drain, Menu, sequencer transport |
+| `gen_arpTrackIsArp(track)` / `gen_arpLiveNote(track, keys, nKeys, vel, p, out)` | Live arp note source (GeneratorArp.c). | MidiNoteModes (`MNM_ARP`), sequencer live arp clock |
+
+**Trigger flags (S106 P4):** `SEQ_TRIG_HOLD` (0x40) and `SEQ_TRIG_LEGATO`
+(0x80) in the layers byte; `COL_TRIG_FIRST` (0x01) and `COL_TRIG_LEGATO`
+(0x02) as condition flags. These distinguish sustain/legato holds from plain
+triggers for the Colloid gate machine. `seq_susHoldMask` (volatile uint8_t)
+tracks held notes for stop/mute release.
+
+**Type guard (S106 P5):** `instrumentManager_descriptorInEntry()` returns 1
+when the slot's loaded descriptor matches what the foreground expects. The
+Scene-change crash fix (G1/G2 in `InstrumentManager.c`) uses this to guard
+against buffer-exchange races during Scene switches, where a voice render
+could read a descriptor of a different instrument type.
+
 ## Core/Bank/Scene/Pattern/EuklidGenerator
 
 Affiliate modules: Menu, buttonHandler, ledHandler, PatternData.
@@ -1028,6 +1109,7 @@ Sequencer LED feedback via `SeqLedState`.
 | `led_processSeqLedState()` | Foreground drain of Sequencer LED dirty state. Session 071 added a transport-aware chase guard: when `seq_isRunning()` is false, `SEQ_LED_DIRTY_CHASE` events clear the chase layer via `led_clearActive_step()` instead of installing it. Includes `sequencer.h` for `seq_isRunning()`. | `main.c` |
 | `led_updateAutomationStepView(track, target, scene)` | Light SEQ LEDs for steps with automation matching a target parameter (Session 066). | Menu VOICE overlay |
 | `led_renderFromStack(ledNr)` | Re-render one LED from its active-layer bitmap: pulse > flash > blink/chase > base. Replaces blind `led_reset()` in all layer-expiry paths (Session 070). | ledHandler internals |
+| `led_ownedShow(seqBits, bar1, bar2)` / `led_ownedRelease()` | S102: owned-LED composite. Computes physical shift-register bits of STEP1..16 and BAR2 into `dout_ownedMask[5]`/`dout_ownedData[5]`, takes SW43 GPIO with `dout_setSw43Owned()`. `din_dout_exchange()` sends `(outputData & ~ownedMask) | ownedData`. All LED layers run underneath; release shows the mode's display with no repaint. See `MENU_UI_SPEC.md` §5.6. | `buttonHandler_chromaPaint()` |
 
 Shared object: `SeqLedState seq_ledState` is written by Sequencer and consumed
 by ledHandler in foreground.
@@ -1086,6 +1168,7 @@ dispatch to owners.
 | STEP hold-SHIFT Morph view (S078) | SHIFT press in STEP mode → `menu_setPatternTrackMorphEndpoint(1)` (+ LED leave); SHIFT release in STEP mode → `menu_setPatternTrackMorphEndpoint(0)` + `buttonHandler_enterSeqModeStepMode()`. A release handled in another mode (SHIFT+mode button) cannot clear it, so Menu also gates the view on `buttonHandler_getShift()` (S078 P4). No latch: SHIFT+MODE STEP is the only SOM entry. | Menu |
 | STEP held steps + TRACK (S078) | In `handleVoiceButton()`'s STEP arm, `buttonHandler_seqHeldMask() != 0` calls `menu_enterStepTrackAutomationOverlay(voiceNr)` and returns before the ordinary half toggle. | Menu |
 | PERF looper / overlay / SHIFT+REC / chain chord (S080; overlay S083 Q5, S084 P2) | See "PERF performance surface" (overlay: "BAR overlay trigger engine"). Hold state `bh_loopSelectHeldMask`, `bh_loopLastSelectButton`, `bh_loopTrackMask` (mask returned by the sequencer), `bh_loopBarModifier`, `bh_loopBarHeld` (event-order BAR holds); helpers `buttonHandler_loopCheckDisengage()`, `buttonHandler_loopForceRelease()`; overlay `bh_overlayActive` + the per-track gesture table `bh_overlay[7]` (heldMidiNote, note + `def` bit, count 0/1/0xFF, rate; 4 B per track). The hit timing lives in the Sequencer's live engine (`seq_live*`, TIM3, 96-PPQ); `buttonHandler_overlayTick()` only publishes the overlay `pv` rhythm and drains hits to LiveRecord. Latches `bh_shiftRecMenuActive`, `bh_shiftReleaseConsume`, `bh_chainPlayArmed`. | Sequencer, Menu, ledHandler, MidiNotes |
+| Chromatic keyboard overlay (S102) | `bh_chroma` (10 B `.data`) + `bh_chromaNotes` (18 B `.bss`). SHIFT+BAR `<`/`>` toggles from any mode; SEQ keys play the selected track's notes; BAR transposes ±3 octaves. Single types fire `midiNoteMode_noteOn/Off()` (so Colloid holds); flam/roll types use the overlay engine. Ownership via `bh_chroma.track` (0xFF none). `buttonHandler_chromaPress()`/`chromaRelease()` are the first line of `processPress()`/`processRelease()`. `buttonHandler_chromaPulseService()` runs in `buttonHandler_tick()`. `buttonHandler_chromaForceRelease()` runs on event-ring overflow. `buttonHandler_seqHeldMask()` masks out `keyMask`. See `MENU_UI_SPEC.md` §5.5. | MidiNoteModes, overlay engine, ledHandler (`led_ownedShow/Release`) |
 | MIDI overlay entry points (S083) | `buttonHandler_overlayActive()` (the one BAR overlay state 0/1/2, any mode), `buttonHandler_setOverlay(which)` (CC2 on G: same as a BAR press — state, BAR LEDs in PERF unless the looper owns them, held entries re-configured), `buttonHandler_overlayMidiNoteOn(track, which, internal, midiNote, ageUs)`, `buttonHandler_overlayMidiNoteOff(track, midiNote)` (ends a MIDI-held roll; a flam main still plays). One executor and one state for panel and MIDI; the C-9 BAR-over-CC2 priority is retired (2026-10-22). | MidiNotes |
 | Learn LEDs (S083) | `buttonHandler_setLearnLeds(on)`: on flashes SHIFT/PLAY/REC; off restores SHIFT hold, transport and REC LATCH states. | MidiLearn |
 | `buttonHandler_loopSelectLed()` | S080: SELECT index (0..7) of the looper division while the looper is held or engaged, else 0xFF. | `menu_syncPerfSelectLed()` |
@@ -1329,7 +1412,7 @@ Sequencer no longer exposes `seq_patternSet`, `seq_tmpPattern`, or
 | `seq_restoreAutomatedParameters(voice)` | Restore dirty descriptors from `morph_interpolation[]` and clear the per-slot dirty bitmap. S081: runs only for a trigger that carries a reset (`voiceControl_prepareTrigger(…, reset)`, S087 D6); clears `seq_menuOverride[slot]` before its early return (R12); first ends the trigger track's own ramps and skips (keeps held) parameters a running ramp holds (S081 P2 D3). `morph_interpolation[]` holds every endpoint edit and Morph change made while the value was held (S075 F3). | `voiceControl_prepareTrigger()`, `voiceControl_processPending()` |
 | `seq_automationHoldsParameter(slot, local)` | S075 F3: nonzero while step automation holds that descriptor's runtime value (its `seq_automation_dirty[slot]` bit). Read-only; foreground only. The guard behind "automation always wins". | `presetMorph_writeRuntimeBase()` |
 | `seq_restoreAllAutomation()` | Walk all 6 slots' 64-bit dirty bitmaps and restore each dirty descriptor index from `morph_interpolation[]` via `instrumentManager_writeRuntime()`. Called from `seq_setStepIndexToStart()` before `seq_clearAutomationDirty()` (Session 070). | Sequencer transport restart |
-| `seq_restoreAllSceneAutomation()` | Walk `seq_scene_automation_dirty` (uint32_t) bitmap and restore each dirty Scene target from its retained SceneData getter. Clears morph step overrides, slot6 decay step state, and audio routing. Called from `seq_setStepIndexToStart()` (Session 070). | Sequencer transport restart |
+| `seq_restoreAllSceneAutomation()` | Walk `seq_scene_automation_dirty` (uint64_t since S106 P7 F1; was uint32_t) bitmap and restore each dirty Scene target from its retained SceneData getter. Clears morph step overrides, slot6 decay step state, audio routing, and generator lane overlays. Called from `seq_setStepIndexToStart()` (Session 070). The 64-bit width covers the 35 generator lane targets in layout B; PRIMASK-guarded accessors (`seq_sceneAutomationDirtySet/Clear/Test/Get`) ensure atomic read-modify-write. | Sequencer transport restart |
 | `seq_clearSceneAutomationDirty()` | Clear the `seq_scene_automation_dirty` bitmap. Rule B: called from `seq_alignActivePatternToScene()` so a Scene activation starts with a clean overlay state. (S076 P1). Since S098 P1, `seq_selectActivePattern()` uses `seq_clearSceneAutomationDirtyFor()` to clear only the bits belonging to changed parts; `seq_alignActivePatternToScene()` still clears all. | Sequencer Scene activation paths |
 | `seq_switchToBackgroundScene()` | S082: move playback to Scene 17 without a sound change. Under PRIMASK: active, pending and every per-track Scene = 16, `seq_perTrackActive = 0`, looper re-snapshot (anchors kept); then pending direct/queued/chain changes are cleared and the effective track cache refreshed. **No** realign, roll/condition/epoch reset, PC, note-off or LED notify; the live-record take continues (D35). | Preset background tick phase 3 (fresh build) |
 | `seq_moveTracksToBackgroundScene(track_mask)` | S082 P1 E4.6: under PRIMASK, move selected tracks (7-bit mask) to play from Scene 17's Pattern region; recompute `seq_perTrackActive` and re-snapshot the looper; clear pending changes; refresh the effective cache. Used by the rebuild-in-place path (D19/D31); the view is never moved (D28). | presetManager |
@@ -1609,7 +1692,7 @@ voices, the Scene namespace, and the Effect namespace (`fx`, value 8).
 
 | API | Use | Usual callers / clients |
 |---|---|---|
-| `instrumentManager_registryEntry()` / `registryCount()` / `registryEntryAt()` / `typeDisplayLabel()` / `typeFlags()` | Immutable type metadata: token, extension, label, Basic/Advanced/Choke flags, descriptor and menu tables. 9 types through S099: drm, snr, cym, hat, alk, col, tkt, clx, alx. | Menu, storage/filesystem, converter-aligned tooling |
+| `instrumentManager_registryEntry()` / `registryCount()` / `registryEntryAt()` / `typeDisplayLabel()` / `typeFlags()` | Immutable type metadata: token, extension, label, Basic/Advanced/Choke flags, descriptor and menu tables. 10 types through S103: drm, snr, cym, hat, alk, col, tkt, clx, alx, kat. | Menu, storage/filesystem, converter-aligned tooling |
 | `instrumentManager_typeSelectableForSceneSlot(scene, slot, type)` | Enforce any-Basic/two-Advanced replacement policy. | Instrument Load type browser |
 | `instrumentManager_typeEngine(type)` | Engine map: returns the Basic engine identity for an Advanced type (clx → Colloid, alx → Alkaline); identity for Basic types. (S099 P1) | Voice render, `InstrumentManager` |
 | `instrumentManager_slotRight(slot)` | Per-slot right-channel pointer table (24 B SRAM1). Non-NULL while a slot's BBD chorus is active. `instrumentManager_rightBlock()` holds the per-block right output (24 B SRAM1). (S099 P1) | mixer, chorus render |
@@ -1755,6 +1838,7 @@ render boundary. Session 028 removed obsolete front-panel dependency.
 | `voiceControl_prepareTrigger(voice, note, vel, reset)` | S087 D6: the prepare half of the former `voiceControl_triggerNow()`. Runs `preset_applyDeferredSceneSlotForTrigger()` → `seq_restoreAutomatedParameters()` (only if `reset`, S081). The restore must not move ahead of the deferred Scene-slot apply. | `voiceControl_processPending()` |
 | `voiceControl_fireTrigger(voice, note, vel)` | S087 D6: the fire half of the former `voiceControl_triggerNow()`. Runs `instrumentManager_triggerTrack()`, `busComp_sidechainTrigger(track, velocity)` (S074), LED. | `voiceControl_processPending()` |
 | `voiceControl_isVoicePlaying(voice)` | Query voice state. | clients/future UI |
+| `voiceControl_noteWatch(track)` | S102: take the latest note enqueued for `track` since the last call (from `voiceControl_watchTrack`/`watchNote`, written at `enqueueTriggerLocked()` under PRIMASK). Returns note + 1 or 0 (none). Used by the chromatic keyboard pulse. Placed at the enqueue (not the fire) to keep `mixer_calcNextSampleBlock` and `audio_check_and_render` hot loops byte-identical. | `buttonHandler_chromaPulseService()` |
 
 ## Core/Bank/Scene/Autosave and AutosaveTrace
 

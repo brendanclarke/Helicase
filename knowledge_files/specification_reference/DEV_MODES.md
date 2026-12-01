@@ -680,6 +680,40 @@ block-rate and render timing. Seven mixer sections are individually timed.
 Trace stage character: `p`. RAM cost: 94 B (logging builds only; zero in
 release). The probe feeds the cycle-based budget system adopted in S094 P2 §21.
 
+### Probe maxima arrays (S101 P1 S1)
+
+`MIXER_PROBE_MAX` (default 0). When enabled, three 6-element `uint32_t`
+arrays record per-slot maxima for mixer cycle counts: `probeSlotMax[6]`
+(per-slot render), `probeSectionMax[7]` (per-section), and
+`probeWidgetMax` (widget peak). Values are never cleared at runtime; they
+accumulate the worst case seen since boot. Displayed on the Q-C9 diagnostic
+screen (`MIXER_PROBE_MAX` builds only). The arrays add 94 B .bss in
+probe builds (zero in release). S101 P1 used this to identify the
+worst-case Scene (Bank 076 Scene 5, mixer 146.4k, widget 99 %).
+
+### Generator build probe (S106 P8)
+
+`DEV_MODE_LOGGING`-only feature. Uses `DWT_CYCCNT` around each type
+`build()` call and each `gen_buildNow()` burst. Three trace records
+emitted every `GEN_PROBE_WINDOW` (2,048) `gen_service()` passes (~4 s):
+stage `p`, n = 26 (largest single build, cycles), 27 (largest
+`gen_buildNow()`, cycles), 28 (builds in the window). RAM: 12 B (.bss,
+row P). Consumer: `tools/diagnostic_tools/decode_devlogs.py` (`p`,
+n 26..28). Affiliates: `AutosaveTrace.h`
+`AUTOSAVE_TRACE_STAGE_CPU_PROBE`, `audioCodec_initCycleCounter()`.
+
+### HardFault capture (S106 E3)
+
+`DEV_MODE_LOGGING`-only capsule in backup SRAM (`0x40024000`). On a
+HardFault, `HardFault_Handler` saves the stacked PC, LR, CFSR and
+HFSR into a 16-byte capsule in backup SRAM, then resets. On the next
+boot, `filesystem_devHardFaultCheck()` reads the capsule (if its magic
+is valid and `RCC_CSR` shows a software reset), writes the fault record
+to `/bootlog.bin`, and clears the magic. Backup SRAM is battery-backed
+when VBAT is supplied; without VBAT it survives only a warm reset (the
+same constraint as the IWDG capsule in SRAM2). RAM: 16 B of backup
+SRAM (never zero-filled by startup), DEV_MODE_LOGGING-gated.
+
 ## Stall detection (`DEV_STALL_DETECTION`)
 
 Eleven sites currently exist (S082 added the Bank child preview). Each follows the same shape: poll for

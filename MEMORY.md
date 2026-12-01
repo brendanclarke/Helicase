@@ -92,6 +92,14 @@ is in the referenced session logs and specification documents.
   `presetMorph_writeRuntimeBase()`.
 - **External clock interpolation (S084 A1):** first tick on edge, rest via
   tempo timer from `seq_extTicksOwed`; never back-to-back.
+- **Pattern generators (S106):** type-agnostic engine
+  (`GeneratorEngine.c/.h`); a type is data (registry row + field table +
+  one `build()`) in its own file; no engine branches per type. Five
+  automatable lanes per track (layout B targets). Registry order = storage
+  schema: append only. Store 3,696 B (row S). Build budget 300 µs. The
+  routed read (`seq_stepRead()`) routes trigger and specials together (V1).
+  `gen_service()` rebuilds one track per 500 Hz pass. Full spec:
+  `pattern_generators/PATTERN_GENERATORS.md`.
 
 ### Live Record
 
@@ -111,14 +119,24 @@ interaction) and §11 (invariants). Internal engine maths:
   `EFFECTS_MODULES_DSP_REFERENCE.md` §6 (DSP and sub-type detail) and §6.2
   (binding rules: sub-type dispatch, lane maps, labels hook, dly delay time
   table, grn model, fin row, 170-cap, runtime 100 B, 24 rows, CB1–CB23).
-- **Space effects (S095 P1/P4):** Delay, Reverb, Echo in the Space group.
-  IDs: OFF 0, CrumpBit 1, Delay 2, Reverb 3, Echo 4 (`EFFECT_TYPE_COUNT` 5).
-  StereoFilter removed in P4. Arena prefix 512 B (`SK_PREFIX_BYTES`): 64 B
-  `sk_ctl_t` control block + 448 B type state header. Feed-through on type
-  change (`sk_feedBegin`/`sk_feedRead`); drain into OFF at −80 dBFS or 6 s.
-  Slot lock during feed, charged to Advanced budget. Shared parameter table
-  in `SpaceParameters.c`. Full reference:
-  `SPACE_GROUP_EFFECTS_MODELLING_REFERENCE.md` and
+- **Space effects (S095 P1/P4, S100 P2):** Delay, Reverb, Echo in the
+  Space group. IDs: OFF 0, CrumpBit 1, Delay 2, Reverb 3, Echo 4
+  (`EFFECT_TYPE_COUNT` 5). StereoFilter removed in P4. Arena prefix 512 B
+  (`SK_PREFIX_BYTES`): 64 B `sk_ctl_t` + 424 B type state header (was 392).
+  `SpaceRuntime` 96 B (was 88). Feed-through on type change; drain into OFF
+  at −80 dBFS or 6 s. Slot lock during feed, charged to Advanced budget.
+  Shared parameter table in `SpaceParameters.c`.
+  **S100 P2 (Delay/Echo rewrite):** loop band-pass (TPT SVF, `ton` bipolar
+  PM63/`wid`); side allpass for `xfb` (replaces rotation); `str` bipolar
+  PM63 (replaces `hed`); `hld` with 50 ms crossfade and `fbk`-driven gain;
+  `deg` without hiss (bit reduction 16→8 above row 63); `wow` as pitch;
+  `spr` darkening on the Delay only. Delay 12 rows, Echo 15 rows.
+  51 host laws, 12 break builds. Flash 732,536 B.
+  Failed approaches: D2 (`makeup = 1/drive`, withdrew — stopped high
+  feedback building); rotation `xfb` (polarity flip, mono fold loss);
+  Hermite heads (+35–39 instr/frame, over cap); 30 s `hld` decay (replaced
+  by growth law).
+  Full reference: `SPACE_GROUP_EFFECTS_MODELLING_REFERENCE.md` and
   `SPACE_GROUP_EFFECTS_MODULE_REFERENCE.md`.
 - **R13, Effect page, invariants:** `EFFECTS_BUS_REFERENCE.md` §6 (R13
   resolution), §8 (Effect page), §9 (invariants).
@@ -138,6 +156,12 @@ and R13: `EFFECTS_BUS_REFERENCE.md` §6, §8. PERF surface and latched menus:
 - **Step edit (S099 P2):** screen order vel/nte/tim/fil then cdn/rol/rtm.
   `rfl` renamed `fil`. VOICE SHIFT+step opens step edit with cursor
   save/restore (`bh_voiceStepEdit`); held steps flash.
+- **Chromatic keyboard overlay (S102):** SHIFT+BAR `<`/`>` from any mode.
+  SEQ1..16 = chromatic keyboard on the selected track. Single types use
+  `midiNoteMode_noteOn/Off()` (Colloid holds, paraphonic intervals);
+  flam/roll use the overlay engine. BAR transposes ±3 octaves. Owned-LED
+  composite (`led_ownedShow/Release`). Note-watch pulse at trigger enqueue
+  (`voiceControl_watchTrack/watchNote`). `MENU_UI_SPEC.md` §5.5.
 
 ### Scene / Bank
 
@@ -217,8 +241,9 @@ and R13: `EFFECTS_BUS_REFERENCE.md` §6, §8. PERF surface and latched menus:
   after `FS_LOADSAVE_WATCHDOG_MS` without progress (every build). Load/Save
   row/line/entry loops batch cached work per tick
   (`filesystem_batchHasTime()`); never go back to one row per tick. While
-  playing there is no free render time (CPU widget 99–100 %): do not add SD
-  polls per pass.
+  playing there is no free render time (CPU widget was 99–100 % before
+  S101; now 96–97 % after B1 SD poll burst gating and Package P): do not
+  add SD polls per pass.
 - **AutoSave (S074):** validators probe exact length; AsyncFATFS stores
   cluster-rounded size while open; self-recovering failures → trace only.
 - **AutoSave trace rule §0 (S099 P3, binding, permanent):** diagnostics
@@ -252,11 +277,13 @@ and R13: `EFFECTS_BUS_REFERENCE.md` §6, §8. PERF surface and latched menus:
   must be paid for by an equal or larger measured saving, gated with
   `elf_loopdump.py`, `elf_hotloops.py`, and the inlined-set diff. The unused
   margin under WFd budgets is not headroom. `CPU_USE_DSP_AUDIT.md` item 64.
-- **Cycle-based budget (S094 P2 §21):** 97 % average cap = 152,004 of
-  156,705 cycles per block. Basic 19,620 × 4 + Advanced 21,803 × 2 +
-  Effect 16,634 + shared mixer 12,784 + outside-mixer 4,701 + 500 slack.
-  Replaces the S089 instruction-based gates. Measured with the DWT_CYCCNT
-  cycle probe (DEV_MODE_LOGGING only, trace stage `p`, 94 B).
+- **Cycle-based budget (S094 P2 §21, revised S101):** 144k cap
+  (91.9 %) enforced from S101 P2. S094 §21 predicted 152,004 of
+  156,705 cycles per block but device measurements showed the formula
+  does not close: §21 omits LTO-sensitive shared work. S101 reconciled by
+  device measurement: every Scene ≤ 144k on device after Package P
+  reductions. Measured with the DWT_CYCCNT cycle probe
+  (DEV_MODE_LOGGING only, trace stage `p`, 94 B).
 - **QADD (S094 P2 §22):** `bufferTool_satAdd32()` replaced with
   `__QADD()` intrinsic in the mixer dry-add and send paths. Bit-exact.
   Stereo dry add: 41-42→26 instructions/sample; with send: 56-57→33-34.
@@ -282,7 +309,8 @@ and R13: `EFFECTS_BUS_REFERENCE.md` §6, §8. PERF surface and latched menus:
   `DiodeLadder_renderB2OscPwm()`, read form 2, 204 instructions;
   `ALK_TYP_COUNT` 3→4 (R-S mode 5, 262.8 per sample, S099).
   S099 P1: R-S chopped PWM wave added; Advanced Alkaline (`alx`) adds
-  BBD chorus (full-rate wet, mono-in stereo-out). 35 descriptor rows (alx;
+  BBD chorus (half-rate wet `BBD_ALK_HALF_RATE`, mono-in stereo-out,
+  47.8 instr/sample; S101 D1). 35 descriptor rows (alx;
   28 Basic + 4 fx rows + 3 base rows). `ALK_NET_STATES` is
   **6** on one balanced basis common to every Res point (r6) at 64 samples;
   any model change regenerates the tables (`tools/alkaline/gen_alk_tables.py`)
@@ -297,13 +325,15 @@ and R13: `EFFECTS_BUS_REFERENCE.md` §6, §8. PERF surface and latched menus:
   `instrument_drive` and 30 `alk_tone` appended (30 total). Mix page:
   vol pan ton drv. Post-filter overdrive: `OVD_OCT` 5.0, `OVD_MAKEUP_OCT`
   −2.5. Accepted worst case ≈263.7 per sample (no slot).
-- **Colloid (S095 P2/P3, S096 P2/P3, S099 P1/P2, binding):** 6th
+- **Colloid (S095 P2/P3, S096 P2/P3, S099 P1/P2, S103 P6, binding):** 6th
   instrument type, Basic class. Token `col`, extension `.col`, folder
   `/Instrument/Colloid/`. 10 oscillators for wav/wtb (was 12 before S096
   B1-B6), 6 for pwm/wts/nos. Division-free TPT SVF
-  (LP/BP/HP/Notch/UBP/off). Mid/side stereo. Three ADSR envelopes
-  (amplitude, filter, pitch). 1,224 B voice struct (was 1,236 before S099;
-  1,112 before S096). 63 descriptors (Basic; was 59 before S099), 8 pages.
+  (LP/BP/HP/Notch/UBP/off). Mid/side stereo (and mono route, S103 P6:
+  `spr` controls A/B filter balance, `mot` morphs serial↔parallel).
+  Three ADSR envelopes (amplitude, filter, pitch). 1,248 B voice struct
+  (was 1,224 before S103; 1,236 before S099; 1,112 before S096; 1,220
+  after S101 CL5). 63 descriptors (Basic; was 59 before S099), 8 pages.
   S096 added: C1 real note gate, C2a pitch envelope (±24 semitones), C2b
   noise source (hardware RNG, one-pole HP + TPT SVF), C2c wavetable scan
   (`wts`, COL_SCAN_COUNT 6), UBP/off filter types, filter envelope range
@@ -312,7 +342,9 @@ and R13: `EFFECTS_BUS_REFERENCE.md` §6, §8. PERF surface and latched menus:
   (`oscPwmDRec` DP ratio 0.44 → 0.39 %); `col_chopPairAdd()` placed in
   ITCM (`.itcm.s099p1`, 306 B); amp-attack minimum removed. S099 P2:
   Advanced Colloid (`clx`) adds 4 fx rows (63 total). BBD chorus on
-  Advanced (half-rate wet, `BBD_COL_HALF_RATE`). ITCM: pair-loop readers
+  Advanced (half-rate wet, `BBD_COL_HALF_RATE`). S101 P2 CL5:
+  `col_svfControl2()` two-block filter stagger with `col_svfCarry()`.
+  ITCM: pair-loop readers
   in `.itcm.s095p2`, 4 PWM warp loops in `.itcm.s095p3`, noise loop in
   `.itcm.s096p3`, chop pair in `.itcm.s099p1`. Full reference:
   `COLLOID_MODELLING_REFERENCE.md` and `COLLOID_MODULE_REFERENCE.md`.
@@ -324,8 +356,31 @@ and R13: `EFFECTS_BUS_REFERENCE.md` §6, §8. PERF surface and latched menus:
   folded into post loop, −44 instructions/sample, 0 B ITCM. Space stage:
   S1 (50 ms delay line, one FxBuffer voice unit) + W2 (envelope-derived
   allpass width). R1 fade-then-start retrigger (IDLE/PLAY/FADE/START).
-  1,064 B voice struct. 64 descriptors, 8 pages. Full reference:
+  1,080 B voice struct (was 1,064 before S101 A2q). S101 P2: A2q
+  `TKT_CTL_BLOCKS` 4 (layer control every 4th block), B1
+  `TKT_SUB_BLOCK` 8 (4 sub-blocks per block for tone filter).
+  64 descriptors, 8 pages. Full reference:
   `TETRAKT_MODELLING_REFERENCE.md` and `TETRAKT_MODULE_REFERENCE.md`.
+- **Katran (S103 + S105 Part A, binding):** 10th instrument type (9th enum),
+  Basic class. Token `kat`, extension `.kat`, folder `/Instrument/Katran/`.
+  Dual feedback-core drone/noise synth. Core A at full rate (32
+  samples/block), Core B at half rate (16 at fs/2). Q16 fixed-point delay
+  with per-sample ramp, hard sync, TORCIDO shaper in feedback loop, four
+  oscillator types per oscillator (wav/wtb/pwm/buf via
+  `fxbuf_arenaView()`), band filter (one-pole HP → one-pole LP with
+  resonance, replacing F1 SVF + F2 LC), ring/FM modes (rng/fmA/fmB/fAB),
+  Osc 2 self-feedback (DX sidebands), output drive (cubic soft-clip in
+  core loops), chaos envelopes (4 rows: chs/cyc/skw/imd), step-synced
+  patch LFO rate with clock pull (`katPlfoInvTicks`, 21 stops /64..32 bars,
+  `seq_getElapsedTicks()`), stereo rotation with no-collapse width law.
+  Run/kick trigger model. 2 FxBuffer voice units per slot (2,048-sample
+  int16 rings). **1,116 B** voice struct (gate 1,200). 58 descriptors,
+  8 pages (S105 A1: 9 categories, naming rule, index map with 11 keys
+  removed/11 added, `kat_rotate` moved 57→37, free 58–59). Compiled
+  `-Ofast -fno-lto`. CPU **379.94** instr/sample (gate 380, margin 0.06).
+  Part B (per-core coupling) not implemented — CPU exhausted by drive
+  (+13.5/sample). Full reference: `KATRAN_MODELLING_REFERENCE.md` and
+  `KATRAN_MODULE_REFERENCE.md`.
 - **Sine table 1,024 points (S095 P2, binding):** reduced from 4,096.
   Readers >> 22, fraction mask 0x3fffff. All existing readers updated.
   −6,144 B flash.
@@ -343,17 +398,21 @@ and R13: `EFFECTS_BUS_REFERENCE.md` §6, §8. PERF surface and latched menus:
 - **Mixer byte size is NOT a cost measure (S089 P0 F3).** LTO re-spends freed
   inline budget. Gate mixer-path changes on `elf_hotloops.py` + inlined-set
   symbol diff, not on the mixer function's byte size.
-- **Voice chain (`voice_chain`, S089 P1):** `chn` selector in each engine
-  struct (`chainType` uint8_t). `VOICE_CHAIN_DEFAULT` (0, T+D) =
+- **Voice chain (`voice_chain`, S089 P1 / S101 P3):** `chn` selector in
+  each engine struct (`chainType` uint8_t). `VOICE_CHAIN_DEFAULT` (0, T+D) =
   bit-identical to pre-S089. `VOICE_CHAIN_WAVEFOLDER` (1, WFd) = wavefolder
-  replaces transient + drive. SRR gated by `instrumentManager_slotUsesSrr()`.
+  replaces transient + drive. `VOICE_CHAIN_SPACE` (2, Spc, S101) =
+  spatializer replaces transient + drive; `voiceSpace.c/.h`, `VoiceSpace`
+  80 B/voice, mirrored ring buffer (2,176 + 32 mirror), LP1 TPT SVF output,
+  Form E 48/54 instr/sample, 5 cells (tim/fbk/spr + spt/spc). `chn` is not
+  automatable. `VOICE_CHAIN_COUNT` 3. SRR gated by
+  `instrumentManager_slotUsesSrr()` (returns 0 under Spc).
   `voiceFold.c/.h` owns WFd fold types and loops.
 - **Drum FM ramp twins (S089 P3):** `osc_renderTypedFmRamp()` dispatches
   ramped FM copies for `slp`/`smp`/`wtb` in Drum `fm` only. Stock carriers
   keep the S088 pass. Originals are untouched (Cymbal/HiHat still use them).
-  ITCM **15,432** / 16,384 B after S099 (was 15,976 at S096; S099:
-  `.itcm.s099p1` +306 B for `col_chopPairAdd()`, Sin removal freed 856 B;
-  net −528 B from S096; headroom **952 B**).
+  ITCM **15,424** / 16,384 B after S101 (was 15,432 at S099; S101 LTO
+  effects −8 B; headroom **960 B**).
 - **ITCM subsection order (S089):** linker script pins `.itcm.s089` then
   `.itcm.s089p3` then `.itcm.s094p1` then `.itcm.s095p2` then
   `.itcm.s095p3` then `.itcm.s096p3` then `.itcm.s099p1`. New ITCM code
@@ -397,9 +456,10 @@ and R13: `EFFECTS_BUS_REFERENCE.md` §6, §8. PERF surface and latched menus:
   semitone grid 63..127. `LFO_MAX_F` removed. Five `lfo_sync` rows become
   `ROW_MENU_SPECIAL`.
 - **Cymbal/HiHat now Basic (S094 P2 §22):** `INSTRUMENT_FLAG_BASIC` set.
-  Colloid (S095 P2) and Tetrakt (S096 P1) are also Basic. Advanced Colloid
-  (`clx`, S099 P1) and Advanced Alkaline (`alx`, S099 P1) are the first
-  Advanced types. Engine map routes each to its Basic counterpart's engine.
+  Colloid (S095 P2), Tetrakt (S096 P1) and Katran (S103) are also Basic.
+  Advanced Colloid (`clx`, S099 P1) and Advanced Alkaline (`alx`, S099 P1)
+  are the first Advanced types. Engine map routes each to its Basic
+  counterpart's engine.
 - **SRAM D-cache fix (S094 P2 §13):** MPU region 0 had S=1 (shareable)
   since S013, which on Cortex-M7 with CACR.SIWT=0 disabled D-cache for
   all SRAM. Fix: clear S bit. Result: −14.8 % on same Scene.
@@ -409,8 +469,9 @@ and R13: `EFFECTS_BUS_REFERENCE.md` §6, §8. PERF surface and latched menus:
   SRD `0x01`). SRAM1 free after S094: 87,404 B; after S095: ~87,388 B
   (handoff +16 B, compressor readout +8 B; partial offset from StereoFilter
   removal). After S096: SRAM1 .bss **288,900 B** (MidiNoteModes ~2,380 B,
-  pressure Learn overlay 72 B, Tetrakt voice/tables). Flash **743,016 B**
-  (headroom **10,648 B**).
+  pressure Learn overlay 72 B, Tetrakt voice/tables). Flash after S096:
+  743,016 B. After S101: **673,576 B** (headroom **80,088 B**); see
+  flash headroom bullet above for breakdown.
 
 ---
 
@@ -426,10 +487,16 @@ Unresolved decisions, code gaps, and deferred work.
   watchdog will show the stuck operation and phase (or the save will
   complete) on the next hardware test. The leading hypothesis is AsyncFATFS
   handle exhaustion. See `090_SESSION_HANDOFF_LOG.md` §4.4.
-- **Flash headroom (S099):** 730,936 B (headroom 22,728 B). S099 net
-  +10,616 B from S098 baseline (720,320): +12,824 chopped PWM + BBD chorus
-  + Advanced types, −2,208 Sin removal + LTO. ITCM 15,432 B (952 B free).
-  `elf_s099_check` gates.
+- **Flash headroom (S106):** **731,780 B** (headroom **21,884 B**). S101 flash
+  reductions: F1 `FS_OS=1` default (−36,896 B), F3 stock tables merged
+  (−4,096 B), F4 transients to card (−26,460 B); from 733,548→666,700 B.
+  S101 P2 CPU reductions +1,832 B, P3 Spc spatializer +5,044 B → 673,576 B.
+  S102 chromatic keyboard overlay +944 B → 674,520 B.
+  S103 Katran +22,656 B → 697,176 B.
+  S104 tune-ups +9,252 B → 706,428 B.
+  S105 Katran Part A +4,352 B → 710,780 B.
+  S106 Pattern generators +21,000 B → 731,780 B.
+  ITCM 15,424 B (960 B free). `elf_s099_check` gates still apply.
 - **Flash image check (D-C1):** keep permanently or remove — still undecided.
   `flashImage.c` checks a stamped CRC32 per sector; mismatch shows
   `Img BAD s:…` and waits for BAR1.
@@ -693,9 +760,11 @@ Full specification: `MIDI_SPEC.md` (Parts I–III). Module reference:
 - **MIDI Learn:** 128 rows in `midilrn.cfg` (safe write); gesture
   SHIFT+PLAY+REC. S096 C4: channel pressure, note, velocity Learn sources
   with delta/absolute modes (72 B overlay).
-- **Note modes (S096 P3e):** `MidiNoteModes.c/h` owns normal, layer4
-  (Tetrakt: four MIDI notes per track), paraphonic (Colloid on own
-  channel: interval assignment). ~2,380 B SRAM1 fixed pools.
+- **Note modes (S096 P3e, S103 P6):** `MidiNoteModes.c/h` owns normal,
+  layer4 (Tetrakt: four MIDI notes per track), paraphonic (Colloid on own
+  channel: interval assignment). ~2,404 B SRAM1 fixed pools (was ~2,380
+  before S103). S103 P6: paraphonic release hold — 50 ms deferred
+  automation write on key release to prevent pitch tail (+24 B SRAM1).
 - **Transport:** Start restarts, Continue resumes from `seq_resumeTick`, SPP
   while stopped; gated by `snc`. Received Start/Stop/Continue forwarded per
   MRT but never re-sent.
@@ -797,6 +866,7 @@ arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard -O2 -f
 ```
 
 DSP source files are compiled by the Makefile's more-specific `-Ofast` rule.
+Katran objects compile `-Ofast -fno-lto` (outside the LTO unit, S103).
 Cold boot/install/FAT files in `OS_SRCS` compile at `-Os` (S097 P2).
 `COLD_LAST` link order places cold UI/storage objects after DSP objects to
 isolate DSP code generation from cold-code churn.

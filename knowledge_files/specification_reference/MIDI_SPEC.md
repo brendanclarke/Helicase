@@ -1,6 +1,6 @@
 # MIDI Specification and Code Reference
 
-> **Current as of Session 096 close (2026-11-20), branch
+> **Current as of Session 106 close (2026-11-30), branch
 > `dev-ph7-alkaline`.** The S083 MIDI implementation is
 > hardware-checked; the S084 changes (overlay rolls and flams on the master
 > tick, 15 overlay types, external clock interpolation) are built and
@@ -12,6 +12,20 @@
 > S096 C3 added paraphonic note handling for Colloid on its own channel;
 > S096 C4 added channel pressure Learn (new MIDI Learn sources: pressure,
 > note, velocity; delta/absolute modes; overlay system, 72 B).
+> S102 added the chromatic keyboard overlay, which is a second caller of
+> `midiNoteMode_noteOn()`/`midiNoteMode_noteOff()` for single trigger
+> types (so a Colloid on its own channel holds and plays paraphonic
+> intervals from the keyboard, exactly as from a MIDI keyboard).
+> S103 P6 added paraphonic release hold (50 ms deferred automation,
+> `midiNoteMode_flushRelease()`, NM-HOLD1–7, +24 B SRAM1).
+> S106 P9 added `MNM_ARP`, the arp note mode: on a track whose played
+> Scene gives it the arp generator, incoming MIDI notes feed the live
+> arp's held-key set instead of triggering normally. One key = root +
+> lane intervals; two or more keys = chord mode (sorted, lowest = root).
+> `midiNoteMode_arpKeyOn(track, internal, vel)` and
+> `midiNoteMode_arpKeyOff(track, internal)` manage the held set; the
+> sequencer's live arp clock (`seq_processLiveArpTicks()`) reads notes
+> through `gen_arpLiveNote()`.
 > Where this document and the code disagree, the code wins;
 > fix this document in the same change.
 
@@ -325,6 +339,20 @@ new note is assigned to an interval slot across the oscillator bank; the
 assignment distributes incoming notes as pitch intervals on the existing
 voice rather than retriggering. The mode is automatic when the instrument
 type is Colloid and the track has its own MIDI channel.
+
+**Paraphonic release hold (S103 P6):** when a key is released while other
+keys are still held, the key list, owners and fundamental are updated at
+once, but the transient automation writes (interval back to patch value,
+or `coa` re-root) are held in a pending mask for 50 ms
+(`MNM_RELEASE_HOLD_US = 50,000`). If the last key is released within that
+window, the pending writes are discarded — the chord rings through its amp
+release unchanged. If the hold expires with keys still held, the pending
+writes are flushed as a single `LiveRecord` event.
+Flush sites: `midiNoteMode_service()` (deadline passed),
+`midiNoteMode_paraOn()` (before new key), `midiNoteMode_prepareTrigger()`,
+and Scene change. `midiNoteMode_freeGroup()` clears the slot's mask.
++24 B SRAM1 (`midiNoteMode_relStart[6]`, uint32_t stamps). The pending
+mask uses the record's unused `flags` byte (0 B new). Host laws NM-HOLD1–7.
 
 **Recording:**
 - Each trigger is reported to LiveRecord (source MIDI), with the overlay
@@ -1244,11 +1272,41 @@ Owns the special note modes that run on top of the standard note map:
 note state per slot). See §18.
 
 **API:**
-- `midiNoteModes_noteOn(track, ch, note, vel)`: called by `MidiNotes`
-  after note-map resolution; dispatches to the active mode.
-- `midiNoteModes_noteOff(track, ch, note)`: releases a layer or interval.
+- `midiNoteMode_noteOn(track, ch, note, 0, note, vel, 0)`: called by
+  `MidiNotes` after note-map resolution, and by the chromatic keyboard
+  overlay (S102) for single trigger types; dispatches to the active mode.
+- `midiNoteMode_noteOff(track, ch, note)`: releases a layer or interval.
+  Called by `MidiNotes` and by the chromatic keyboard on key release.
 - The mode is selected automatically per track based on the slot's
   instrument type and channel configuration.
+
+**Chromatic keyboard (S102):** the keyboard overlay (`MENU_UI_SPEC.md`
+§5.5) is a second caller of the note-mode API for single types (`vmx v10
+v64 v32`).  The press is `midiNoteMode_noteOn()` on the track's effective
+channel (`midiNoteMap_effectiveChannel()`); the release is
+`midiNoteMode_noteOff()`.  Flam and roll types bypass note modes and use
+the BAR overlay engine instead.  As over MIDI: the PERF BAR overlay turns
+paraphonic mode off; a Colloid on `glb` is not paraphonic.
+
+**Arp (S106 P9, `MNM_ARP`):** when a track's played Scene gives it the
+arp generator (`gen_arpTrackIsArp(track)`), `midiNoteMode_resolveMode()`
+returns `MNM_ARP`. Notes on this track enter the live arp held-key set
+instead of triggering:
+
+- `midiNoteMode_arpKeyOn(track, internal, vel)`: the key (internal note
+  0–127) joins the set; `midiNoteMode_arpPublish()` calls
+  `gen_arpLiveNote()` with the held keys to get a note, then arms the
+  sequencer's live arp via `seq_liveArpBegin()` / `seq_liveArpSet()`.
+  One key = root + the arp's lane intervals; two or more keys = chord
+  mode (sorted low→high, up to `ARP_LIVE_KEYS` = 4, intervals not used).
+- `midiNoteMode_arpKeyOff(track, internal)`: the key leaves the set.
+  When all keys are released, `seq_liveArpEnd()` releases the arp.
+- `ageUs`: the note-on's arrival age in µs is passed through the note
+  mode dispatch to `midiNoteMode_report()` for live-record placement;
+  sustain-mode note-off carries 0 µs (§15.3 of `PATTERN_GENERATORS.md`).
+- **State:** `midiNoteMode_arpPos[7]` (sequence position per track),
+  `midiNoteMode_arpArmed` (bit mask); uses a standard MNM_ARP group
+  from the note-mode pool for held keys.
 
 ### 13.13 `MidiPitch.h` and `MidiVoiceControl`
 
@@ -1723,6 +1781,7 @@ in `083_SESSION_HANDOFF_LOG.md` §4.
 | S096 C3 | Colloid paraphonic: own-channel Colloid tracks get interval assignment instead of retrigger. |
 | S096 C4 | Channel pressure Learn: new MIDI Learn sources (pressure, note, velocity), delta/absolute modes, 72 B overlay system. |
 | S096 P3e | `MidiNoteModes.c/h` owns normal/layer4/paraphonic mode selection; ~2,380 B SRAM1 fixed pools. |
+| S106 P9 | `MNM_ARP` note mode: arp tracks receive notes into a held-key set for the live arp, not normal triggers. One key = root + intervals; 2+ = chord (sorted, lowest = root). `midiNoteMode_arpKeyOn/Off()`, `gen_arpLiveNote()`, `seq_liveArpBegin/Set/End`. |
 
 **Accepted limits:**
 - a hanging downstream note after a mid-note map change (R9);

@@ -103,8 +103,18 @@ static uint16_t gen_probePasses;
 
 /* off: no fields, no build (S106 P7). */
 const gen_type_desc_t gen_typeOff = {
-    "off", "Off     ", 0, 0u, 0u, { 0u, 0u, 0u, 0u }, 0
+    "off", "Off     ", 0, 0u, 0u, { 0u, 0u, 0u, 0u }, 0, 0
 };
+
+/*
+ * The in-step position codes' micro-timing (S106 P9, Step Multiple; see
+ * GEN_SLOT_COND_POS). Code 1 = a third, 2 = a half, 3 = two thirds of the
+ * step. The step event turns tim into master ticks as
+ * (step ticks x tim) / 100, truncated (sequencer.c's deferral); 34 and 67
+ * round the third up so the truncation lands on the exact tick for every
+ * even step length (1/16 = 24 ticks: 8, 12, 16); at worst one tick late.
+ */
+const uint8_t gen_posTiming[4] = { 0u, 34u, 50u, 67u };
 
 /*
  * The registry (S106 P7; S106 P8 adds arp). Index = stored type id; append
@@ -204,7 +214,64 @@ void gen_fieldSet(const gen_field_desc_t *f, uint8_t value,
         lane[f->lane] = gen_fieldMergeLane(f, lane[f->lane], value);
 }
 
-/* Three characters for one field value (S106 P7; the page's value text). */
+/*
+ * The off value and the shown number of a field value (S106 P9 F3;
+ * contract in GeneratorEngine.h).
+ *
+ * What: the one place the off and sign flags are decoded. OFF_MID's middle
+ * value m = count / 2 - 1 is off; below it the number is value - m, above it
+ * value - m - 1, so off sits between -1 and 0 (count 128: 0 = -63,
+ * 62 = -1, 63 = off, 64 = 0, 127 = +63). OFF_ZERO's 0 is off; SIGNED shows
+ * value - 64; any other field shows its value.
+ * Why: the page text, the Morph, the pass rule and the arp all read a
+ * field's off state and its number; one decode keeps them agreeing, and a
+ * later type with off in the middle adds no engine code.
+ * Cost: a few compares; foreground (menu, builds, the live arp's note).
+ */
+uint8_t gen_fieldIsOff(const gen_field_desc_t *f, uint8_t value)
+{
+    if (!f)
+        return 0u;
+    if (f->flags & GEN_FIELD_OFF_MID)
+        return (uint8_t)(value == (uint8_t)(f->count / 2u - 1u));
+    return (uint8_t)((f->flags & GEN_FIELD_OFF_ZERO) && value == 0u);
+}
+
+int16_t gen_fieldNumber(const gen_field_desc_t *f, uint8_t value)
+{
+    if (!f)
+        return 0;
+    if (f->flags & GEN_FIELD_OFF_MID) {
+        const int16_t m = (int16_t)(f->count / 2u - 1u);
+
+        return (int16_t)((int16_t)value < m ? (int16_t)value - m
+                                            : (int16_t)value - m - 1);
+    }
+    return (f->flags & GEN_FIELD_SIGNED) ? (int16_t)((int16_t)value - 64)
+                                         : (int16_t)value;
+}
+
+/*
+ * The value that shows number n (S106 P9 F3): gen_fieldNumber()'s inverse
+ * for the Morph, which steps an ORDERED field in numbers. n is a number
+ * between two non-off endpoints, so it never lands on off.
+ */
+static uint8_t gen_fieldFromNumber(const gen_field_desc_t *f, int16_t n)
+{
+    if (f->flags & GEN_FIELD_OFF_MID) {
+        const int16_t m = (int16_t)(f->count / 2u - 1u);
+
+        return (uint8_t)((n < 0) ? n + m : n + m + 1);
+    }
+    return (uint8_t)((f->flags & GEN_FIELD_SIGNED) ? n + 64 : n);
+}
+
+/*
+ * Three characters for one field value (S106 P7; the page's value text).
+ * S106 P9 F3: off and the number come from gen_fieldIsOff() and
+ * gen_fieldNumber(); OFF_MID shows +NN / -NN and its 0 without a sign
+ * (Q14: the root reads "  0"); SIGNED keeps "+ 0".
+ */
 void gen_fieldText3(const gen_field_desc_t *f, uint8_t value, char out[3])
 {
     int16_t n;
@@ -214,7 +281,7 @@ void gen_fieldText3(const gen_field_desc_t *f, uint8_t value, char out[3])
         return;
     if (value >= f->count)
         value = (uint8_t)(f->count - 1u);
-    if ((f->flags & GEN_FIELD_OFF_ZERO) && value == 0u) {
+    if (gen_fieldIsOff(f, value)) {
         out[0] = 'o'; out[1] = 'f'; out[2] = 'f';
         return;
     }
@@ -222,11 +289,12 @@ void gen_fieldText3(const gen_field_desc_t *f, uint8_t value, char out[3])
         memcpy(out, f->names[value], 3);
         return;
     }
-    n = (f->flags & GEN_FIELD_SIGNED) ? (int16_t)value - 64 : (int16_t)value;
+    n = gen_fieldNumber(f, value);
     if (n < 0) {
         out[0] = '-';
         n = (int16_t)-n;
-    } else if (f->flags & GEN_FIELD_SIGNED) {
+    } else if ((f->flags & GEN_FIELD_SIGNED) ||
+               ((f->flags & GEN_FIELD_OFF_MID) && n > 0)) {
         out[0] = '+';
     }
     if (n >= 10) {
@@ -374,6 +442,55 @@ uint8_t gen_rand8(uint32_t seed, uint8_t k)
 }
 
 /*
+ * The aux field (S106 P9, Step Multiple; S106_P9_REVISIONS.md §10.2;
+ * contract in GeneratorEngine.h).
+ *
+ * What: one non-automatable value per type, kept in bits 3..6 of the track's
+ * type byte (GEN_AUX_MASK). gen_auxDesc() is the type's descriptor
+ * (gen_type_desc_t.aux) or NULL; gen_auxGet() the value clamped to the
+ * descriptor's count; gen_auxSet() writes it through scene_setGenByte(), so
+ * AutoSave, card-clean and the engine notice (gen_sceneSettingChanged():
+ * the played Scene rebuilds) follow as for any generator byte.
+ * Why: the five lanes are full and are what makes a field automatable,
+ * Morphable and editable per held step; a Step Multiple must be none of
+ * those. The type byte had four unused bits (two types use the id), so
+ * this costs no Scene byte, no AutoSave cell and no sceneset key.
+ * Inputs: Scene 0..16, track 0..6, value. Context: foreground.
+ * Affiliates: gen_setType() (writes the default), menu.c PAR_GEN_AUX,
+ * gen_rebuildTrack() (ctx.aux), GeneratorArp.c gen_arpLiveNote().
+ */
+const gen_field_desc_t *gen_auxDesc(uint8_t scene, uint8_t track)
+{
+    return gen_trackType(scene, track)->aux;
+}
+
+uint8_t gen_auxGet(uint8_t scene, uint8_t track)
+{
+    const scene_gen_settings_t *g = scene_getGenSettings(scene);
+    const gen_field_desc_t *f = gen_auxDesc(scene, track);
+    uint8_t v;
+
+    if (!g || !f || track >= NUM_TRACKS || f->count == 0u)
+        return 0u;
+    v = (uint8_t)((g->type[track] & GEN_AUX_MASK) >> GEN_AUX_SHIFT);
+    return (uint8_t)((v >= f->count) ? f->count - 1u : v);
+}
+
+void gen_auxSet(uint8_t scene, uint8_t track, uint8_t value)
+{
+    const scene_gen_settings_t *g = scene_getGenSettings(scene);
+    const gen_field_desc_t *f = gen_auxDesc(scene, track);
+
+    if (!g || !f || track >= NUM_TRACKS || f->count == 0u)
+        return;
+    if (value >= f->count)
+        value = (uint8_t)(f->count - 1u);
+    scene_setGenByte(scene, (uint8_t)(SCENE_GEN_OFFSET_TYPE + track),
+                     (uint8_t)((g->type[track] & (uint8_t)~GEN_AUX_MASK) |
+                               ((value << GEN_AUX_SHIFT) & GEN_AUX_MASK)));
+}
+
+/*
  * Field-wise Morph of two lane images (S106 P7; S106 P6 §4.5).
  *
  * What: out starts as Normal; each field moves toward the endpoint by its
@@ -381,6 +498,12 @@ uint8_t gen_rand8(uint32_t seed, uint8_t k)
  * and every unordered field, switches at 50 %. Why: half-way between two
  * packed bytes is not half-way between their fields. A type supplies no
  * Morph code (C2).
+ * S106 P9 F3: an ORDERED field steps in its shown numbers
+ * (gen_fieldNumber(), back through gen_fieldFromNumber()), and off on
+ * either side (gen_fieldIsOff(): OFF_ZERO's 0 or OFF_MID's middle) switches
+ * at 50 %. For OFF_ZERO, SIGNED and plain fields the number is linear in
+ * the value, so their results are unchanged; for OFF_MID it is what keeps
+ * -2 -> +2 passing through 0 and never through off.
  */
 static void gen_morphLanes(const gen_type_desc_t *d, const uint8_t n[GEN_LANES],
                            const uint8_t m[GEN_LANES], uint8_t amount,
@@ -400,12 +523,13 @@ static void gen_morphLanes(const gen_type_desc_t *d, const uint8_t n[GEN_LANES],
         if (a == b)
             continue;
         if ((f->flags & GEN_FIELD_ORDERED) &&
-            !((f->flags & GEN_FIELD_OFF_ZERO) && (a == 0u || b == 0u))) {
-            const int16_t d16 = (int16_t)((int16_t)b - (int16_t)a);
+            !gen_fieldIsOff(f, a) && !gen_fieldIsOff(f, b)) {
+            const int16_t na = gen_fieldNumber(f, a);
+            const int16_t d16 = (int16_t)(gen_fieldNumber(f, b) - na);
 
-            v = (uint8_t)((int16_t)a +
+            v = gen_fieldFromNumber(f, (int16_t)(na +
                 (int16_t)(((int32_t)d16 * (int32_t)amount +
-                           ((d16 >= 0) ? 127 : -127)) / 255));
+                           ((d16 >= 0) ? 127 : -127)) / 255)));
         } else if (amount >= 128u) {
             v = b;
         }
@@ -467,7 +591,11 @@ static void gen_refreshMasks(uint8_t track)
     __set_PRIMASK(primask);
 }
 
-/* Do the effective lanes pass through? (G22, GEN_F_PASS_WHEN_EMPTY) */
+/*
+ * Do the effective lanes pass through? (G22, GEN_F_PASS_WHEN_EMPTY)
+ * Every field that has an off value (OFF_ZERO or, S106 P9 F3, OFF_MID) must
+ * be off; gen_fieldIsOff() is the one decode of both.
+ */
 static uint8_t gen_passes(const gen_type_desc_t *d, const uint8_t lane[GEN_LANES])
 {
     uint8_t i;
@@ -475,8 +603,8 @@ static uint8_t gen_passes(const gen_type_desc_t *d, const uint8_t lane[GEN_LANES
     if ((d->flags & GEN_F_PASS_WHEN_EMPTY) == 0u)
         return 0u;
     for (i = 0u; i < d->field_count; i++)
-        if ((d->fields[i].flags & GEN_FIELD_OFF_ZERO) &&
-            gen_fieldGet(&d->fields[i], lane) != 0u)
+        if ((d->fields[i].flags & (GEN_FIELD_OFF_ZERO | GEN_FIELD_OFF_MID)) &&
+            !gen_fieldIsOff(&d->fields[i], gen_fieldGet(&d->fields[i], lane)))
             return 0u;
     return 1u;
 }
@@ -529,6 +657,7 @@ static void gen_rebuildTrack(uint8_t track)
                ((uint32_t)lane[3] << 12) ^ ((uint32_t)lane[4] << 20);
     ctx.trig = trig;
     ctx.spec = gen_spec[track];
+    ctx.aux = gen_auxGet(scene, track);        /* S106 P9: Step Multiple */
 #if GEN_PROBE
     {
         /* S106 P8 (SD-6): one build's cycles, DEV only. */
@@ -779,6 +908,19 @@ static void gen_applySpecial(pat_step_specials_t *sp, uint8_t which,
     case PAT_SPECIAL_TIMING_BIT: sp->timing = value;    break;
     case PAT_SPECIAL_RHYTHM_BIT: sp->rhythm = value;    break;
     case PAT_SPECIAL_FILL_BIT:   sp->fill = value;      break;
+    case GEN_SLOT_COND_POS:
+        /*
+         * S106 P9 (Step Multiple, Q22): a condition and an in-step position
+         * in one byte (GEN_SLOT_COND_POS). The position becomes the step's
+         * micro-timing, so the step event defers the note into its step.
+         */
+        sp->condition = (uint8_t)(value & GEN_POS_COND_MASK);
+        sp->flags |= PAT_SPECIAL_COND_BIT;
+        if ((value >> GEN_POS_SHIFT) != 0u) {
+            sp->timing = gen_posTiming[value >> GEN_POS_SHIFT];
+            sp->flags |= PAT_SPECIAL_TIMING_BIT;
+        }
+        return;
     default: return;
     }
     sp->flags |= which;
@@ -821,10 +963,14 @@ void gen_setType(uint8_t scene, uint8_t track, uint8_t type, uint8_t primary)
         scene_setGenByte(scene, (uint8_t)(SCENE_GEN_OFFSET_MORPH +
                                           track * GEN_LANES + i), lane[i]);
     }
-    /* S106 P8 (Q12): ato comes from the new type, not the old byte. */
+    /* S106 P8 (Q12): ato comes from the new type, not the old byte.
+     * S106 P9: so does the aux field (its default; "every setting resets
+     * to the type's defaults"). */
     scene_setGenByte(scene, (uint8_t)(SCENE_GEN_OFFSET_TYPE + track),
-                     (uint8_t)(type | ((g->type[track] & GEN_ATO_BIT) ? GEN_ATO_BIT
-                                                                 : 0u)));
+                     (uint8_t)(type |
+                               ((g->type[track] & GEN_ATO_BIT) ? GEN_ATO_BIT : 0u) |
+                               (d->aux ? (uint8_t)((d->aux->def << GEN_AUX_SHIFT) &
+                                                   GEN_AUX_MASK) : 0u)));
     if (primary && (d->flags & GEN_F_SUSTAIN_ON))
         pat_setTrackSustain(scene, track, 1u);
     if (seq_getTrackPlayedScene(track) == scene)

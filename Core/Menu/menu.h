@@ -586,6 +586,9 @@ enum Datatypes {
  */
 #define DTYPE_TAG_GEN_TYPE     7u
 #define DTYPE_TAG_GEN_FIELD0   8u
+/* S106 P9: tag 15 = the type's aux field cell (PAR_GEN_AUX; the arp's Step
+ * Multiple), shown by gen_fieldText3() with gen_auxDesc(). */
+#define DTYPE_TAG_GEN_AUX      15u
 
 typedef struct PageStruct {
     uint8_t  top1, top2, top3, top4, top5, top6, top7, top8;

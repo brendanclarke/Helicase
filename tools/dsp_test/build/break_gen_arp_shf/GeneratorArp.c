@@ -19,14 +19,21 @@
  *     (exclusive), an empty rel step (inclusive), itself after a full loop.
  *     Every other input (plain, a rate, leg, an active rel) is a one-note
  *     window. Windows never overlap (P8 Q20).
- *   - Sequence: the set intervals (in1 in2 in3) over the oct set, in the dir
- *     order (up dn u-d out in skp rnd shf; P8 Q22, Q23). One arp note per
- *     track step; the track's scale sets the rate.
+ *   - Sequence: the set intervals (in1 in2 in3) repeated in each octave 0
+ *     .. oct above the input (S106 P9 F2), in the dir order (up dn u-d out
+ *     in skp rnd shf; P8 Q22, Q23). One arp note per track step; the
+ *     track's scale sets the rate.
  *   - Position: plain, rate, sus and active-rel inputs restart at 0; a
  *     leg/s-l input that ends an open window continues its position; a
  *     leg/s-l input with no open window restarts (P8 Q21).
+ *   - Step Multiple (S106 P9, the type's aux field, not automatable): a
+ *     window's notes repeat every M steps (M = 1, 1 1/3, 1 1/2, 2, 2 2/3,
+ *     3, 4 1/2); note k sits on step s + floor(k M) with the fraction as
+ *     its micro-timing (the condition slot's position bits,
+ *     GEN_SLOT_COND_POS). M = 1 is one note per step, as before.
  *   - Output note k of a window: trigger; note = r + offset, clamped 0..127;
- *     velocity = the vel pattern (P8 Q24), at least 1; len = the nln percent,
+ *     velocity = the vel pattern (P8 Q24) at the note's retrigger count in
+ *     the loop (S106 P9 F1), at least 1; len = the nln percent,
  *     capped by the input's len on a one-note window and by the rel step's
  *     len on a window's last note at a rel (V5); condition = the input's at
  *     k = 0, then lst (26) when it is set; rlt 0.
@@ -39,7 +46,8 @@
  * (note, velocity, fill, condition). gen_rebuildTrack() publishes them.
  * Cost: one specials read per input (two for leg/s-l inputs ahead of the
  * first reset input) and one per window-ending rel step; O(Lt) bitmap walks;
- * 30 B of locals for the sequence. Foreground only (gen_service(),
+ * about 140 B of locals for the sequence (S106 P9 F2: two int16_t lists of
+ * ARP_MAX_NOTES). Foreground only (gen_service(),
  * gen_buildNow()); never TIM3, never the render.
  * Affiliates: GeneratorEngine.c (registry, pass test, publish, Morph from
  * the field flags), sequencer.c (seq_firePlainStep(): a generated step is a
@@ -52,8 +60,60 @@
 #include "sequencer.h"
 #include <string.h>
 
-/* Up to 3 intervals x 5 octaves (`+-2`): the longest sequence list. */
-#define ARP_MAX_NOTES   15u
+/*
+ * The longest sequence list. S106 P9 F2: oct is 0 .. +7, so the Pattern arp
+ * needs 3 intervals x 8 octaves = 24 and the live arp's held chord
+ * ARP_LIVE_KEYS keys x 8 octaves = 32 (gen_arpLiveNote(); Q2 (b)). skp's
+ * period, 2N = 64, still fits the 8-bit position.
+ */
+#define ARP_LIVE_KEYS   4u
+#define ARP_MAX_NOTES   32u
+/*
+ * The ramp patterns' cycle, in retriggers (S106 P9 F1, Q12): rup, rdn, pk,
+ * and zig/zag's odd notes run over a fixed 8 retriggers (half a bar of 1/16
+ * steps), whatever the sequence's length, so a one-interval arp ramps too.
+ */
+#define ARP_VEL_RAMP    8u
+/* A live chord key's distance from the root is capped at the intervals'
+ * own limit (+63 semitones; P1 G20 "within the field limits"). */
+#define ARP_LIVE_SPAN   63
+/*
+ * Step Multiple (S106 P9; S106_P9_REVISIONS.md §10, Q18 (a)): the arp's
+ * repeat interval, the type's aux field (GeneratorEngine.h GEN_AUX_MASK: not
+ * a lane, so not automatable, not Morphed, no held-step value).
+ *
+ * What: seven lengths in length order, so the knob always lengthens one
+ * way: 1, 2t (1 1/3), 1d (1 1/2), 2, 4t (2 2/3), 3, 3d (4 1/2) steps of the
+ * track. gen_arpMul6[] is each in sixths of a step (every in-step position
+ * is then 0, 1/3, 1/2 or 2/3). 1 is the default and the floor: the shortest
+ * repeat the track can record, one trigger per step event.
+ * Why the list is not the twelve n / nd / nt / ndt names: with dot = x 1.5
+ * and triplet = x 2/3, 1t is shorter than a step (two notes in some steps)
+ * and 1dt, 2dt, 3t, 3dt and 2d repeat straight lengths (a dotted triplet is
+ * the straight value); 4t is the other triplet that lands inside steps.
+ * Accessors: gen_arpBuild() (ctx->aux), gen_arpLiveNote() (mul6),
+ * the Generator page (gen_typeArp.aux, PAR_GEN_AUX).
+ */
+#define ARP_MUL_COUNT   7u
+static const char gen_arpMulNames[ARP_MUL_COUNT][4] = {
+    "  1", " 2t", " 1d", "  2", " 4t", "  3", " 3d"
+};
+static const uint8_t gen_arpMul6[ARP_MUL_COUNT] = {
+    6u, 8u, 9u, 12u, 16u, 18u, 27u
+};
+/*
+ * A note's position inside its step, in sixths -> the store's position code
+ * (GEN_SLOT_COND_POS: 0 none, 1 a third, 2 a half, 3 two thirds). The
+ * lengths above only reach sixths 0, 2, 3 and 4; 1 and 5 round to the
+ * nearer code for safety.
+ */
+static const uint8_t gen_arpPosCode[6] = { 0u, 1u, 1u, 2u, 3u, 3u };
+/* The aux descriptor: "mul" / "StepMult" on Generator sub-page 1. */
+static const gen_field_desc_t gen_arpAux = {
+    "mul", "StepMult", gen_arpMulNames, GEN_LANE_AUX, GEN_AUX_SHIFT, 4u,
+    ARP_MUL_COUNT, 0u, GEN_FIELD_ORDERED
+};
+
 /* The lst condition (seq_conditionEval(): 26 fires when the track's last
  * conditional step fired). Every note after k = 0 of a conditional window. */
 #define ARP_COND_LAST   26u
@@ -83,9 +143,13 @@ enum {
     ARP_VEL_RND
 };
 
-/* Value names, three characters each (gen_fieldText3() copies them). */
+/*
+ * Value names, three characters each (gen_fieldText3() copies them).
+ * oct (S106 P9 F2): value n = the octaves above the played one the sequence
+ * climbs through, 0 .. +7; the octave count is n + 1.
+ */
 static const char gen_arpOctNames[8][4] = {
-    "  0", " +1", " +2", " +3", " -1", " -2", "+-1", "+-2"
+    "  0", " +1", " +2", " +3", " +4", " +5", " +6", " +7"
 };
 static const char gen_arpDirNames[8][4] = {
     "up ", "dn ", "u-d", "out", "in ", "skp", "rnd", "shf"
@@ -103,9 +167,6 @@ static const char gen_arpNlnNames[16][4] = {
 static const uint8_t gen_arpNlnPct[16] = {
     1u, 2u, 3u, 5u, 8u, 12u, 17u, 23u, 29u, 37u, 45u, 54u, 64u, 75u, 87u, 100u
 };
-/* oct: the lowest octave and the octave count of each set. */
-static const int8_t gen_arpOctLo[8] = { 0, 0, 0, 0, -1, -2, -1, -2 };
-static const uint8_t gen_arpOctCount[8] = { 1u, 2u, 3u, 4u, 2u, 3u, 3u, 5u };
 /*
  * vel 1..8: { cycle length, mask }; bit k of the mask set = the high
  * velocity at k mod length. h-l l-h hll hhl lhl hl3, then tresillo
@@ -118,21 +179,26 @@ static const uint8_t gen_arpVelMask[8][2] = {
 
 /*
  * The field table (S106 P6 §3.3, D8; P8 Q12 defaults).
- * in1..in3: lanes 0..2, 7 bits, 0 = off, 64 = the root (SIGNED shows
- * v - 64); oct/nln share lane 3, dir/vel share lane 4 (no field spans two
- * lanes). Defaults: intervals off (a new arp passes through), oct 0,
- * dir up, vel --- (as played), nln 100 (one step). Morph follows the flags
- * (GeneratorEngine.c gen_morphLanes()): intervals and nln step, the rest
- * switch at 50 %.
+ * in1..in3: lanes 0..2, 7 bits. S106 P9 F3: off is the middle value
+ * (GEN_FIELD_OFF_MID): 0..62 = -63..-1, 63 = off, 64 = 0 (the root),
+ * 65..127 = +1..+63, so a knob turned from off reaches -1 or 0 first.
+ * The decode is the engine's (gen_fieldIsOff(), gen_fieldNumber()).
+ * oct/nln share lane 3, dir/vel share lane 4 (no field spans two lanes).
+ * Defaults: intervals off (63; a new arp passes through), oct 0, dir up,
+ * vel --- (as played), nln 100 (one step). Morph follows the flags
+ * (GeneratorEngine.c gen_morphLanes()): intervals step in semitones (never
+ * through off), oct (S106 P9 F2, Q13: one ordered scale now) and nln step,
+ * the rest switch at 50 %.
  */
 static const gen_field_desc_t gen_arpFields[ARP_F_COUNT] = {
-    { "in1", "Intrvl 1", 0, 0u, 0u, 7u, 128u, 0u,
-      GEN_FIELD_ORDERED | GEN_FIELD_OFF_ZERO | GEN_FIELD_SIGNED },
-    { "in2", "Intrvl 2", 0, 1u, 0u, 7u, 128u, 0u,
-      GEN_FIELD_ORDERED | GEN_FIELD_OFF_ZERO | GEN_FIELD_SIGNED },
-    { "in3", "Intrvl 3", 0, 2u, 0u, 7u, 128u, 0u,
-      GEN_FIELD_ORDERED | GEN_FIELD_OFF_ZERO | GEN_FIELD_SIGNED },
-    { "oct", "Octaves ", gen_arpOctNames, 3u, 4u, 3u, 8u, 0u, 0u },
+    { "in1", "Intrvl 1", 0, 0u, 0u, 7u, 128u, 63u,
+      GEN_FIELD_ORDERED | GEN_FIELD_OFF_MID },
+    { "in2", "Intrvl 2", 0, 1u, 0u, 7u, 128u, 63u,
+      GEN_FIELD_ORDERED | GEN_FIELD_OFF_MID },
+    { "in3", "Intrvl 3", 0, 2u, 0u, 7u, 128u, 63u,
+      GEN_FIELD_ORDERED | GEN_FIELD_OFF_MID },
+    { "oct", "Octaves ", gen_arpOctNames, 3u, 4u, 3u, 8u, 0u,
+      GEN_FIELD_ORDERED },
     { "dir", "Directn ", gen_arpDirNames, 4u, 4u, 3u, 8u, 0u, 0u },
     { "vel", "Velocity", gen_arpVelNames, 4u, 0u, 4u, 16u, 0u, 0u },
     { "nln", "NoteLen ", gen_arpNlnNames, 3u, 0u, 4u, 16u, 15u,
@@ -142,12 +208,15 @@ static const gen_field_desc_t gen_arpFields[ARP_F_COUNT] = {
 /*
  * One build's sequence (stack only; S106 P8).
  * up: U, the semitone offsets in up order (octaves low to high, intervals as
- * entered); sorted: U low to high (out/in); n: N, 1..15; dir; seed: the
- * build seed; shf*: the shuffle pass cache (pass c of origin o -> a, b).
+ * entered); sorted: U low to high (out/in); n: N, 1..ARP_MAX_NOTES; dir;
+ * seed: the build seed; shf*: the shuffle pass cache (pass c of origin
+ * o -> a, b).
+ * S106 P9 F2: the lists are int16_t. An interval of +63 seven octaves up is
+ * +147, past int8_t; notes still clamp to 0..127 where they are made.
  */
 typedef struct {
-    int8_t up[ARP_MAX_NOTES];
-    int8_t sorted[ARP_MAX_NOTES];
+    int16_t up[ARP_MAX_NOTES];
+    int16_t sorted[ARP_MAX_NOTES];
     uint8_t n;
     uint8_t dir;
     uint32_t seed;
@@ -178,10 +247,11 @@ static uint8_t gen_arpCoprime(uint8_t a, uint8_t n)
  * The offset at sequence position p (P8 Q22, Q23; plan §3.4).
  * Inputs: the sequence, position p (continues through a leg/s-l chain),
  * origin (the chain's first input step; seeds rnd and shf). Output: the
- * semitone offset (interval + 12 x octave). Every case is arithmetic on U
- * or S; out/in/shf visit each note once per period for any N 1..15.
+ * semitone offset (interval + 12 x octave; int16_t since S106 P9 F2).
+ * Every case is arithmetic on U or S; out/in/shf visit each note once per
+ * period for any N 1..ARP_MAX_NOTES.
  */
-static int8_t gen_arpOffset(gen_arp_seq_t *q, uint8_t p, uint8_t origin)
+static int16_t gen_arpOffset(gen_arp_seq_t *q, uint8_t p, uint8_t origin)
 {
     const uint8_t n = q->n;
     uint8_t j;
@@ -244,22 +314,38 @@ static int8_t gen_arpOffset(gen_arp_seq_t *q, uint8_t p, uint8_t origin)
 }
 
 /*
- * The velocity of note k of a w-note window (P8 Q24; plan §3.4).
- * Inputs: pattern, the input velocity v, k, w, the window's seed. Output:
- * 1..127. H = v, L = v / 2. A one-note window plays v for every pattern
- * but rnd, so plain-step arps keep the played velocities.
+ * The velocity of the arp's k-th retrigger (P8 Q24; plan §3.4; S106 P9 F1).
+ *
+ * What: H = v, L = v / 2 (at least 1); with r = k mod ARP_VEL_RAMP:
+ *   ---  v;
+ *   h-l l-h hll hhl lhl hl3 tre cin: the mask bit at k mod its length;
+ *   rup  25 % -> 100 % over r (25 + 75 r / 7);  rdn  the reverse;
+ *   pk   25 % -> 100 % at r = 4 -> back down (25 43 62 81 100 82 63 44);
+ *   zig / zag: even k plays v, odd k the rup / rdn value at r;
+ *   rha  k = 0 is H, then H or L by the seeded draw at k;
+ *   rnd  50..100 % by the seeded draw at k.
+ * Why (S106 P9 F1): k is the retrigger count, not the note's place in a
+ * window or a period. P8 scaled every pattern over its window and played v
+ * for a one-note window, so a plain step, or a live arp with one interval
+ * (N = 1), never changed velocity, and small N cycled the masks inside the
+ * period. Now every pattern acts on every retrigger, scaled from the input
+ * velocity v as its maximum (it never exceeds v).
+ * Inputs: pattern 0..15, v (the input step's or the held key's), k (the
+ * Pattern arp: the note's order in the loop walk; the live arp: notes since
+ * the hold began), the seed (rnd, rha). Output: 1..127. No state.
  */
-static uint8_t gen_arpVelocity(uint8_t pat, uint8_t v, uint8_t k, uint8_t w,
+static uint8_t gen_arpVelocity(uint8_t pat, uint8_t v, uint8_t k,
                                uint32_t vseed)
 {
     const uint8_t lo = (uint8_t)((v / 2u) ? (v / 2u) : 1u);
-    const uint8_t span = (uint8_t)((w > 1u) ? (w - 1u) : 1u);
+    const uint8_t r = (uint8_t)(k % ARP_VEL_RAMP);
+    const uint8_t mid = (uint8_t)(ARP_VEL_RAMP / 2u);
     uint16_t pct = 100u;
     uint16_t out;
 
     if (pat == ARP_VEL_RND) {
         pct = (uint16_t)(50u + gen_rand8(vseed ^ ARP_SALT_VEL, k) % 51u);
-    } else if (pat == ARP_VEL_PLAYED || w <= 1u) {
+    } else if (pat == ARP_VEL_PLAYED) {
         pct = 100u;
     } else if (pat <= ARP_VEL_MASK_LAST) {
         const uint8_t *m = gen_arpVelMask[pat - 1u];
@@ -269,23 +355,64 @@ static uint8_t gen_arpVelocity(uint8_t pat, uint8_t v, uint8_t k, uint8_t w,
         if (k != 0u && (gen_rand8(vseed ^ ARP_SALT_ACC, k) & 1u) == 0u)
             return lo;
     } else if (pat == ARP_VEL_PK) {
-        const uint8_t mid = (uint8_t)((w - 1u) / 2u);
-
-        if (k <= mid)
-            pct = (uint16_t)(mid ? (25u + 75u * k / mid) : 100u);
-        else
-            pct = (uint16_t)(100u - 75u * (k - mid) / (uint8_t)(w - 1u - mid));
+        pct = (uint16_t)((r <= mid) ? 25u + 75u * r / mid
+                                    : 100u - 75u * (r - mid) / mid);
     } else if ((pat == ARP_VEL_ZIG || pat == ARP_VEL_ZAG) && (k & 1u) == 0u) {
         pct = 100u;
     } else if (pat == ARP_VEL_RUP || pat == ARP_VEL_ZIG) {
-        pct = (uint16_t)(25u + 75u * k / span);
+        pct = (uint16_t)(25u + 75u * r / (ARP_VEL_RAMP - 1u));
     } else {                                   /* rdn, zag (odd k) */
-        pct = (uint16_t)(100u - 75u * k / span);
+        pct = (uint16_t)(100u - 75u * r / (ARP_VEL_RAMP - 1u));
     }
     out = (uint16_t)((uint16_t)v * pct / 100u);
     if (out < 1u)
         out = 1u;
     return (uint8_t)((out > 127u) ? 127u : out);
+}
+
+/*
+ * Set up one sequence: U and S from a list of offsets (S106 P9; shared by
+ * the Pattern build and the live arp).
+ *
+ * What: U = the offsets in the given order, repeated in each octave 0 .. oct
+ * above the input (offset + 12 x octave; S106 P9 F2: a negative interval
+ * stays below its own octave's root and moves up with it); S = U sorted low
+ * to high (insertion sort, stable). N = nOfs x (oct + 1), at most
+ * ARP_MAX_NOTES. Also sets dir and seed and empties the shuffle cache.
+ * Why: the Pattern arp (gen_arpBuild(): the set intervals in1 in2 in3) and
+ * the live arp (gen_arpLiveNote(): the lane intervals, or a held chord's
+ * notes) play one sequence rule. S106 P8 built it inline in gen_arpBuild();
+ * P9 moves it here unchanged, so the Pattern arp's laws (GA-1 .. GA-14)
+ * hold the moved text.
+ * Inputs: q (out), ofs[nOfs] (semitones, nOfs 1..ARP_LIVE_KEYS), the oct,
+ * dir field values, the seed. Output: *q ready for gen_arpOffset().
+ * Context: foreground (both callers). Affiliates: gen_arpOffset().
+ */
+static void gen_arpSeqInit(gen_arp_seq_t *q, const int8_t *ofs, uint8_t nOfs,
+                           uint8_t oct, uint8_t dir, uint32_t seed)
+{
+    uint8_t i;
+    uint8_t j;
+
+    q->n = (uint8_t)(nOfs * (uint8_t)(oct + 1u));
+    if (q->n > ARP_MAX_NOTES)
+        q->n = ARP_MAX_NOTES;
+    q->dir = dir;
+    q->seed = seed;
+    q->shfPass = 0xFFu;
+    q->shfOrigin = 0xFFu;
+    q->shfA = 1u;
+    q->shfB = 0u;
+    for (i = 0u; i < q->n; i++)
+        q->up[i] = (int16_t)(ofs[i % nOfs] + 12 * (int16_t)(i / nOfs));
+    memcpy(q->sorted, q->up, (size_t)q->n * sizeof(q->sorted[0]));
+    for (i = 1u; i < q->n; i++) {
+        const int16_t x = q->sorted[i];
+
+        for (j = i; j > 0u && q->sorted[j - 1u] > x; j--)
+            q->sorted[j] = q->sorted[j - 1u];
+        q->sorted[j] = x;
+    }
 }
 
 /*
@@ -317,41 +444,31 @@ static void gen_arpBuild(const gen_build_ctx_t *ctx)
     uint8_t open = 0u;          /* the last window was ended by this input */
     uint8_t carry = 0u;         /* its next position */
     uint8_t origin = 0u;        /* the chain's first input step */
+    uint8_t vk = 0u;            /* S106 P9 F1: the note's order in the loop */
+    uint8_t m6;                 /* S106 P9: the Step Multiple in sixths */
     uint8_t s;
     uint8_t i;
-    uint8_t j;
 
+    /* S106 P9 F3: off and the semitones through the engine's decode
+     * (GEN_FIELD_OFF_MID: 63 is off, 64 the root). */
     for (i = ARP_F_IN1; i <= ARP_F_IN3; i++) {
         const uint8_t v = gen_fieldGet(&gen_arpFields[i], ctx->lane);
 
-        if (v != 0u)
-            iv[nIv++] = (int8_t)((int16_t)v - 64);
+        if (!gen_fieldIsOff(&gen_arpFields[i], v))
+            iv[nIv++] = (int8_t)gen_fieldNumber(&gen_arpFields[i], v);
     }
     if (nIv == 0u || len == 0u)
         return;
     oct = gen_fieldGet(&gen_arpFields[ARP_F_OCT], ctx->lane);
     velPat = gen_fieldGet(&gen_arpFields[ARP_F_VEL], ctx->lane);
+    m6 = gen_arpMul6[(ctx->aux < ARP_MUL_COUNT) ? ctx->aux : 0u];
     nlnPct = gen_arpNlnPct[gen_fieldGet(&gen_arpFields[ARP_F_NLN], ctx->lane)];
 
-    /* U (octaves low -> high, intervals as entered) and S (U sorted). */
-    q.n = (uint8_t)(nIv * gen_arpOctCount[oct]);
-    q.dir = gen_fieldGet(&gen_arpFields[ARP_F_DIR], ctx->lane);
-    q.seed = ctx->seed;
-    q.shfPass = 0xFFu;
-    q.shfOrigin = 0xFFu;
-    q.shfA = 1u;
-    q.shfB = 0u;
-    for (i = 0u; i < q.n; i++)
-        q.up[i] = (int8_t)(iv[i % nIv] +
-                           12 * (gen_arpOctLo[oct] + (int8_t)(i / nIv)));
-    memcpy(q.sorted, q.up, q.n);
-    for (i = 1u; i < q.n; i++) {
-        const int8_t x = q.sorted[i];
-
-        for (j = i; j > 0u && q.sorted[j - 1u] > x; j--)
-            q.sorted[j] = q.sorted[j - 1u];
-        q.sorted[j] = x;
-    }
+    /* U (octaves low -> high, intervals as entered) and S (U sorted);
+     * S106 P9: the shared set-up (gen_arpSeqInit()). */
+    gen_arpSeqInit(&q, iv, nIv, oct,
+                   gen_fieldGet(&gen_arpFields[ARP_F_DIR], ctx->lane),
+                   ctx->seed);
 
     /* The inputs, the empty rel steps, and the reset input to start from. */
     memset(act, 0, sizeof(act));
@@ -384,8 +501,8 @@ static void gen_arpBuild(const gen_build_ctx_t *ctx)
             uint8_t t = s;
             uint8_t p0 = 0u;
             uint8_t relLen = 100u;
-            uint32_t vseed;
             uint8_t k;
+            uint16_t pos6;
 
             (void)gen_readInput(ctx->track, ctx->scene, s, &in);
             holds = (uint8_t)SEQ_ROLL_HOLDS(in.rlt);
@@ -416,9 +533,26 @@ static void gen_arpBuild(const gen_build_ctx_t *ctx)
                 (void)gen_readInput(ctx->track, ctx->scene, endRel, &r);
                 relLen = r.len;
             }
-            vseed = ctx->seed ^ ((uint32_t)s << 16);
-            for (k = 0u; k < w; k++) {
-                const uint8_t step = (uint8_t)((s + k) % len);
+            /*
+             * The window's notes (S106 P9, Step Multiple; §10.6).
+             * What: note k sits at pos6 = k x m6 sixths from the input step,
+             * for every pos6 inside the window (6 w sixths): on step
+             * s + pos6 / 6, with pos6 mod 6 as its in-step position (the
+             * condition slot's position bits, so the step event defers it
+             * into the step as micro-timing). The steps between repeats get
+             * no trigger: the window owns them, so they are silent, not the
+             * Pattern. A one-note window (a plain input, w = 1) is one note
+             * whatever the multiple; m6 = 6 is one note per step, as before.
+             * k counts notes, so the legato carry, the sequence position and
+             * the velocity counter vk advance per note, not per step.
+             * Why: a held key records as sus..rel (W6); playing it back at
+             * the same multiple keeps the recording and the live arp alike.
+             */
+            pos6 = 0u;
+            for (k = 0u; pos6 < (uint16_t)(6u * w);
+                 k++, pos6 = (uint16_t)(pos6 + m6)) {
+                const uint8_t off = (uint8_t)(pos6 / 6u);
+                const uint8_t step = (uint8_t)((s + off) % len);
                 int16_t note = (int16_t)in.note +
                                gen_arpOffset(&q, (uint8_t)(p0 + k), origin);
                 uint8_t fill = nlnPct;
@@ -430,19 +564,30 @@ static void gen_arpBuild(const gen_build_ctx_t *ctx)
                 if (!holds) {
                     if (in.len < fill)
                         fill = in.len;         /* one-note window (V5) */
-                } else if (k + 1u == w && endRel != 0xFFu && relLen < fill) {
-                    fill = relLen;             /* the note at the rel (V5) */
+                } else if (off + 1u == w && endRel != 0xFFu && relLen < fill) {
+                    fill = relLen;             /* a note on the rel step (V5) */
                 }
                 ctx->spec[step][0] = (uint8_t)note;
-                ctx->spec[step][1] = gen_arpVelocity(velPat, in.vel, k, w,
-                                                     vseed);
+                /*
+                 * S106 P9 F1 (Q15): the vel pattern runs on vk, the note's
+                 * order in this walk (it starts at the first reset input, so
+                 * the order is the same at every build), not on k within the
+                 * window: consecutive plain-step notes alternate under h-l,
+                 * and a ramp crosses window edges. The seed is the build's
+                 * (rnd, rha repeat per loop).
+                 */
+                ctx->spec[step][1] = gen_arpVelocity(velPat, in.vel, vk++,
+                                                     ctx->seed);
                 ctx->spec[step][2] = fill;
-                ctx->spec[step][3] = (k == 0u) ? in.cond
-                                   : (in.cond ? ARP_COND_LAST : 0u);
+                /* The condition, and (S106 P9) the in-step position in its
+                 * spare bits (GEN_SLOT_COND_POS). */
+                ctx->spec[step][3] = (uint8_t)(
+                    ((k == 0u) ? in.cond : (in.cond ? ARP_COND_LAST : 0u)) |
+                    (uint8_t)(gen_arpPosCode[pos6 % 6u] << GEN_POS_SHIFT));
                 ctx->trig[step >> 3] =
                     (uint8_t)(ctx->trig[step >> 3] | (1u << (step & 7u)));
             }
-            carry = (uint8_t)(p0 + w);
+            carry = (uint8_t)(p0 + k);         /* S106 P9: notes, not steps */
         }
         s = (uint8_t)((s + 1u >= len) ? 0u : s + 1u);
     } while (s != start);
@@ -454,13 +599,135 @@ static void gen_arpBuild(const gen_build_ctx_t *ctx)
  * effective length (windows wrap at Lt); live record writes s-l for
  * overlapping notes (V6); choosing it turns sustain mode on (V9) and ato
  * on (P8 Q12). Slot order: note, velocity, fill (len), condition.
+ * S106 P9 (Step Multiple): the fourth slot carries the condition with the
+ * note's in-step position (GEN_SLOT_COND_POS), and the aux field is the
+ * Step Multiple (gen_arpAux).
  */
 const gen_type_desc_t gen_typeArp = {
     "arp", "Arpegitr", gen_arpFields, ARP_F_COUNT,
     GEN_F_PASS_WHEN_EMPTY | GEN_F_WRAPS | GEN_F_LEGATO_INPUT |
     GEN_F_SUSTAIN_ON | GEN_F_ATO_ON,
     { PAT_SPECIAL_NOTE_BIT, PAT_SPECIAL_VEL_BIT, PAT_SPECIAL_FILL_BIT,
-      PAT_SPECIAL_COND_BIT },
-    gen_arpBuild
+      GEN_SLOT_COND_POS },
+    gen_arpBuild,
+    &gen_arpAux
 };
 
+
+/*
+ * The live arp's note source (S106 P9, S106_P9_REVISIONS.md W2; contract in
+ * GeneratorEngine.h).
+ *
+ * gen_arpTrackIsArp(): 1 when the track's played Scene gives it the arp
+ * type. The live arp follows what plays (the played Scene), as the Pattern
+ * arp does (gen_rebuildTrack()).
+ *
+ * gen_arpLiveNote(): the note the live arp plays at sequence position p.
+ * What:
+ *  - one key held: root = the key; the set lane intervals (in1 in2 in3), as
+ *    the Pattern arp plays one input; all intervals off is pass (G22) and
+ *    returns 0, so the caller plays the key itself;
+ *  - two or more keys (Q2 (b), "chord as notes"): the first ARP_LIVE_KEYS
+ *    keys in press order, sorted low to high; root = the lowest; the notes
+ *    are the keys themselves (offset = key - root, capped at +63, P1 G20's
+ *    "within the field limits"); the lane intervals are not used;
+ *  - then, either way, the oct set, the dir order, the vel pattern and nln
+ *    from the track's effective lanes (Morph and lane automation included,
+ *    gen_effectiveLanes()), with the Pattern arp's own code
+ *    (gen_arpSeqInit(), gen_arpOffset(), gen_arpVelocity()).
+ * mul6 (S106 P9 Step Multiple) is the played Scene's aux value in sixths of
+ * a step; the sequencer spaces the live notes by it (seq_liveArp*).
+ * The vel pattern runs on p, the notes played since the hold began (S106 P9
+ * F1: one velocity step per retrigger; P9 used k = p mod N over a window of
+ * N, flat at N = 1). v is the velocity the caller passes (the newest key's),
+ * the pattern's maximum. The seed is the engine's form (track, Scene,
+ * lanes), so rnd and shf repeat for the same hold; origin is the root.
+ * Why: the live arp plays exactly what the Pattern arp would play for the
+ * same root, so a recorded one-key hold plays back the same (W6).
+ * Inputs: track 0..6, keys[nKeys] (internal notes in press order), v,
+ * p (0..255; it wraps after 256 notes, a phase jump only for periods that
+ * do not divide 256). Output: 1 and *out (note 0..127, velocity 1..127,
+ * fill = the nln percent); 0 when the track is not arp or a single key
+ * passes. Context: foreground (MidiNoteModes.c). Cost: N <= 32 (S106 P9
+ * F2), an insertion sort and one offset; no static state.
+ * Affiliates: MidiNoteModes.c (MNM_ARP: the held keys and the position),
+ * sequencer.c (seq_liveArp*: the mailbox this fills and the clock that
+ * fires it).
+ */
+uint8_t gen_arpTrackIsArp(uint8_t track)
+{
+    if (track >= NUM_TRACKS)
+        return 0u;
+    return (uint8_t)(gen_trackType(seq_getTrackPlayedScene(track), track) ==
+                     &gen_typeArp);
+}
+
+uint8_t gen_arpLiveNote(uint8_t track, const uint8_t *keys, uint8_t nKeys,
+                        uint8_t vel, uint8_t p, gen_arp_live_note_t *out)
+{
+    uint8_t lane[GEN_LANES];
+    int8_t ofs[ARP_LIVE_KEYS];
+    uint8_t chord[ARP_LIVE_KEYS];
+    gen_arp_seq_t q;
+    uint8_t scene;
+    uint8_t n = 0u;
+    uint8_t root;
+    uint8_t i;
+    uint8_t j;
+    uint32_t seed;
+    int16_t note;
+
+    if (!out || !keys || nKeys == 0u || !gen_arpTrackIsArp(track))
+        return 0u;
+    scene = seq_getTrackPlayedScene(track);
+    gen_effectiveLanes(track, scene, lane);
+    if (nKeys == 1u) {
+        root = keys[0];
+        /* S106 P9 F3: the engine's decode, as gen_arpBuild(). */
+        for (i = ARP_F_IN1; i <= ARP_F_IN3; i++) {
+            const uint8_t v = gen_fieldGet(&gen_arpFields[i], lane);
+
+            if (!gen_fieldIsOff(&gen_arpFields[i], v))
+                ofs[n++] = (int8_t)gen_fieldNumber(&gen_arpFields[i], v);
+        }
+        if (n == 0u)
+            return 0u;                         /* pass: play the key (G22) */
+    } else {
+        const uint8_t m = (nKeys > ARP_LIVE_KEYS) ? ARP_LIVE_KEYS : nKeys;
+
+        for (i = 0u; i < m; i++) {
+            const uint8_t x = keys[i];
+
+            for (j = i; j > 0u && chord[j - 1u] > x; j--)
+                chord[j] = chord[j - 1u];
+            chord[j] = x;
+        }
+        root = chord[0];
+        for (i = 0u; i < m; i++) {
+            const int16_t d = (int16_t)chord[i] - (int16_t)root;
+
+            ofs[n++] = (int8_t)((d > ARP_LIVE_SPAN) ? ARP_LIVE_SPAN : d);
+        }
+    }
+    seed = ((uint32_t)track << 24) ^ ((uint32_t)scene << 16) ^
+           ((uint32_t)lane[0] << 8) ^ lane[1] ^ ((uint32_t)lane[2] << 4) ^
+           ((uint32_t)lane[3] << 12) ^ ((uint32_t)lane[4] << 20);
+    gen_arpSeqInit(&q, ofs, n,
+                   gen_fieldGet(&gen_arpFields[ARP_F_OCT], lane),
+                   gen_fieldGet(&gen_arpFields[ARP_F_DIR], lane), seed);
+    note = (int16_t)root + gen_arpOffset(&q, p, root);
+    if (note < 0)
+        note = 0;
+    if (note > 127)
+        note = 127;
+    out->note = (uint8_t)note;
+    out->vel = gen_arpVelocity(gen_fieldGet(&gen_arpFields[ARP_F_VEL], lane),
+                               vel, p, seed ^ ((uint32_t)root << 16));
+    out->fill = gen_arpNlnPct[gen_fieldGet(&gen_arpFields[ARP_F_NLN], lane)];
+    {
+        const uint8_t m = gen_auxGet(scene, track);
+
+        out->mul6 = gen_arpMul6[(m < ARP_MUL_COUNT) ? m : 0u];
+    }
+    return 1u;
+}

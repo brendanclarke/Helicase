@@ -42,6 +42,13 @@
  *             hold-bit set (RC-4). S106 P5 revisions F1: a third break keeps
  *             ownership through a first trigger without SEQ_TRIG_KEY (KH-4).
  * Inputs:     none.  Outputs: a line per failure; exit 1 on any.
+ *               LA-1..LA-7  S106 P9: the live arp's clock (the first note at
+ *                     once with its nln window and a half-step guard; one note
+ *                     per step stopped, exact with a fractional step; nothing
+ *                     from the tick while running, the next note at once on a
+ *                     stop; a step event's fire counts and restarts the clock;
+ *                     the stopped nln window and the tail after End; a muted
+ *                     track neither plays nor advances; Set and PRIMASK).
  * Accessors:  make -C tools/dsp_test seq_rollclass.
  * Affiliates: Core/Sequencer/sequencer.h (the class and flag macros),
  *             Core/Sequencer/sequencer.c (the extracted helpers).
@@ -65,6 +72,30 @@ static uint16_t seq_lenWindow[NUM_TRACKS];
 static uint8_t  seq_perTrackPattern[NUM_TRACKS];
 static volatile uint8_t seq_susHoldMask;
 static volatile uint8_t seq_keyOwnMask;   /* S106 P5 revisions F1 */
+/* S106 P9 (LA laws): the live arp's storage, with sequencer.c's names and
+ * widths (extract.py's --object reads only initialised arrays; the logic
+ * under test - the tick, the fire and the API - is the extracted text), and
+ * the transport and mute bytes the tick reads. */
+static volatile uint8_t  seq_liveArpMask;
+static volatile uint8_t  seq_liveArpNowMask;
+static uint8_t           seq_liveArpTailMask;
+static volatile uint8_t  seq_liveArpNote[NUM_TRACKS];
+static volatile uint8_t  seq_liveArpVel[NUM_TRACKS];
+static volatile uint8_t  seq_liveArpFill[NUM_TRACKS];
+static uint32_t          seq_liveArpRem[NUM_TRACKS];   /* S106 P9: 32-bit */
+static uint8_t           seq_liveArpGuard[NUM_TRACKS];
+static volatile uint8_t  seq_liveArpFired[NUM_TRACKS];
+/* S106 P9 Step Multiple (LA-8 .. LA-12): the repeat, the phase and the
+ * step event's decision; the two helpers are extracted text (prototypes
+ * here, as sequencer.c declares them ahead of their first use). */
+static volatile uint8_t  seq_liveArpMul6[NUM_TRACKS];
+static uint8_t           seq_liveArpPhase[NUM_TRACKS];
+static uint8_t           seq_liveArpTim[NUM_TRACKS];
+static uint32_t seq_liveArpInterval(uint8_t track);
+static void seq_liveArpStepEvent(uint8_t track);
+#include "rc_livearp.h"   /* SEQ_LIVE_ARP_* and seq_liveArpSixthTim[] */
+static uint8_t seq_running;
+static uint8_t seq_mutedTracks;
 /* S106 P4 KH laws: the key hold's dependencies. */
 static uint8_t host_sus[7];
 static instrument_type_t host_engine[6];
@@ -382,6 +413,352 @@ int main(void)
     seq_releaseTrackHolds(7u, 0u);
     if (evn != 0u)
         fail("KH-7", "track 7 was not refused", evn, 0u);
+
+    /*
+     * S106 P9: the live arp's clock (LA-1 .. LA-7; S106_P9_REVISIONS.md W3).
+     * The tick, the fire and the API are the extracted firmware text; a
+     * "fire" is one resetting voice trigger (EV_N) of track 2.
+     */
+    {
+        unsigned tick, fires, lastTick, gapMin, gapMax;
+        uint16_t q8;
+        uint8_t cc;
+        uint8_t i;
+
+        for (t = 0u; t < NUM_TRACKS; t++)
+            seq_effectiveTrackScale[t] = 76u;      /* 1/16: 24 ticks */
+        seq_running = 0u;
+        seq_mutedTracks = 0u;
+        seq_keyOwnMask = 0u;
+        seq_susHoldMask = 0u;
+        for (t = 0u; t < NUM_TRACKS; t++)
+            seq_lenWindow[t] = 0u;
+
+        /* LA-1: Begin fires on the next tick, with the nln window, one
+         * count, and a half-step guard. */
+        evn = 0u;
+        seq_liveArpBegin(2u, 60u, 100u, 50u, 6u);
+        seq_processLiveArpTicks();
+        /* seq_triggerVoiceEx() records drop, note-on and MIDI out: find the
+         * note-on. */
+        fires = 0u;
+        for (i = 0u; i < evn; i++)
+            if (ev[i].kind == EV_N && ev[i].track == 2u && ev[i].a == 60u)
+                fires++;
+        if (fires != 1u)
+            fail("LA-1", "the first note did not fire at once", fires, 1u);
+        if (seq_lenWindow[2] != 12u)
+            fail("LA-1", "the nln window (50 % of 24 ticks)", seq_lenWindow[2], 12u);
+        if (seq_liveArpGuard[2] != 12u)
+            fail("LA-1", "the guard (half a step)", seq_liveArpGuard[2], 12u);
+        if (seq_liveArpTakeFired(2u) != 1u || seq_liveArpTakeFired(2u) != 0u)
+            fail("LA-1", "the fired count is one, then taken", 0u, 1u);
+
+        /* LA-2: stopped, one note every 24 ticks (integer step). */
+        fires = 0u; lastTick = 0u; gapMin = 0xFFFFu; gapMax = 0u;
+        for (tick = 1u; tick <= 240u; tick++) {
+            evn = 0u;
+            seq_processLiveArpTicks();
+            for (i = 0u; i < evn; i++)
+                if (ev[i].kind == EV_N) {
+                    unsigned gap = tick - lastTick;
+
+                    if (gap < gapMin) gapMin = gap;
+                    if (gap > gapMax) gapMax = gap;
+                    lastTick = tick;
+                    fires++;
+                }
+        }
+        if (fires != 10u || gapMin != 24u || gapMax != 24u)
+            fail("LA-2", "ten notes 24 ticks apart", fires, 10u);
+
+        /* LA-2b: a fractional step stays exact: over 3,000 ticks the count is
+         * 3000 x 256 / step (within one), every gap floor or ceil. */
+        q8 = 0u;
+        for (cc = 0u; cc < 128u; cc++) {
+            q8 = stepScale_ticksQ8(cc);
+            if ((q8 & 0xFFu) != 0u)
+                break;
+        }
+        if ((q8 & 0xFFu) == 0u) {
+            fail("LA-2b", "no fractional scale in the table", 0u, 1u);
+        } else {
+            const unsigned want = (unsigned)((3000ul * 256ul) / q8);
+
+            seq_effectiveTrackScale[2] = cc;
+            seq_liveArpBegin(2u, 60u, 100u, 100u, 6u);
+            seq_processLiveArpTicks();             /* the first note */
+            fires = 0u; lastTick = 0u; gapMin = 0xFFFFu; gapMax = 0u;
+            for (tick = 1u; tick <= 3000u; tick++) {
+                evn = 0u;
+                seq_processLiveArpTicks();
+                for (i = 0u; i < evn; i++)
+                    if (ev[i].kind == EV_N) {
+                        unsigned gap = tick - lastTick;
+
+                        if (gap < gapMin) gapMin = gap;
+                        if (gap > gapMax) gapMax = gap;
+                        lastTick = tick;
+                        fires++;
+                    }
+            }
+            if (fires + 1u < want || fires > want + 1u)
+                fail("LA-2b", "the fractional step drifts", fires, want);
+            if (gapMin != (unsigned)(q8 >> 8) ||
+                gapMax != (unsigned)((q8 >> 8) + 1u))
+                fail("LA-2b", "gaps are not floor/ceil of the step", gapMin,
+                     (unsigned)(q8 >> 8));
+            seq_effectiveTrackScale[2] = 76u;
+        }
+
+        /* LA-3: running, the tick plays nothing after the first note; a stop
+         * then plays the next note on the next tick (a whole step passed). */
+        seq_liveArpBegin(2u, 62u, 100u, 100u, 6u);
+        seq_running = 1u;
+        evn = 0u;
+        seq_processLiveArpTicks();                 /* the first note */
+        fires = 0u;
+        for (tick = 0u; tick < 100u; tick++) {
+            evn = 0u;
+            seq_processLiveArpTicks();
+            fires += (evn != 0u);
+        }
+        if (fires != 0u)
+            fail("LA-3", "running: the tick fired", fires, 0u);
+        if (seq_liveArpRem[2] != 0u)
+            fail("LA-3", "running: the step is not due", seq_liveArpRem[2], 0u);
+        seq_running = 0u;
+        evn = 0u;
+        seq_processLiveArpTicks();
+        fires = 0u;
+        for (i = 0u; i < evn; i++)
+            fires += (ev[i].kind == EV_N);
+        if (fires != 1u)
+            fail("LA-3", "stop: the next note did not play at once", fires, 1u);
+
+        /* LA-4: running, a step event's fire (seq_firePlainStep()) counts
+         * and restarts the stopped clock one step out. */
+        (void)seq_liveArpTakeFired(2u);
+        seq_running = 1u;
+        sp.note = 64u; sp.velocity = 90u; sp.roll = 0u; sp.fill = 100u;
+        seq_liveArpRem[2] = 0u;
+        evn = 0u;
+        seq_firePlainStep(2u, &sp, 90u, 64u);
+        if (seq_liveArpTakeFired(2u) != 1u || seq_liveArpRem[2] != 6144u)
+            fail("LA-4", "a step fire did not count / reset", seq_liveArpRem[2],
+                 6144u);
+        /* S106 P9 Step Multiple: the restart is one repeat (1d: 1.5 steps). */
+        seq_liveArpMul6[2] = 9u;
+        seq_firePlainStep(2u, &sp, 90u, 64u);
+        if (seq_liveArpRem[2] != 9216u)
+            fail("LA-4", "the restart is not one repeat (1d)", seq_liveArpRem[2],
+                 9216u);
+        seq_liveArpMul6[2] = 6u;
+        (void)seq_liveArpTakeFired(2u);
+        seq_running = 0u;
+
+        /* LA-5: stopped, the nln window counts in the tick, and its end
+         * releases the gate; End keeps the last window counting (tail). */
+        seq_liveArpBegin(2u, 60u, 100u, 50u, 6u);
+        seq_processLiveArpTicks();                 /* fires; window 12 */
+        seq_liveArpEnd(2u);
+        if ((seq_liveArpTailMask & 0x04u) == 0u)
+            fail("LA-5", "End did not keep the tail", seq_liveArpTailMask, 4u);
+        fires = 0u;
+        for (tick = 0u; tick < 12u; tick++) {
+            evn = 0u;
+            seq_processLiveArpTicks();
+            for (i = 0u; i < evn; i++)
+                if (ev[i].kind == EV_G && ev[i].track == 2u)
+                    fires++;
+                else if (ev[i].kind == EV_N)
+                    fail("LA-5", "a note after End", ev[i].kind, 0u);
+        }
+        if (fires != 1u)
+            fail("LA-5", "the tail's window end released once", fires, 1u);
+        evn = 0u;
+        seq_processLiveArpTicks();
+        if (seq_liveArpTailMask != 0u)
+            fail("LA-5", "the tail bit stayed", seq_liveArpTailMask, 0u);
+
+        /* LA-6: a muted track plays nothing and does not advance. */
+        seq_mutedTracks = 0x04u;
+        (void)seq_liveArpTakeFired(2u);
+        seq_liveArpBegin(2u, 60u, 100u, 100u, 6u);
+        evn = 0u;
+        for (tick = 0u; tick < 60u; tick++)
+            seq_processLiveArpTicks();
+        if (evn != 0u || seq_liveArpTakeFired(2u) != 0u)
+            fail("LA-6", "a muted arp fired or counted", evn, 0u);
+        seq_mutedTracks = 0u;
+        seq_liveArpEnd(2u);
+
+        /* LA-7: Set replaces the mailbox; PRIMASK is restored. */
+        seq_liveArpBegin(3u, 60u, 100u, 100u, 6u);
+        seq_liveArpSet(3u, 71u, 80u, 40u, 6u);
+        if (seq_liveArpNote[3] != 71u || seq_liveArpVel[3] != 80u ||
+            seq_liveArpFill[3] != 40u || host_primask != 0u)
+            fail("LA-7", "Set / PRIMASK", seq_liveArpNote[3], 71u);
+        seq_liveArpEnd(3u);
+    }
+
+    /*
+     * S106 P9 Step Multiple (LA-8 .. LA-12; S106_P9_REVISIONS.md §10.4,
+     * §10.5). seq_liveArpStepEvent() is the step event's decision (the
+     * extracted text); seq_liveArpTim[] is what every reader of the step
+     * then sees: SEQ_LIVE_ARP_NO_NOTE, or the note's micro-timing.
+     * The track runs at 1/16 (24 ticks, Q8.8 6144); the guard after the
+     * first note is 12 ticks.
+     */
+    {
+        static const struct {
+            uint8_t mul6;
+            uint8_t want[8];       /* 0xFF = no note */
+        } la8[] = {
+            /* 1: every step on the grid (P9's behaviour) */
+            { 6u,  { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u } },
+            /* 1d (1.5): half, none, on, half, none, on ... */
+            { 9u,  { 50u, 0xFFu, 0u, 50u, 0xFFu, 0u, 50u, 0xFFu } },
+            /* 2t (1 1/3): third, two thirds, none, on ... */
+            { 8u,  { 34u, 67u, 0xFFu, 0u, 34u, 67u, 0xFFu, 0u } },
+            /* 2: none, on ... (the anchor is M - 1 steps before the note) */
+            { 12u, { 0xFFu, 0u, 0xFFu, 0u, 0xFFu, 0u, 0xFFu, 0u } },
+            /* 4t (2 2/3): notes at 1 2/3, 4 1/3, 7 steps from the anchor */
+            { 16u, { 0xFFu, 67u, 0xFFu, 0xFFu, 34u, 0xFFu, 0xFFu, 0u } },
+            /* 3: none, none, on ... */
+            { 18u, { 0xFFu, 0xFFu, 0u, 0xFFu, 0xFFu, 0u, 0xFFu, 0xFFu } },
+            /* 3d (4.5): none x3, half, none x4 */
+            { 27u, { 0xFFu, 0xFFu, 0xFFu, 50u, 0xFFu, 0xFFu, 0xFFu, 0xFFu } }
+        };
+        unsigned tick;
+        uint8_t m;
+        uint8_t i;
+
+        for (t = 0u; t < NUM_TRACKS; t++)
+            seq_effectiveTrackScale[t] = 76u;
+        seq_mutedTracks = 0u;
+
+        /* LA-8: running, the decision per step event for every multiple:
+         * nothing inside the guard; then from the anchor (the first step
+         * after the guard) a repeat every M steps, placed by its sixth.
+         * No step ever holds two notes (one decision per step). */
+        seq_running = 1u;
+        for (m = 0u; m < (uint8_t)(sizeof(la8) / sizeof(la8[0])); m++) {
+            seq_liveArpBegin(2u, 60u, 100u, 100u, la8[m].mul6);
+            seq_processLiveArpTicks();             /* the first note */
+            seq_liveArpStepEvent(2u);
+            if (seq_liveArpTim[2] != SEQ_LIVE_ARP_NO_NOTE)
+                fail("LA-8", "a note inside the guard", la8[m].mul6,
+                     seq_liveArpTim[2]);
+            for (tick = 0u; tick < 12u; tick++)
+                seq_processLiveArpTicks();         /* the guard runs out */
+            for (i = 0u; i < 8u; i++) {
+                seq_liveArpStepEvent(2u);
+                if (seq_liveArpTim[2] != la8[m].want[i])
+                    fail("LA-8", "the step decision (mul6, step)",
+                         (unsigned)la8[m].mul6 * 100u + i, seq_liveArpTim[2]);
+            }
+            seq_liveArpEnd(2u);
+        }
+
+        /* LA-9: the decision is made once per step event: reading the
+         * mailbox state again (no step event) does not move it. */
+        seq_liveArpBegin(2u, 60u, 100u, 100u, 9u);
+        seq_processLiveArpTicks();
+        for (tick = 0u; tick < 12u; tick++)
+            seq_processLiveArpTicks();
+        seq_liveArpStepEvent(2u);                  /* 50 */
+        if (seq_liveArpTim[2] != 50u || seq_liveArpTim[2] != 50u ||
+            seq_liveArpPhase[2] != 6u)
+            fail("LA-9", "the decision changed without a step event",
+                 seq_liveArpTim[2], seq_liveArpPhase[2]);
+        seq_liveArpEnd(2u);
+
+        /* LA-10: stopped, the clock waits one repeat: 3d at 1/16 is 108
+         * ticks between notes; 2t is 32. */
+        seq_running = 0u;
+        for (m = 0u; m < 2u; m++) {
+            const uint8_t mul6 = m ? 8u : 27u;
+            const unsigned gap = m ? 32u : 108u;
+            unsigned fires = 0u, last = 0u, gmin = 0xFFFFu, gmax = 0u;
+
+            seq_liveArpBegin(2u, 60u, 100u, 100u, mul6);
+            seq_processLiveArpTicks();             /* the first note */
+            for (tick = 1u; tick <= 4u * gap; tick++) {
+                evn = 0u;
+                seq_processLiveArpTicks();
+                for (i = 0u; i < evn; i++)
+                    if (ev[i].kind == EV_N) {
+                        const unsigned g = tick - last;
+
+                        if (g < gmin) gmin = g;
+                        if (g > gmax) gmax = g;
+                        last = tick;
+                        fires++;
+                    }
+            }
+            if (fires != 4u || gmin != gap || gmax != gap)
+                fail("LA-10", "stopped: one note per repeat (mul6, fires)",
+                     (unsigned)mul6 * 100u + fires, gap);
+            seq_liveArpEnd(2u);
+        }
+
+        /* LA-11 (Q24): a transport start continues the stopped rhythm: the
+         * first running note falls at the stopped clock's time left, rounded
+         * up to the next sixth of a step, and the next one a repeat later. */
+        seq_running = 0u;
+        seq_liveArpBegin(2u, 60u, 100u, 100u, 27u);
+        seq_processLiveArpTicks();                 /* note; 108 ticks to go */
+        for (tick = 0u; tick < 44u; tick++)
+            seq_processLiveArpTicks();             /* 64 ticks to go */
+        {
+            const uint32_t rem = seq_liveArpRem[2];
+            int first = -1, second = -1;
+            unsigned at6 = 0u, next6 = 0u;
+            uint8_t k;
+
+            seq_running = 1u;
+            for (i = 0u; i < 12u && second < 0; i++) {
+                seq_liveArpStepEvent(2u);
+                if (seq_liveArpTim[2] == SEQ_LIVE_ARP_NO_NOTE)
+                    continue;
+                for (k = 0u; k < 6u; k++)
+                    if (seq_liveArpSixthTim[k] == seq_liveArpTim[2])
+                        break;
+                if (first < 0) {
+                    first = i;
+                    at6 = (unsigned)i * 6u + k;
+                } else {
+                    second = i;
+                    next6 = (unsigned)i * 6u + k;
+                }
+            }
+            if (first < 0 || (uint32_t)at6 * 1024u < rem ||
+                (uint32_t)at6 * 1024u >= rem + 1024u)
+                fail("LA-11", "the first running note is not where the clock "
+                     "was due", at6, (unsigned)(rem / 1024u));
+            if (second < 0 || next6 - at6 != 27u)
+                fail("LA-11", "the next note is not one repeat later",
+                     next6 - at6, 27u);
+        }
+        seq_liveArpEnd(2u);
+
+        /* LA-12: a multiple shortened during the hold applies from the next
+         * step: 3 -> 1 clamps the waiting phase, so the next step plays. */
+        seq_running = 1u;
+        seq_liveArpBegin(2u, 60u, 100u, 100u, 18u);
+        seq_processLiveArpTicks();
+        for (tick = 0u; tick < 12u; tick++)
+            seq_processLiveArpTicks();
+        seq_liveArpStepEvent(2u);                  /* anchor: none, 6 left */
+        seq_liveArpSet(2u, 60u, 100u, 100u, 6u);
+        seq_liveArpStepEvent(2u);
+        if (seq_liveArpTim[2] != 0u)
+            fail("LA-12", "a shortened multiple did not apply at the next step",
+                 seq_liveArpTim[2], 0u);
+        seq_liveArpEnd(2u);
+        seq_running = 0u;
+    }
 
     printf("seq_rollclass failures: %u\n", failures);
     return failures ? 1 : 0;

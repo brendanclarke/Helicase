@@ -69,6 +69,11 @@ Important completion rules:
 - `afatfs_flush()` returns `true` only after dirty cache entries and pending
   writes have drained. Product save completion should not report success before
   the final flush boundary.
+- `afatfs_isFlushed()` (S101 B1) is a read-only query: returns `true` when
+  no cache sector is dirty and no write is in flight. It does not start a
+  flush. Used by `filesystem_drainPollEligible()` to gate the 1 ms SD poll
+  burst — the burst runs only while a write is in progress, saving ~6–8 k
+  cycles/block when idle.
 - `afatfs_fread()` returning `0` is not EOF by itself. It may mean the sector
   buffer is not ready. EOF is `n == 0 && afatfs_feof(file)`.
 - A callback receiving `NULL` does not prove that a singleton name is absent.

@@ -261,6 +261,39 @@ Session 099 (Advanced instrument types, chopped PWM, AutoSave trace fix;
   Diagnostic priority rule §0 established (binding, permanent; see
   `DEV_MODES.md`).
 
+Session 103 (Katran instrument, Colloid mono route, release hold;
+`103_SESSION_HANDOFF_LOG.md`):
+
+- **P1–P5:** Katran instrument type added (`kat`, `.kat`,
+  `/Instrument/Katran/`). `INSTRUMENT_TYPE_KAT` 9, the 10th instrument type,
+  Basic class. The `#types` header gains `kat` as the 10th token.
+  `SD_CARD/Instrument/Katran/init.kat` ships with the card image.
+
+Session 101 (CPU/flash reductions, Spc spatializer;
+`101_SESSION_HANDOFF_LOG.md`):
+
+- **F1 `FS_OS=1`:** AsyncFATFS oversampling default changed from 0 to 1.
+  `FS_OS=1` doubles the number of SD bytes pumped per `afatfs_poll()` call,
+  halving directory-scan wall time. Flash saving: −36,896 B (the
+  oversampling-0 specializations are compiled out). The `FS_OS` define in the
+  build controls this; there is no runtime switch.
+- **F3 stock tables merged:** `sawTable`, `recTable`, `alkTriTable` merged
+  into `stockTableRows[31][1024]`; row-pointer macros select each. Saw and
+  rec level 0 lifted from 0 to 1 (bit-exact zero suppressed). Flash
+  −4,096 B.
+- **F4 transients to card:** built-in 26,460 B click-loop array removed
+  from firmware flash. Transient samples now live on the SD card at
+  `SD_CARD/samples/LXR*.wav`. `TRANSIENT_USER_FIRST` changed from 1 to 2
+  (index 0 = `{2}` silence, index 1 = `Snp`, index 2+ = card samples).
+- **B1 SD poll burst:** `filesystem_drainPollEligible()` gates the 1 ms
+  AutoSave drain poll burst: the burst runs only while `afatfs_isFlushed()`
+  is false (a write is in progress). Saves ~6–8 k cycles/block when
+  idle. `afatfs_isFlushed()` is a new read-only query on the AsyncFATFS
+  cache (see `ASYNCFATFS_REFERENCE.md`).
+- **P3 Spc:** `voiceSpace.c/.h` added (Spc voice chain spatializer). No
+  filesystem changes; voice chain `chn` value 2 stored in instrument files
+  as before.
+
 AutoSave's hidden-record format, dirty ownership, and background writer are
 authoritative only in `AUTOSAVE.md`. Development flags and diagnostic files are
 authoritative only in `DEV_MODES.md`; this document names those facilities only
@@ -1732,6 +1765,13 @@ Current `scene_settings_t` fields:
 - `effect_morph_amount` (0..255, Session 072)
 - `bus_comp[SCENE_BUS_COMP_FIELD_COUNT]` (mode, amount, time, sidechain;
   Session 074)
+- `scene_gen_settings_t gen` (Session 106): generator type/ato per track (7 B),
+  Normal lanes (35 B), Morph lanes (35 B) = 77 B (`SCENE_GEN_BYTES`).
+  Written through `scene_setGenByte()`. `sceneset.scg` keys: `gen_type`
+  (7 × type byte), `gen_lane` (35 × lane byte), `gen_lane_morph`
+  (35 × Morph lane byte). Missing keys load zero (off, no migration).
+  AutoSave cells 76–77 (two 64-byte cells covering bytes 0–76); the
+  stage cache grew from 2,048 to 2,122 B for the addition (AutoSave v4).
 
 Scene file work stores scene-level metadata and settings in `sceneset.scg`.
 These do not belong in `kitset.kcg` or instrument files.
@@ -2013,6 +2053,13 @@ instrument type, Advanced class. Engine map routes `alx` to the Alkaline
 engine. The card image carries `SD_CARD/Instrument/AlkAdv/init.alx` (35
 rows). `tools/init/make_init_alk.py` generates `init.alx`. See
 `ALKALINE_MODULE_REFERENCE.md`.
+
+**Katran (S103).** Token `kat`, extension `.kat`, folder
+`/Instrument/Katran/` (six characters). `INSTRUMENT_TYPE_KAT` 9, the 10th
+instrument type, Basic class. The card image carries
+`SD_CARD/Instrument/Katran/init.kat`. `format`, `version=1`, `type=kat`.
+The `#types` header gains `kat` as the 10th token. Katran is a dual
+feedback-core drone/noise synth; see `KATRAN_MODULE_REFERENCE.md`.
 
 **The type registry is the schema authority.** `storage_instrumentTypeToText()`
 reads the registry row's token, and the `.hcnames` header walks the type

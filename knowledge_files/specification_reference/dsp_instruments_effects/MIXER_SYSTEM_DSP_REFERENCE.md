@@ -5,7 +5,13 @@ gain, pan and routing, the FX bus and the Effect handoff, the Effect return,
 the master bus compressor, and the path to the two DACs. It covers the
 arithmetic, the number formats, what each stage costs, and how to change it.
 
-- **Current as of:** Session 095 P4 (2026-11-20). S095 P4 T4 retuned the
+- **Current as of:** Session 101 (2026-11-30). S101 changes: A1
+  `modNode_controlBlock()` replaces the three mixer calls for slot control
+  (full control every other block, dirty re-apply in between); E1
+  `mixer_addFxReturnToOutput()` uses per-block constants; Q-C9
+  `MIXER_PROBE_MAX`; S1 probe maxima (logging builds). P3 LTO effects:
+  SRR decimator 10 → 11 instructions, transient read 14 → 15, mono send
+  40 → 41 from engine inlining changes. S095 P4 T4 retuned the
   master bus compressor (§4): deeper threshold curve (C1), filter drive
   floor 1.0 (C2), half makeup on voice distortion (C3), live GR readout
   (C5). S088 added block-rate fader smoothing in `mixer_faderGains()` (§3),
@@ -74,7 +80,7 @@ Policy).
 
 - **Saturation points:** each voice's int16 stages saturate or truncate in
   the engine; every add into an output or bus buffer is
-  `bufferTool_satAdd32()` (64-bit sum clamped to int32); the Effect return is
+  `__QADD()` (ARM saturating add, S094 P2 §22); the Effect return is
   clamped to ±255 (full scale × 255) before conversion
   (`mixer_floatToMx()`); `pack_half()` clamps each sample to signed 24 bit
   (`sampleMix_toS24()`).
@@ -91,9 +97,13 @@ Policy).
 
 ### 3.1 Per-block setup
 
-- Instrument control-rate work runs first (LFOs, filter coefficients, async
-  updates), then `effects_service()` resolves the Effect's parameters
-  (`EFFECTS_MODULES_DSP_REFERENCE.md` §1).
+- Instrument control-rate work runs first, then `effects_service()` resolves
+  the Effect's parameters (`EFFECTS_MODULES_DSP_REFERENCE.md` §1).
+  **Since S101 A1:** the three per-slot calls (`modNode_resetTargets`,
+  `modNode_reassignVeloMod`, `instrumentManager_dispatchRuntimeLfos`) are
+  replaced by `modNode_controlBlock()`, which runs the full control every
+  other block with dirty re-apply in between. Device: control section
+  7.0 k → 3.78 k cycles.
 - **Routing snapshot:** `effectiveRouting[slot] =
   mixer_checkOutJackAvailable(mixer_audioRouting[slot])`, once per block.
   Jack detect pins (PD6/PD7 for OUT1 L/R, PB4/PB6 for OUT2 L/R) are sampled
@@ -124,9 +134,10 @@ Policy).
    rate 1.0 every sample passes (the loop still runs: the constant-CPU rule
    and audit item 11). **Since S089 P0:** the call is gated on
    `instrumentManager_slotUsesSrr(slot)`, which returns 1 for Drum/Snare/
-   Cymbal/HiHat under their default chain and 0 otherwise. A chain without
-   SRR (e.g. a future chain type) skips the S&H and may spend its 10
-   instructions/sample in its own stages. The predicate depends only on the
+   Cymbal/HiHat under their default chain and 0 otherwise; since S101 it
+   also returns 0 for drum-family slots under the Spc chain (they have a
+   right block). A chain without SRR skips the S&H and may spend its 11
+   instructions/sample (was 10; +1 from S101 P3 LTO) in its own stages. The predicate depends only on the
    instrument type and chain selector, never on the `srt` value or voice
    activity. An unknown/empty slot outputs silence (no DC from a stale held
    sample). The `srt` value is still written to `mixer_decimation_rate[]`
@@ -183,8 +194,7 @@ Policy).
 
 ```
 g   = lastGain + i · (1/31) · (gain − lastGain)       // click-free ramp
-s16 = (int16)(data[i] · g)                            // truncation
-sm  = s16 << 8                                        // sample_mx_t
+sm  = (sample_mx_t)(data[i] · g · 256)                // S088 P1: fused, no int16 step
 stereo route: out_L += (sample_mx_t)(sm · panL);  out_R += (sample_mx_t)(sm · panR)
 single route: out_X += sm                              // no pan
 ```
@@ -226,8 +236,11 @@ When the Effect is active:
 5. `mixer_addFxReturnToOutput()` ramps both gains per sample from the
    previous block's (`mixer_fx_return_last_gain[2]`) and adds into the
    Effect's own route (resolved by the same jack rules). A single-output
-   route receives a stereo return as `0.5 · (L·gL + R·gR)`. Each value goes
-   through `mixer_floatToMx()`: clamp to ±255, × 8,388,352, saturating add.
+   route receives a stereo return as `0.5 · (L·gL + R·gR)`. Since S101 E1
+   the return uses per-block constants (`mixer_floatToMxScaled()`); each
+   value goes through `mixer_floatToMx()`: clamp to ±255, × 8,388,352,
+   saturating add. The per-block constant path has at most 1 int16 LSB
+   difference from the original per-sample computation.
 6. **While the Effect is `off`** (S074, closing S072 debt 8): an `else` of
    `if (fx_active)` sets `mixer_fx_return_last_gain[0..1] = 0` every block,
    two stores. The next type's return therefore fades in from 0 over its

@@ -3,10 +3,13 @@
 ## Authority and status
 
 This is the authoritative live-memory, allocator, PAT4 interchange, Pattern
-Stack Service, and Pattern AutoSave reference, **current as of the Session 084
-close** (2026-10-26, `dev-ph7-voice_expansion`: the roll engine, the live
-overlay engine, external clock interpolation and roll recording, summarised
-below). The S081 live-record and S082 Scene 17 material is unchanged except
+Stack Service, and Pattern AutoSave reference, **current as of the Session 106
+close** (2026-11-30, `dev-ph7-alkaline`). Session 106 added §6.8: the routed
+read (`seq_stepRead()`), sustain/legato/release step specials, the live arp
+clock, step multiple, and `pat_markSceneDirty()` → `gen_patternChanged()`
+notification. The S084 roll engine, the live
+overlay engine, external clock interpolation and roll recording are summarised
+below. The S081 live-record and S082 Scene 17 material is unchanged except
 where S084 notes it. Session 073 changed
 nothing. Session 074 changed no Pattern storage or allocator code; it added a
 second reader of step automation (the Effect-page underline search reads every
@@ -1816,6 +1819,48 @@ FX-sequence part of live erase fans out (§6.7.7).
   a stale step from an earlier take (harmless with first-change 1); a
   Pattern Load during recording loses a change made while the replacement
   is pending.
+
+### 6.8 Pattern generators and the routed read (S106)
+
+The Pattern Generator engine (`GeneratorEngine.c/.h`, specification in
+`pattern_generators/PATTERN_GENERATORS.md`) transforms a track's Pattern
+into a RAM output that the sequencer plays in place of the Pattern.
+
+**Routed read (`seq_stepRead()`):** the single decision point for every
+step the sequencer fires. Priority: (1) live arp armed → mailbox note
+with step-multiple timing; (2) generator active and not passing through →
+`gen_readStep()` returns the generated trigger and specials from the
+store; (3) otherwise → Pattern (`pat_readStepSpecials()` /
+`pat_isStepActive()`). The trigger test and all roll-sensitive specials
+reads are routed together (V1): an input step's sus/rel never acts on
+the generator's output notes.
+
+**Sustain specials (S106 P4/P5):** roll values 10 sus, 11 leg, 12 s-l,
+13 rel. Class macros `SEQ_ROLL_IS_RATE()`, `SEQ_ROLL_IS_HOLDS()`,
+`SEQ_ROLL_IS_LEGATO()`, `SEQ_ROLL_IS_REL()`. Sustain holds the note
+gate open; legato continues the arp's sequence position; release (on an
+empty step) closes a sustain window. Trigger flags `SEQ_TRIG_HOLD`
+(0x40) and `SEQ_TRIG_LEGATO` (0x80) in the layers byte; condition
+trigger flags `COL_TRIG_FIRST` (0x01) and `COL_TRIG_LEGATO` (0x02).
+`seq_susHoldMask` (volatile uint8_t) tracks held notes for stop/mute
+release.
+
+**Live arp clock (S106 P9):** `seq_processLiveArpTicks()` runs in the
+500 Hz foreground pass. When a track's live arp is armed
+(`seq_liveArpMask`), the clock places arp notes at step boundaries
+(running) or at BPM-derived intervals (stopped). Step Multiple:
+`seq_liveArpStepEvent()` decides which repeats fall in each step and
+writes their micro-timing into `seq_liveArpTim[]`.
+
+**Step multiple (S106 P9):** the arp's aux field. A note's
+`GEN_SLOT_COND_POS` byte packs condition (bits 0–5) and position code
+(bits 6–7); `gen_posTiming[]` = {0, 34, 50, 67}% converts to the step
+event's micro-timing deferral.
+
+**Pattern change notification:** `pat_markSceneDirty()` (called from
+the Pattern Stack Service, live record, live erase) calls
+`gen_patternChanged(scene)`, which sets a bit in `gen_patSceneDirty`;
+`gen_service()` resolves it at the next 500 Hz pass.
 
 ## 7. PAT4 wire format
 

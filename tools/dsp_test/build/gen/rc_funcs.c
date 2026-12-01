@@ -165,6 +165,25 @@ static void seq_firePlainStep(uint8_t track, const pat_step_specials_t *sp,
     } else {
         seq_lenStart(track, sp->fill);   /* S096 P3 */
     }
+    /*
+     * A live arp note fired at a step event (S106 P9, W3).
+     * What: while the track's live arp is armed, the step's trigger came from
+     * the mailbox (seq_stepRead()), so this fire - on time or deferred by
+     * shuffle/micro-timing - counts one arp note for the foreground, which
+     * then advances its position and refills the mailbox; and the stopped
+     * clock restarts one step from here, so a transport stop continues the
+     * rhythm from the last note. Why here: the one plain path both the
+     * on-time step and the deferred fire use, so a deferred note is counted
+     * when it sounds, after its deferred re-read, never before (counting at
+     * the step event would let the foreground refill the mailbox under a
+     * pending deferral). Cost: one mask test per plain fire.
+     */
+    if ((seq_liveArpMask >> track) & 1u) {
+        if (seq_liveArpFired[track] < 0xFFu)
+            seq_liveArpFired[track]++;
+        /* S106 P9 Step Multiple: one repeat (M steps) from this fire. */
+        seq_liveArpRem[track] = seq_liveArpInterval(track);
+    }
 }
 
 static void seq_fireStepTrigger(uint8_t track, const pat_step_specials_t *sp)
@@ -220,4 +239,187 @@ void seq_releaseTrackHolds(uint8_t track, uint8_t brk)
 	instrumentManager_requestGateRelease(track, brk);
 	seq_susHoldClear(track);
 	seq_keyOwnUpdate(track, 0u);
+}
+
+static void seq_liveArpFire(uint8_t track)
+{
+	if (((seq_mutedTracks >> track) & 1u) != 0u)
+		return;
+	seq_triggerVoiceEx(track, seq_liveArpVel[track], seq_liveArpNote[track],
+	                   1u, 0u);
+	seq_lenStart(track, seq_liveArpFill[track]);
+	if (seq_liveArpFired[track] < 0xFFu)
+		seq_liveArpFired[track]++;
+}
+
+static void seq_processLiveArpTicks(void)
+{
+	const uint8_t armed = seq_liveArpMask;
+	uint8_t track;
+
+	if ((uint8_t)(armed | seq_liveArpTailMask) == 0u)
+		return;
+	for (track = 0u; track < NUM_TRACKS; track++) {
+		const uint8_t bit = (uint8_t)(1u << track);
+		uint32_t step;
+
+		if (((armed | seq_liveArpTailMask) & bit) == 0u)
+			continue;
+		/* Stopped: the arp's nln window counts here (the running count is
+		 * seq_processRollTicks()); its end releases the gate as there. */
+		if (!seq_running && seq_lenWindow[track] != 0u &&
+		    --seq_lenWindow[track] == 0u) {
+			instrumentManager_requestGateRelease(track, 0u);
+			seq_susHoldMask &= (uint8_t)~bit;
+		}
+		if ((seq_liveArpTailMask & bit) != 0u &&
+		    (seq_running || seq_lenWindow[track] == 0u || (armed & bit) != 0u))
+			seq_liveArpTailMask &= (uint8_t)~bit;
+		if ((armed & bit) == 0u)
+			continue;
+		step = stepScale_ticksQ8(seq_effectiveTrackScale[track]);
+		if (seq_liveArpGuard[track] != 0u)
+			seq_liveArpGuard[track]--;
+		/* S106 P9 Step Multiple: stopped, the next running step event takes
+		 * its phase from this clock (Q24: a start continues the rhythm). */
+		if (!seq_running)
+			seq_liveArpPhase[track] = SEQ_LIVE_ARP_FROM_CLOCK;
+		if ((seq_liveArpNowMask & bit) != 0u) {
+			seq_liveArpNowMask &= (uint8_t)~bit;
+			seq_liveArpFire(track);
+			/* S106 P9 Step Multiple: the next stopped note one repeat
+			 * (M steps) out; running, the guard's end anchors the grid. */
+			seq_liveArpRem[track] = seq_liveArpInterval(track);
+			seq_liveArpGuard[track] = (uint8_t)(step >> 9);  /* half a step */
+			if (seq_running)
+				seq_liveArpPhase[track] = SEQ_LIVE_ARP_ANCHOR;
+			continue;
+		}
+		if (seq_liveArpRem[track] > 256u) {
+			seq_liveArpRem[track] -= 256u;
+		} else if (seq_running) {
+			seq_liveArpRem[track] = 0u;     /* due; the step events play */
+		} else {
+			seq_liveArpFire(track);
+			seq_liveArpRem[track] =
+			    seq_liveArpRem[track] + seq_liveArpInterval(track) - 256u;
+		}
+	}
+}
+
+void seq_liveArpBegin(uint8_t track, uint8_t note, uint8_t vel, uint8_t fill,
+                      uint8_t mul6)
+{
+	const uint8_t bit = (uint8_t)(1u << track);
+	uint32_t primask;
+
+	if (track >= NUM_TRACKS)
+		return;
+	primask = __get_PRIMASK();
+	__disable_irq();
+	seq_liveArpNote[track] = note;
+	seq_liveArpVel[track] = vel;
+	seq_liveArpFill[track] = fill;
+	seq_liveArpMul6[track] = (uint8_t)((mul6 < 6u) ? 6u : mul6);
+	seq_liveArpPhase[track] = SEQ_LIVE_ARP_ANCHOR;
+	seq_liveArpTim[track] = SEQ_LIVE_ARP_NO_NOTE;
+	seq_liveArpFired[track] = 0u;
+	seq_liveArpGuard[track] = 0u;
+	seq_liveArpRem[track] = 0u;
+	seq_liveArpTailMask &= (uint8_t)~bit;
+	seq_liveArpNowMask |= bit;
+	seq_liveArpMask |= bit;
+	__set_PRIMASK(primask);
+}
+
+void seq_liveArpSet(uint8_t track, uint8_t note, uint8_t vel, uint8_t fill,
+                    uint8_t mul6)
+{
+	uint32_t primask;
+
+	if (track >= NUM_TRACKS)
+		return;
+	primask = __get_PRIMASK();
+	__disable_irq();
+	seq_liveArpNote[track] = note;
+	seq_liveArpVel[track] = vel;
+	seq_liveArpFill[track] = fill;
+	/* S106 P9: a changed multiple applies from the next note; the step
+	 * event clamps a phase left over from a longer one. */
+	seq_liveArpMul6[track] = (uint8_t)((mul6 < 6u) ? 6u : mul6);
+	__set_PRIMASK(primask);
+}
+
+void seq_liveArpEnd(uint8_t track)
+{
+	const uint8_t bit = (uint8_t)(1u << track);
+	uint32_t primask;
+
+	if (track >= NUM_TRACKS)
+		return;
+	primask = __get_PRIMASK();
+	__disable_irq();
+	seq_liveArpMask &= (uint8_t)~bit;
+	seq_liveArpNowMask &= (uint8_t)~bit;
+	/* The last note keeps its nln window: stopped, the live tick counts it. */
+	if (!seq_running && seq_lenWindow[track] != 0u)
+		seq_liveArpTailMask |= bit;
+	__set_PRIMASK(primask);
+}
+
+uint8_t seq_liveArpTakeFired(uint8_t track)
+{
+	uint32_t primask;
+	uint8_t n;
+
+	if (track >= NUM_TRACKS)
+		return 0u;
+	primask = __get_PRIMASK();
+	__disable_irq();
+	n = seq_liveArpFired[track];
+	seq_liveArpFired[track] = 0u;
+	__set_PRIMASK(primask);
+	return n;
+}
+
+static uint32_t seq_liveArpInterval(uint8_t track)
+{
+	return ((uint32_t)stepScale_ticksQ8(seq_effectiveTrackScale[track]) *
+	        seq_liveArpMul6[track]) / 6u;
+}
+
+static void seq_liveArpStepEvent(uint8_t track)
+{
+	uint8_t m6;
+	uint8_t ph;
+
+	if (((seq_liveArpMask >> track) & 1u) == 0u)
+		return;
+	seq_liveArpTim[track] = SEQ_LIVE_ARP_NO_NOTE;
+	if (seq_liveArpGuard[track] != 0u ||
+	    ((seq_liveArpNowMask >> track) & 1u) != 0u)
+		return;
+	m6 = seq_liveArpMul6[track];
+	if (m6 < 6u)
+		m6 = 6u;
+	ph = seq_liveArpPhase[track];
+	if (ph == SEQ_LIVE_ARP_ANCHOR) {
+		ph = (uint8_t)(m6 - 6u);
+	} else if (ph == SEQ_LIVE_ARP_FROM_CLOCK) {
+		const uint32_t step =
+		    stepScale_ticksQ8(seq_effectiveTrackScale[track]);
+		uint32_t s6 = step ? (seq_liveArpRem[track] * 6u + step - 1u) / step
+		                   : 0u;
+
+		ph = (uint8_t)((s6 > m6) ? m6 : s6);
+	} else if (ph >= m6) {
+		ph = (uint8_t)(m6 - 6u);
+	}
+	if (ph < 6u) {
+		seq_liveArpTim[track] = seq_liveArpSixthTim[ph];
+		ph = (uint8_t)(ph + m6 - 6u);
+	} else {
+		ph = (uint8_t)(ph - 6u);
+	}
+	seq_liveArpPhase[track] = ph;
 }

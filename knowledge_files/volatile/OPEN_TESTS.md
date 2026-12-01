@@ -53,6 +53,34 @@ be performed when the opportunity arises, not blocking items for current work.
   fade, all confirmed. Final CPU: dly 157.6, cmb 153.8, pit 154.1, grn 165.3,
   rvb 163.9 (worst 165.3 ≤ 170 cap). **Note:** grn/rvb SVF restored in
   S094 P2 §23; grn now 180.8, cap raised to 181.
+- **S101 P1–P3 CPU/flash reductions and Spc spatializer
+  (open — needs device test):**
+  - P3 Spc device CPU: flash image, dearest T+D Cymbal/HiHat (Step 0),
+    Spc on all four drum voices (Step 3). Gate: every slot ≤ 18.6k.
+    Set `MIXER_PROBE_MAX 1`
+  - P2 revert savings: confirm ~−1.5k from E5+A5+E2 out, E2 conversion
+    loop back, A3 −0.1k back
+  - §A.9 worst-case Scene run with strict patches (the proven worst)
+  - Spc audible: spatializer tim/fbk/spr controls; spt/spc cells; LP1
+    output filter; mirrored ring buffer wrap (long `tim` values)
+  - Half-rate Alkaline chorus D1: listen for audible difference vs
+    full-rate; verify bit-identical at given seed
+  - B1 SD poll burst: AutoSave while playing — no regression; idle
+    should show ~6–8k fewer cycles per block
+  - B3 panel scan: button debounce 6–7 ms; pot cadence unchanged
+  - Flash: **673,576 B** (headroom **80,088 B**); ITCM: **15,424** /
+    16,384 B (960 B free)
+- **S100 P2 Delay/Echo rewrite (open — needs targeted listen):**
+  - Band-pass: narrow `wid` and `ton` extremes; ringing at `fbk` > 100
+  - `xfb` turnover sweep by ear; `str` taps; the Echo's widening
+  - `wow` at its new maximum; flutter reaching the output
+  - `deg` bit reduction and the makeup by ear
+  - `hld` growth rates; the 50 ms crossfade; changing `tim` during `hld`
+  - Step 6 by ear: `ton` bipolar, `wid` curve, `str` bipolar, `dck`
+    at new depth
+  - CPU: instruction model figures, not a device cycle probe
+  - Flash: superseded by S101 figures above
+  - AutoSave: re-set any Delay/Echo Scenes (rows moved, new rows added)
 - **S095 P1–P4 Space effects, Colloid, compressor, StereoFilter removal
   (open — needs device test):**
   - Space effects: boot, select Delay/Reverb/Echo, play through each;
@@ -165,6 +193,38 @@ be performed when the opportunity arises, not blocking items for current work.
   on global BPM page.
 - **Sample loader naming/display/order** — hardware soak after LFN changes
   (sort is now natural order, `storage_naturalCompare()`).
+- **S106 Pattern generators (open — needs device test):**
+  - **Boot:** flash image `55731f22...b76e`; boot with arp on track 1 —
+    Generator page appears, fields edit, type change resets lanes
+  - **Pattern arp:** set three intervals, cycle all 8 directions;
+    octave 0..+7; velocity patterns (played, 8 masks, zig/zag, ramps,
+    rnd); nln 10 %–100 %; verify output matches the host test results
+  - **Sustain specials:** sus/leg/s-l/rel steps on arp tracks — gate holds,
+    legato continues position, release closes window, sustain-legato
+    combines both; test on Colloid (the only engine that reads the flags)
+  - **Scene-change crash fix (G1/G2):** switch between Scenes with
+    different instrument types on the same slot while playing — no
+    HardFault (the fix is in InstrumentManager.c)
+  - **Step multiple:** set mul to each of 7 values (1, 2t, 1d, 2, 4t, 3,
+    3d); verify notes repeat at the correct fractional intervals; timing
+    at extremes (3d = 4.5 steps: notes at 0, 4.5, 9, 13.5)
+  - **Live arp (MNM_ARP):** hold one MIDI key — arp plays lane intervals;
+    hold 2–4 keys — chord mode (sorted, lowest = root); release last
+    key — arp stops; works running and stopped (BPM-derived clock)
+  - **Ato gate:** ato off — step automation does not drive lanes; ato on —
+    step automation entries override per-step
+  - **Pass-through (G22):** all intervals off — Pattern plays unchanged
+  - **Morph:** Morph knob sweeps each field smoothly (ORDERED linear,
+    unordered switches at 50 %, OFF_MID passes through 0 not off)
+  - **64-bit automation mask (F1):** set lane automation on all 7 tracks ×
+    5 lanes — bits survive transport restart
+  - **Copy/clear:** copy a track with arp — lanes retarget to destination
+  - **AutoSave v4:** edit arp lanes, power-cycle — arp settings restore
+    (cells 76–77)
+  - **Host tests:** 149 breaks caught; known failures: voice_control 14,
+    alkaline AL-OD0
+  - **Flash:** 731,780 / 753,664 B (headroom 21,884 B). ITCM 15,424 B.
+    .bss 428,040 B
 - **S084 matrix V1–V7 confirmation** — recorded as open since S084; confirm
   closed or waived.
 - **S081 hardware matrix** — every row from `081_SESSION_HANDOFF_LOG.md` §13.2.
@@ -188,6 +248,75 @@ be performed when the opportunity arises, not blocking items for current work.
 - **S082 F5 Scene 2 Case-3 invalidation** — instrumented, not tested.
 - **S082 P3 A2 frozen-screen blink loss** — low priority.
 - **S077 re-test rows 3.10/3.14/3.15** — carry-over from S077 P4.
+
+## S102 Fix 1 — chromatic keyboard device test (HIGH PRIORITY)
+
+Fix 1 is uncommitted and built (`build/LXRV2_lxr02.img`, 674,520 B). The
+first build did not hold notes on Colloid (caused Fix 1). Full matrix:
+
+1. SHIFT+BAR `<` in each mode: black keys lit, both BARs lit; screen unchanged.
+2. Keys play selected track at `pb<`/`pb>` type. Single/flam/roll each work.
+   Roll stops on release, uses `pv`. Flam released early still plays its main.
+2a. Colloid on own channel, PERF overlay off, single: held key sustains and
+   releases on key-up; two held keys = interval; key held across octave change
+   still releases.
+3. BAR `>` ×3: only `>` lit, 3 octaves up, 4th press does nothing. BAR `<`
+   back past middle: only `<` lit. Exit/re-enter: octave kept. Power cycle:
+   middle octave.
+4. Running Pattern: notes pulse on keys; no chase.
+5. Live record on: keyboard notes and rolls record.
+6. PERF with overlay `<` on: enter SHIFT+BAR `>`; VOICE still fires `<`; MIDI
+   notes still use `<`; BAR only transposes. Exit: BAR LED shows overlay.
+7. Exit in each mode: SEQ/BAR display correct.
+8. Hold a key, turn knob in VOICE: knob edits voice, not held step.
+9. Hold roll/Colloid key, exit with SHIFT+BAR: note stops; release does nothing.
+10. Muted track: keys silent.
+
+## S103 — Katran, Colloid mono, release hold, short labels (open — needs device test)
+
+- KA-BOOT: boot with `init.kat`; Instrument Load listing shows Katran folder
+- KA-AUD: audible drone with `run` gate on; triggers kick the loop
+- KA-CORE: Core A and Core B both audible; rotation `rot` sweeps stereo field
+- KA-OSC: four oscillator forms (plain/pwmD/warp/arena) on each core
+- KA-TORCIDO: distortion `tor`/`tfl` shapes feedback loop
+- KA-FILT: F1 SVF (LP/BP/HP/Notch/UBP/off), F2 low-cut, output cut
+- KA-CHAOS: chaos envelopes free-running, never reset by triggers
+- KA-FX: FxBuffer 2 voice units claimed (observe with FxBuffer arena view)
+- KA-ROT: stereo rotation: no mono fold at any `rot` phase; `wid` bipolar
+- KA-CPU: worst-case ≤ 380 instr/sample (measured 366.6)
+- KA-SAVE: save/load/AutoSave cycle for `.kat` files
+- KA-LABEL: short labels on all 8 pages display correctly
+- CO-MONO1: Colloid mono route: `spr` sweeps A/B filter balance
+- CO-MONO2: `mot` morphs serial↔parallel topology
+- CO-MONO3: mid/side route still works unchanged
+- CO-MONO4: Colloid voice struct +28 B; verify no overflow on 6-Colloid Scene
+- NM-HOLD1: paraphonic release hold: held Colloid note releases cleanly
+  (no pitch tail on key-up)
+- NM-HOLD2: release hold timer ~50 ms; subsequent note-on within window is clean
+- NM-HOLD3: non-paraphonic tracks unaffected by release hold
+- NM-HOLD4: `midiNoteMode_tick()` drains pending mask correctly on timeout
+- LABEL-MERGE: short-label merge tiers A–D: Tetrakt `tim`/`fbk`/`dtn`/`ton`,
+  Space `dec`, CrumpBit `len` display correctly; no collisions in 223/256 cap
+- Flash: **697,176 B** (headroom **56,488 B**); ITCM unchanged
+
+---
+
+## S105 — Katran Part A rework (open — needs device test)
+
+- KA-BAND: band filter cut sweep, wid narrow→wide, ofs core A vs B, resonance audible at low wid, tracking follows comb pitch with tim
+- KA-CHAOS-S105: 4-row chaos law: chs depth curve (fast comes in later), cyc both rates with spread, skw opposite, imd drift/coupling/rotation
+- KA-RATE: step-synced rate at all 21 stops, locked with chs 0 / slf 0, drifts with slf, returns after drift, stopped transport = free-run, display shows stop names
+- KA-FM: ring/FM modes: rng default = S103 ring; fmA/fmB/fAB = FM on selected core(s); FM depth from ringDepth; staged-read clamp audible at high depth
+- KA-SDB: sdb sweep: progressive sideband addition, scaling above 2 kHz
+- KA-DRV-S105: output drive drv 0 = no change, drv sweep soft-clips, make-up gain, hot-patch clipping level (R-3)
+- KA-TYPE: per-oscillator types: Osc 1 and Osc 2 each wav/wtb/pwm/buf independently; wave display `---` under buf; dmp `---` unless a buf type is active
+- KA-OUT-S105: ring crossfade smooth (no cliff from lvB 0 to 1), ton after matrix, level match within 0.2 dB of Colloid init
+- KA-STEP5: init.kat by-ear values tuned with `--level` (all currently at plan starting values)
+- KA-P-PROBE: device `p` probe ≤ 18.6k cycles (worst forms: Osc 1 pwm Rec + Osc 2 buf + FM both + sdb 127 + drv > 0)
+- KA-CPU-S105: worst-case ≤ 380 instr/sample (measured 379.94, margin 0.06)
+- Flash: **710,780 B** (headroom **42,884 B**); ITCM unchanged; KatranVoice **1,116 B**
+
+---
 
 ## Diagnostic / reproduction
 

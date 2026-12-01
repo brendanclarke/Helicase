@@ -254,17 +254,20 @@ static const Page menuStaticPages[MENU_STATIC_PAGE_COUNT][NUM_SUB_PAGES] = {
  * field beyond the type's count reads as empty (menu_genCellVisible()), so
  * off shows gen alone. Sub-page 1: ato (shown when the type is not off),
  * reached by scrolling right from the last field or by re-pressing the active
- * TRACK (S106 P8, Q3: SELECT selects bars as in STEP mode); cell 1 is
- * reserved for the commit cell (AQ8). Labels and values come
- * from the generator registry, never from parameter_values[] (SD10).
+ * TRACK (S106 P8, Q3: SELECT selects bars as in STEP mode). S106 P9: cell 1
+ * is the type's aux field (PAR_GEN_AUX: the arp's Step Multiple `mul`),
+ * shown when the type has one; it sits next to ato because static-page
+ * traversal stops at an empty cell. The commit cell (AQ8) moves to cell 2
+ * when it lands. Labels and values come from the generator registry,
+ * never from parameter_values[] (SD10).
  */
 {
   {TEXT_GEN_TYPE,TEXT_GEN_FIELD,TEXT_GEN_FIELD,TEXT_GEN_FIELD,
    TEXT_GEN_FIELD,TEXT_GEN_FIELD,TEXT_GEN_FIELD,TEXT_GEN_FIELD,
    PAR_GEN_TYPE,PAR_GEN_FIELD0,PAR_GEN_FIELD1,PAR_GEN_FIELD2,
    PAR_GEN_FIELD3,PAR_GEN_FIELD4,PAR_GEN_FIELD5,PAR_GEN_FIELD6},
-  {TEXT_GEN_ATO,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,
-   PAR_GEN_ATO,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE},
+  {TEXT_GEN_ATO,TEXT_GEN_FIELD,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,
+   PAR_GEN_ATO,PAR_GEN_AUX,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE},
   {TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY, PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE},
   {TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY, PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE},
   {TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY,TEXT_EMPTY, PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE,PAR_NONE},

@@ -384,6 +384,13 @@ enum ParamEnums
 	PAR_GEN_FIELD4, PAR_GEN_FIELD5, PAR_GEN_FIELD6,
 	PAR_GEN_ATO,
 	PAR_GEN_COMMIT,
+	/*
+	 * S106 P9: the type's aux field (the arp's Step Multiple, `mul`), on
+	 * the Generator page's sub-page 1 beside ato. Like the other Generator
+	 * ids it carries no value (the type byte's bits 3..6, gen_auxGet()).
+	 * Appended, so nothing is renumbered.
+	 */
+	PAR_GEN_AUX,
 
 	NUM_PARAMS = 384,
 };
@@ -414,6 +421,8 @@ _Static_assert(PAR_TRACK_SUSTAIN < NUM_PARAMS,
                "S106 P4 sus mirror must stay inside NUM_PARAMS");
 _Static_assert(PAR_GEN_COMMIT < NUM_PARAMS,
                "S106 P7 Generator page ids must stay inside NUM_PARAMS");
+_Static_assert(PAR_GEN_AUX < NUM_PARAMS,
+               "S106 P9 Generator aux id must stay inside NUM_PARAMS");
 
 #include "stm32f4xx.h"
 

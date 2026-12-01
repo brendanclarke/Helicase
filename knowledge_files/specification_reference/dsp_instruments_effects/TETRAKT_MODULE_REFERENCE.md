@@ -63,6 +63,8 @@ typedef struct {
     float    spaceToneState;     // one-pole tone state
     float    spaceLpState;       // feedback LP state
     float    spaceWobPhase;      // wobble phase accumulator
+    // schedule
+    uint8_t  ctlPhase;           // layer-control schedule counter (0..TKT_CTL_BLOCKS−1)
     // platform LFO
     Lfo      lfo;
     // right channel output (32 int16, read by mixer via instrumentManager_slotRight)
@@ -79,8 +81,13 @@ typedef struct {
     // read state
     OscState osc;                // platform oscillator state (bind, phase, etc.)
     float    bindGain;           // catalogue gain, set once per bind
+    // loop points (S104)
+    uint32_t loopStartPh;       // Q19.12 phase of loop start (0 for one-shots)
+    uint32_t loopEndPh;         // Q19.12 phase of loop end (0 for one-shots)
+    uint32_t seamPh;            // seam threshold: loopEndPh − 4096 − 32 × phaseInc
     // envelope state
     float    env;                // decay envelope level
+    float    envMul;             // decay's per-block exponential factor (1−k)
     uint8_t  stage;              // IDLE/PLAY/FADE/START
     float    fadeGain;           // fade-to-zero ramp during FADE
     // processing state
@@ -90,10 +97,13 @@ typedef struct {
     float    toneState[2];       // SVF integrator states
     // velocity
     uint8_t  velocity;           // latched trigger velocity
+    // track-7 decay (S104)
+    uint8_t  decayAlt;          // track-7 owned decay (read when PF_ALT set)
+    uint8_t  pendDecayAlt;      // pending track-7 decay (copied at START)
 } TktLayer;
 ```
 
-**Size:** `sizeof(TetraktVoice)` = 1,064 B, within the 1,264 B slot reserve (200 B spare). Asserted at compile time.
+**Size:** `sizeof(TktLayer)` = 216 B (was 204; +8 for loop points, +4 for seamPh, +4 for track-7 fields). `sizeof(TetraktVoice)` = 1,128 B, within the 1,264 B slot reserve (136 B spare). Asserted at compile time.
 
 ---
 
@@ -137,6 +147,14 @@ Voice-level:
 - **Space stage coefficients:** tap positions, feedback, wobble phase advance, tone filter
 - **W2 coefficient:** from width and master envelope
 
+### 5.1 A2q Layer Control (S101)
+
+`TKT_CTL_BLOCKS 4`. Layer i runs `tkt_layerControl()` when `(ctlPhase + i) % 4 == 0`; triggers force all four layers at once. Other blocks run `tkt_layerCarry()`: exact per-block exponential decay `env *= envMul`. The ramp for coefficient changes spans `TKT_CTL_BLOCKS` blocks. Sound: the decay envelope is unchanged (the exponential factor is exact); row changes reach a layer at most 2.2 ms later. Device saving: approximately -1.2k per Tetrakt. Law TK-A2Q.
+
+### 5.2 B1 Sub-block (S101)
+
+`TKT_SUB_BLOCK 8`. The tone loop runs four sub-blocks; SVF coefficients are held at sub-block centre. Per-sample `a += da` removed. Saving: -2.1 instructions/sample/layer, approximately -0.6k per Tetrakt. Law TK-TONE restated (bound 0.04).
+
 ---
 
 ## 6. Trigger
@@ -169,7 +187,7 @@ Voice-level:
 | 24–27 | FM | drA..drD | Drive 0..127 |
 | 28–31 | FM | srA..srD | SRR 0..127 |
 | 32–35 | Click | spA..spD | Space send 0..127 |
-| 36–39 | Click | stm, sfb, sdt, sto | Space time, feedback, detune, tone |
+| 36–39 | Click | tim, fbk, dtn, ton | Space time, feedback, detune, tone (S103 short-label merge tier C: `stm`→`tim`, `sfb`→`fbk`, `sdt`→`dtn`, `sto`→`ton`) |
 | 40–43 | FILTER | tnA..tnD | Tone cutoff ±63 |
 | 44–47 | FILTER | teA..teD | Tone envelope depth ±63 |
 | 48–59 | LFO | (platform pair) | The Drum/Colloid layout |
@@ -203,6 +221,8 @@ The Tetrakt claims one FxBuffer voice unit (2,208 × int16 = 4,416 B) for its S1
 - The Effect is notified through the share callback (foreground only)
 - `Tetrakt_initVoice()` receives the line pointer; NULL = S1 muted
 
+**FxBuffer users (S101):** drum-family voices (Drum, Snare, Cymbal, HiHat) under the Spc chain also each claim one FxBuffer voice unit, as the Tetrakt does.
+
 ---
 
 ## 9. Build
@@ -220,10 +240,10 @@ The Tetrakt claims one FxBuffer voice unit (2,208 × int16 = 4,416 B) for its S1
 
 | Resource | Value | Limit |
 |----------|-------|-------|
-| CPU worst block | 382.7 instructions | 390 (gate) / 19,620 cycles (Basic share) |
+| CPU steady (no START) | 329.9 instructions (from `tetrakt_cpu.py`) | 390 (gate) / 19,620 cycles (Basic share) |
 | CPU device median | 19,995 cycles (final settings) | 19,620 |
 | CPU device highest window | 21,893 cycles | — (over; flash read variance) |
-| Voice struct | 1,064 B | 1,264 B slot reserve |
+| Voice struct | 1,080 B | 1,264 B slot reserve |
 | Shared work area | 384 B (.bss) | — |
 | ITCM | 0 B (after §19) | — |
 | FxBuffer units | 1 per voice | 12 total |
@@ -240,7 +260,8 @@ Cycles per instruction: 1.52 (1.41..1.63). Higher than Colloid (1.37..1.41) due 
 | TK-DEC | Monotone decay, IDLE threshold, continuous across blocks |
 | TK-TUNE | Phase increment law, semitone accuracy, clamp at extremes |
 | TK-SRR | Exact bypass at 127, hold-count law at 64 |
-| TK-TONE | Exact bypass at 63/63, no step discontinuity, LP/HP −3 dB corners |
+| TK-A2Q | Layer-control schedule: carry envelope matches full control, row change latency ≤ TKT_CTL_BLOCKS blocks |
+| TK-TONE | Exact bypass at 63/63, no step discontinuity, LP/HP −3 dB corners (restated with bound 0.04 for B1 sub-block) |
 | TK-DRV | Exact dry at 0, zero-in/zero-out, DC blocker mean |
 | TK-W2 | Exact dry at wid 0, identity at wid 127 / env 1.0 |
 | TK-S1 | Tap delay accuracy, detune offset, feedback bounded decay |

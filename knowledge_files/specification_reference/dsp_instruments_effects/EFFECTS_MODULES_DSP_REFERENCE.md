@@ -3,7 +3,13 @@
 Each Effect module's DSP, binding rules, arena use and cost. Part I is the
 system framework every module shares; Part II has one section per Effect type.
 
-- **Current as of:** Session 099 (2026-11-20). S099 P1/P2 added the BBD
+- **Current as of:** Session 101 (2026-11-30). S101: the Advanced
+  Alkaline's BBD chorus is now half rate (`BBD_ALK_HALF_RATE`). Three new
+  loops: `bbd_alkWH()` (write, 17/pair), `bbd_alkTH()` (tap, 33/pair each
+  side), `bbd_alkAH()` = write + left tap. Cost: 59.8 → 47.8
+  instructions/sample. The split removes all stack spills from the
+  one-loop form. Bit-identical. `bbdChorus_init()`: `st->half = mono ?
+  BBD_ALK_HALF_RATE : BBD_COL_HALF_RATE`. S099 P1/P2 added the BBD
   chorus kernel (`BbdChorus.h/.c`) used by the Advanced Colloid (`clx`)
   and Advanced Alkaline (`alx`) instrument types. The chorus is an
   instrument-level effect (runs inside the voice, not the bus Effect
@@ -77,9 +83,18 @@ StereoFilter was removed in S095 P4.
 - **Effect share:** one contiguous region from the arena bottom up to the
   lowest claimed voice unit, `fxbuf_effectShare(&share)` → `{base, offset,
   bytes}`. Base is 32-byte aligned; `bytes` is a multiple of 32.
-- **Voice units** (for future buffer-using instruments): 4,416 B each
-  (2,208 16-bit samples, 50.06 ms), at most two per slot, twelve in total,
-  allocated from the top. With all twelve claimed the Effect keeps 73,600 B.
+- **Voice units** (for buffer-using instruments): 4,416 B each
+  (2,208 16-bit samples, 50.06 ms), at most two per slot
+  (`FXBUF_VOICE_UNITS_PER_SLOT`), twelve in total, allocated from the top.
+  With all twelve claimed the Effect keeps 73,600 B.
+  Current voice unit users: drum-family voices under the Spc chain (1 each,
+  S101 P3), Tetrakt (1 each, S096 P1), and **Katran (2 each, S103)** —
+  Katran's two 2,048-sample int16 rings (one per core).
+- **Arena read by an Instrument (S103):** `fxbuf_arenaView(base, samples)`
+  returns a read-only pointer to 1,024 int16 samples from the DTCM arena.
+  An Instrument may read arena bytes it does not own. The contents are
+  whatever the Effect, voice units and power-up garbage left there. The
+  Katran's arena oscillator form uses this accessor.
 - **What fits:**
 
   | Share | 16-bit mono | 16-bit stereo | 8-bit mono | 8-bit stereo |
@@ -284,7 +299,7 @@ gated by `crumpbit_cpu.py` (raised from 170 in S094 P2).
   (`pos += inc x 16`), drop-sample with no interpolation (user G6). Density
   (`den`, bipolar) triggers each voice independently of its Length:
   63 off, 64 (+1) one trigger per N, rhythmic above, random below (at least
-  one block). Length (`lng`, row 20, bipolar) is the grain size up to N,
+  one block). Length (`len`, row 20, bipolar; S103 tier C: `lng`→`len`) is the grain size up to N,
   reversed left of centre, at least ~5 ms. Position (`spn`, bipolar) is 0
   follow (two frames behind the head), a rhythmic lag to the right, and a
   random scatter to the whole recorded line to the left. Each voice uses a

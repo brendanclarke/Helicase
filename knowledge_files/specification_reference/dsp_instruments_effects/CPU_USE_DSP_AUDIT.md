@@ -1,9 +1,9 @@
 # LXR-02 DSP Performance Audit
 
-> **Where to start (Session 087 close).** This document is the cost audit and
+> **Where to start (Session 103 close).** This document is the cost audit and
 > the record of every DSP optimisation and cost addition (the priority list
 > at the end; S074 items 27–31, S075 items 32–35, S085 items 36–40, S086
-> items 41–44, S087 items 45–49). For how the DSP works today, what each
+> items 41–44, S087 items 45–49, S101 items 109–116, S103 items 117–119). For how the DSP works today, what each
 > stage costs and how to change it, read `INSTRUMENTS_DSP_REFERENCE.md` and
 > `MIXER_SYSTEM_DSP_REFERENCE.md` and `EFFECTS_MODULES_DSP_REFERENCE.md`
 (all in this folder). The S073
@@ -1440,6 +1440,73 @@ most expensive choice an oscillator can make.
      Oscillator count changes: 10 for wav/wtb, 6 for pwm/wts. Colloid voice
      struct grew to 1,236 B. 59 parameter rows (was 50). Flash 743,016 B
      (headroom 10,648 B). ITCM 15,976 B (408 B free). SRAM1 .bss 288,900 B.
+
+### Session 103 additions (record in `103_SESSION_HANDOFF_LOG.md`)
+
+117. **ADDED (S103): Katran drone/noise synth (8th type, Basic).** Dual
+     feedback core with half-rate core B, 2×2 stereo rotation matrix, run/kick
+     model, 2 FxBuffer voice units, arena read.
+     - P1 measured 534.7 instructions/sample (gate 380). **FAIL.** The plan
+       estimate (349) was low by ≈ 40 % due to format traffic (int16↔float
+       conversions at every stage boundary).
+     - P2: bug fixes B1–B5, dual full/half-rate core migration, O1 Q16
+       fixed-point delay read, O3 one function per core, O4 partial SSAT.
+       Estimate after all O1–O5: ≈ 395–400.
+     - P4: C1 branch-free sync reset (OSC A 56→45/57→49), C2 scale folding
+       (core 101→85/111→93), C3 output 2×2 matrix (42→35). **406.3→363.3.**
+     - P5: wid bipolar no-collapse law. Output loop 35→37 (four ramped gains).
+       **S103 final: 366.6 instructions/sample** (gate 380). 8.5–11.2 % under
+       Basic share.
+     - Device estimate: ≈ 17.4–17.9k cycles. **Untested** (no ARM toolchain
+       in the session's machine for P2/P4/P5). CPI unknown (expect ≈ 1.5
+       based on Tetrakt's flash-read profile).
+     - `sizeof(KatranVoice)` 1,100 B (1,264 B slot reserve). ITCM 0 B.
+     - Flash: 697,176 B (headroom 56,488 B). Net +22,656 B from S102.
+     - Mixer hot loops: 40 equal, 1 shrank, **0 grew** (across all phases).
+     - **S105 Part A rework** (record in `105_SESSION_HANDOFF_LOG.md`):
+       A4 band filter replaces F1 SVF + F2 (−17.1/sample); A5 output drive
+       (+13.5), ring crossfade, F3 after matrix, KAT_OUT_NORM 1.49; A6 ring/FM
+       (+4.5); A7 Osc 2 self-feedback (+2.5); A2 step-synced rate (+1.0); A3
+       chaos 7→4 rows (+0.5); A8 per-oscillator types (0); A1 labels/pages (0).
+       Review fixes F-5 (band targets −6/block) and F-6 (ramp write-back
+       −4/block). **S105 final: 379.94 instructions/sample** (loops 297.0 +
+       2,654/32). Gate 380, margin 0.06. Core A 82, core B 88 (half-rate).
+       `sizeof(KatranVoice)` **1,116 B**. Flash **710,780 B** (headroom
+       42,884 B). ITCM 15,424 B unchanged. Device untested (step 8).
+118. **ADDED (S103 P6): Colloid mono filter balance.** `spr`/`mot` in a mono
+     route: serial↔parallel morph. Mono loop `col_renderSer` 99→116
+     instructions/sample. All ser modes 7.1–7.2 under their par modes (G6-1
+     gate). Stereo modes ±0.1 (unchanged). `ColloidVoice` 1,220→1,248 B
+     (+28 B, 7 mono* floats).
+119. **ADDED (S103 P6): paraphonic release hold.** 50 ms deferred automation
+     write. No per-sample DSP cost. +24 B SRAM1.
+
+### Session 101 additions (record in `101_SESSION_HANDOFF_LOG.md`)
+
+109. **INVESTIGATED (S101 P1): Bank 076 Scene 5 device measurements.** Mixer
+     146.4k cycles, 93.4% of budget. Per-slot costs and per-section costs
+     measured. Half-rate Alkaline chorus (D1): -12 instructions/sample. SD
+     poll burst fix and panel scan cadence (foreground, no DSP change).
+110. **REDUCED (S101 P2): five reductions.** A1 slot control -3.0k device; E1
+     return constants; CL5 filter stagger -0.29k/voice; A2q layer control
+     -1.2k/Tetrakt (see TETRAKT_MODULE_REFERENCE.md §5.1); B1 sub-block
+     -0.6k/Tetrakt (see TETRAKT_MODULE_REFERENCE.md §5.2). Items reverted
+     with reasons: E5, A3, A5+E2, CL1, CL3.
+111. **MEASURED (S101 P2): device results.** Every Scene at or below the 144k
+     cap. Scene 5: 140.4-143.7k.
+112. **ADDED (S101 P3): Spc spatializer and LP1 filter.** Spc spatializer
+     48/54 instructions/sample. LP1 31 instructions, no VDIV (replaces ZDF
+     101+3 VDIV on Cymbal/HiHat). LTO growths: SRR +1, transient read +1,
+     mono send +1.
+113. **MEASURED (S101): updated per-instrument costs.** Colloid `pwm6-par`
+     406.8 -> 400.8; `clx-pwm6-par` 453.8 -> 447.7. Tetrakt steady
+     366.9 -> 329.9. Delay 234.5 unchanged.
+114. **MEASURED (S101): flash.** 673,576 B (headroom 80,088 B).
+115. **NOTED (S101): S094 section 21 budget does not close.** Shared mixer costs
+     28.9k measured vs 12,784+4,701 allotted. To reconcile.
+116. **ESTIMATED (S101): worst case at 144k cap.** Scene 1 (4 Tetrakts +
+     2 Adv Colloids) 151.8k estimated, device 143.3k. Scene 2 (4 Colloids +
+     2 Adv Colloids) 153.4k estimated at 6-engine CPI, device 140.9k.
 
 ---
 

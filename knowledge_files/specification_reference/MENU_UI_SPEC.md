@@ -4,7 +4,27 @@
 
 This is the authoritative reference for the menu system, LCD display, LED
 management, button handling, and endless-pot controls, **current as of
-Session 099** (2026-11-20, `dev-ph7-alkaline`).
+Session 106** (2026-11-30, `dev-ph7-alkaline`). S106 added the Generator
+page (§1.1, §2.5), rlt/len label changes for sustain specials, and
+step-multiple display.
+
+S105 changes: Katran label/page reorganisation (A1). 9 new categories
+(CAT_OSC1..CAT_TORCIDO); 2 longs added/7 removed; 4 shorts added/5
+removed (renamed in place: cy1→cyc, sk1→skw, dp1→imd). Pages reorganised
+by diagram block (osc=Osc 1, fm=Osc 2, aeg=energy+chaos, etc.). Naming
+rule: Category + Long reads as a phrase; Short abbreviates it. Per-oscillator
+type selectors (ONOFF_TAG_KAT_OSC_TYPE: wav/wtb/pwm/buf), ring/FM mode
+selector (ONOFF_TAG_KAT_RING_MODE: rng/fmA/fmB/fAB). KAT_RATE display tag
+(DTYPE_0B127_KAT_RATE): 21 stop names at their rows, number elsewhere.
+Cell-inactive rules: `dmp` shows `---` unless a buf type is active; `wav`
+shows `---` under buf.
+
+S104 changes: Global row `omn` (MIDI Omni), `scr` to row 2, PERF DJ mode
+overlay, Load/Save pot 1, VOICE7 Tetrakt decay cells dyA..dyD.
+
+S103 changes: Katran instrument pages (8 pages, 58 descriptors: 37 own +
+21 platform). Short-label merge tiers A–D (249→223 ids). Colloid mono
+spr/mot long-view labels.
 
 This document covers the UI framework: page structure, cell resolution, the
 dtype system, display and LED rendering, input handling, parameter commit flow,
@@ -18,7 +38,7 @@ dispatch, parameter commit, repaint, Load/Save OK retry), `Core/Menu/menuPages.h
 (static-page table: 6 table pages × 8 sub-pages + per-page slot index),
 `Core/Menu/menuEffects.c/.h` (Effect page), `Core/Menu/MenuText.h`
 (extern label pool declarations + `menuLabel_short/cat/long()` accessors),
-`Core/Menu/MenuLabels.c` (label pools: `shortNames` 224, `catNames` 48,
+`Core/Menu/MenuLabels.c` (label pools: `shortNames` 223, `catNames` 48,
 `longNames` 178 entries; 217 descriptor-only labels, S097 P1),
 `Core/Menu/Cc2Text.c` (`modTargets[]`),
 `Core/Hardware/frontPanel/buttonHandler.c/.h` (event ring, mode switching, SHIFT
@@ -155,6 +175,37 @@ open and restores on last release.  A mode change closes the edit.
 **STEP mode:** every held step now flashes (not just the selected one).
 `led_clearAllBlinkLeds()` runs only when no other step is held.
 
+#### 2.1.6 Voice chain selector (`chn`, S101)
+
+The `chn` row selects the voice chain. `voiceChainNames`: `{3}, T+D, WFd,
+Spc`. Three values: 0 = `T+D` (default transient + drum), 1 = `WFd`
+(waveform direct), 2 = `Spc` (spatial). `chn` is not automatable
+(`ROW_SELECT_ONOFF_FIXED_SPECIAL`). Stored step automation on `chn` is
+silently skipped.
+
+**Spc cells (S101):** five cells populated via `menu_spaceRole(slot,
+descriptor)`:
+
+| Cell | Short | Long | Descriptor row | Range | Notes |
+|---|---|---|---|---|---|
+| spread | `spr` | Spread | `transient_wave` | 0..127 | clamp allows 0..127 under Spc |
+| feedback | `fbk` | Feedback | `transient_vol` | value − 63 (bipolar) | |
+| time | `tim` | Time | `transient_freq` | 0..127 | |
+| tone | `spt` | Tone | `instrument_decimation` | 0..127 | |
+| level | `spc` | Level | `instrument_drive` | 0..127 | |
+
+Category: "Spatial".
+
+#### 2.1.7 Transient names (S101)
+
+`transientNames` is `{2}, Snp, Ofs` (the 12 built-in clicks removed; card
+samples show as `sNN` from value 2).
+
+#### 2.1.8 Cymbal/HiHat filter list (S101)
+
+Cymbal/HiHat `LP` is now a TPT low-pass (not ZDF). Same label, same
+position in the filter list.
+
 ### 2.2 Effect page (registry-driven)
 
 Effect cells are resolved through `menuEffects_resolveCell()`.  Layout screens
@@ -183,6 +234,33 @@ All panel and MIDI edits converge on `menu_commitTargetEdit(id, value, origin)`:
 6. Request repaint.
 
 MIDI writes (`MidiControl`) reach the same function.
+
+### 2.5 Generator page (S106)
+
+The Generator page is a programmatic page (not from the static page table)
+entered through the VOICE-mode menu when a track's played Scene has a
+generator type other than off. Full specification:
+`pattern_generators/PATTERN_GENERATORS.md` §11.
+
+**Sub-page 0 — Fields:**
+- Row 0: type cell (`PAR_GEN_TYPE`): cycles through registered types.
+- Rows 1–7: up to `GEN_FIELDS_MAX` (7) field cells, one per
+  `gen_field_desc_t`. Each reads/writes through `gen_fieldGet()`/`gen_fieldSet()`.
+- Step LEDs show `gen_outputBit()` (generated output for routed tracks,
+  Pattern bit otherwise).
+- Held-step editing: turning a field knob writes each held step's
+  automation entry using `gen_fieldMergeLane()` (the field is replaced
+  while other fields in the same lane byte are preserved).
+
+**Sub-page 1 — Ato and Aux:**
+- Ato cell (`PAR_GEN_ATO`): toggles `GEN_ATO_BIT` in the type byte.
+- Aux cell (`PAR_GEN_AUX`): visible when the type has an aux descriptor.
+  Shows the descriptor's 3-character names (e.g. the arp's Step Multiple:
+  "  1", " 2t", " 1d", "  2", " 4t", "  3", " 3d").
+
+**rlt/len label changes (S106 P4):** roll values 10–13 display as
+`sus`, `leg`, `s-l`, `rel` on the STEP page. The `len` cell shows the
+step's fill percentage as before.
 
 ---
 
@@ -255,9 +333,13 @@ helpers for dev-mode diagnostics.  Only used in diagnostic builds.
 
 ### 5.1 Event ring
 
-Button presses and releases from the 500 Hz foreground scan
-(`din_dout_exchange()`) are recorded into a 64-entry monotonic-counter event ring
-(`buttonHandler_buttonPressed()` / `buttonHandler_buttonReleased()`).
+Button presses and releases from the front-panel scan are recorded into a
+64-entry monotonic-counter event ring (`buttonHandler_buttonPressed()` /
+`buttonHandler_buttonReleased()`).
+
+**Panel scan cadence (S101 B3):** `timebase_serviceFrontPanelInput()` now
+scans buttons after every render commit. Endless pots stay on main-loop
+cadence. Debounce back to 6-7 ms.
 
 `buttonHandler_processEvents()` drains **one** event per call and executes
 foreground UI actions.  It is called **twice** per main-loop pass (separated by
@@ -289,7 +371,91 @@ release.
 - REC hold promotion at 300 ms (`DOUBLE_CLICK_TIMEOUT`).
 - Bank COPY hold promotion at 200 ms (`BUTTON_TIMEOUT`).
 - Overlay drain (`buttonHandler_overlayTick()`).
+- Chromatic keyboard pulse service (`buttonHandler_chromaPulseService()`):
+  re-arms the note watch on the selected track, takes the latest note, runs
+  the 50 ms pulse (S102).
 - Deferred scene change executor (`menu_serviceDeferredSceneChange()`).
+
+### 5.5 Chromatic keyboard overlay (S102)
+
+**SHIFT+BAR `<` or SHIFT+BAR `>`** in any mode enters a chromatic keyboard
+overlay.  SHIFT+either BAR while up leaves it.  Nothing used SHIFT+BAR
+before (Effect BAR hooks are NULL for every type; Load/Save name editor
+ignores SHIFT).
+
+**Layout.**  SEQ1 = C, chromatic upward; SEQ16 = D# one octave and a third
+above.  Middle C = internal note 60 (`C5`).  Black keys (SEQ 2, 4, 7, 9,
+11, 14, 16) are always lit; white keys dark.  BAR `<`/`>` (no SHIFT) step
+the octave −3..+3; at a limit the press does nothing.  BAR LEDs: middle
+octave = both lit, above = `>` only, below = `<` only.  The octave is
+static: 0 at boot, kept across exits, never saved.
+
+**What a key plays.**  The track is `menu_getActiveVoice()` at the moment
+of the press.  Every key is played as a received MIDI note; the entry BAR's
+`pb<`/`pb>` decides how:
+
+- **Single types** (`vmx v10 v64 v32`): `midiNoteMode_noteOn()` on press,
+  `midiNoteMode_noteOff()` on release (the same path a received MIDI
+  note-on/off takes when no BAR overlay claims it).  A Colloid on its own
+  channel holds and plays paraphonic intervals; other tracks get the MIDI
+  single trigger (Alkaline 7/12-step gate; drums and Tetrakt one-shot).
+- **Flam and roll types**: the overlay engine
+  (`buttonHandler_overlayStart()`), with the MIDI note-off rule on release
+  (roll stops, flam keeps its main).  A roll uses the entry BAR's `pv`.
+  One sounding flam/roll key; a second replaces the first.
+- `pn<`/`pn>` are not used: the key is the pitch.
+
+Each key remembers its note, track and channel; octave changes while holding
+still release the right note-off.  A key on a newly selected track first
+sends note-offs for the old track's held keys.  Exit and event-ring overflow
+send note-offs for every held key.
+
+**Recording.**  Notes report to `liveRec_triggerIn()` exactly as for MIDI
+(source `LIVEREC_SRC_MIDI`), so everything records whenever live record is
+on.
+
+**Interactions.**  The PERF BAR overlay (`bh_overlayActive`) is kept; VOICE
+buttons and MIDI notes still use it.  BAR presses transpose instead of
+toggling the overlay while up; CC2 on G still can (its BAR LED writes land
+underneath).  SEQ keys on the keyboard are removed from
+`buttonHandler_seqHeldMask()`, preventing knob edits from becoming held-step
+automation.
+
+**Pulse.**  Every trigger enqueued for the selected track inverts its key
+once for 50 ms (the VOICE LED pulse length).  A black key goes dark, a
+white key lights.  Notes outside the 16 visible keys show nothing.  One
+pulse at a time.  Paraphonic intervals (second held key, no trigger) do not
+pulse.
+
+**State.**  `bh_chroma` (10 B `.data`): `which`, `octave`, `track`, `key`,
+`keyMask`, `barMask`, `pulseKey`, `pulseEnd`.  `bh_chromaNotes` (18 B
+`.bss`): `noteTrack`, `noteChannel`, `keyNote[16]`.
+
+Source: `buttonHandler.c`.  Full specification:
+`102_SESSION_HANDOFF_LOG.md`.
+
+---
+
+### 5.6 Owned-LED composite (S102)
+
+`led_ownedShow(seqBits, bar1, bar2)` / `led_ownedRelease()` in
+`ledHandler.c` compute the physical shift-register bits of STEP1..16 and
+BAR2 (chain) into `dout_ownedMask[5]` / `dout_ownedData[5]`, and take the
+SW43 (BAR1) GPIO LED with `dout_setSw43Owned()`.
+
+`din_dout_exchange()` sends `(outputData & ~ownedMask) | ownedData`.
+`dout_setSw43Led()` is ignored while SW43 is owned; release re-sends
+ledHandler's current SW43 state.
+
+Every ledHandler layer (base, chase, blink, flash, pulse, fast blink) and
+every mode's painter keep running on the state underneath.  Exit shows the
+mode's display with no repaint.
+
+All writers and the SPI exchange are the main loop, so no locking.
+
+Currently used only by the chromatic keyboard overlay (§5.5).  The mechanism
+is general: any future overlay that needs to own the SEQ/BAR LEDs can use
+`led_ownedShow/Release`.
 
 ---
 
@@ -572,4 +738,7 @@ Full specification: `COPYCLEAR_UTILITIES.md`.
 | Load/Save filesystem UI | `FILESYSTEM_SPEC.md` |
 | Hardware pin table, encoder, IRQ | `HARDWARE_MAP.md` |
 | Bus compressor settings page | `MIXER_SYSTEM_DSP_REFERENCE.md` §4 |
+| Chromatic keyboard full detail | `102_SESSION_HANDOFF_LOG.md` |
+| BAR overlay trigger engine | `PERFORMANCE_RECORD_SPEC.md` §2, `MODULE_INTERCHANGE_SPEC.md` |
+| MidiNoteModes (keyboard is second caller) | `MIDI_SPEC.md` §13.12 |
 | Bank/Scene/Kit parameter storage | `BANK_PRESET_ARCHITECTURE.md` |

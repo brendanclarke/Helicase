@@ -1,16 +1,44 @@
 # Instruments DSP Reference
 
-How the nine instrument voices are rendered, how their parameters reach the
+How the ten instrument voices are rendered, how their parameters reach the
 DSP, how modulation (LFO, velocity, Morph, step automation) works, what each
 part costs, and how to change or extend it.
 
-- **Current as of:** Session 099 (2026-11-20). S099 P1/P2 added the
-  Advanced Colloid (`clx`, 8th type) and Advanced Alkaline (`alx`, 9th
+- **Current as of:** Session 106 (2026-11-30). S106 added trigger flags
+  (`SEQ_TRIG_HOLD`, `SEQ_TRIG_LEGATO`) for sustain/legato steps,
+  the type guard (`instrumentManager_descriptorInEntry()`), and
+  `seq_triggerVoiceEx()`. S105 reworked the Katran
+  (Part A): band filter replacing F1 SVF + F2 LC, per-oscillator types
+  (wav/wtb/pwm/buf), ring/FM modes, Osc 2 self-feedback (sidebands),
+  output drive, step-synced rate with clock pull, chaos 7→4 rows,
+  label/page reorganisation. CPU 379.94 (gate 380). Voice 1,116 B.
+  58 rows, 8 pages. Part B (per-core coupling) deferred. See
+  `KATRAN_MODELLING_REFERENCE.md` and `KATRAN_MODULE_REFERENCE.md`.
+  S103 P6 added Colloid mono filter balance (`spr`/`mot` in a mono route:
+  serial↔parallel, `col_monoMixControl()`, `col_renderSer()`, CO-MONO1–6)
+  and paraphonic release hold (50 ms deferred automation write,
+  `midiNoteMode_flushRelease()`, NM-HOLD1–7). `ColloidVoice` 1,248 B.
+  S099 P1/P2 added the
+  Advanced Colloid (`clx`, 9th type) and Advanced Alkaline (`alx`, 10th
   type): same engines as their Basic counterparts plus a BBD chorus pass.
   Chopped PWM wave R-S added to Colloid and Alkaline. PWM Sin removed from
   all engines. Colloid amp-attack minimum removed. Effect page fx/dpt/rte/mix
   for Advanced types. See `COLLOID_MODULE_REFERENCE.md` and
   `ALKALINE_MODULE_REFERENCE.md` (both updated).
+  S101 P1 added the half-rate Advanced Alkaline BBD chorus
+  (`BBD_ALK_HALF_RATE`). S101 flash reductions: `FS_OS=1` default
+  (−36,896 B), stock tables merged into `stockTableRows[31][1024]`
+  (saw/rec level 0 lifted to 1), transients moved to card samples
+  (`SD_CARD/samples/LXR*.wav`; `TRANSIENT_USER_FIRST` 2). S101 P2 CPU
+  reductions: slot control every other block (A1
+  `modNode_controlBlock()`), Colloid filter control two-block ramps (CL5
+  `col_svfControl2()`), Tetrakt layer control one per block (A2q
+  `TKT_CTL_BLOCKS 4`), tone sub-block 8 (B1). S101 P3 added the `Spc`
+  voice chain (3rd chain, stereo spatializer) on Drum/Snare/Cymbal/HiHat
+  with a TPT low-pass (`LP1`) replacing the ZDF LP on Cymbal/HiHat in
+  every chain. See `TETRAKT_MODULE_REFERENCE.md`,
+  `COLLOID_MODULE_REFERENCE.md`, `ALKALINE_MODULE_REFERENCE.md` (all
+  updated).
   S096 P1 added the Tetrakt
   instrument (7th type, Basic, four-layer sample player): fused per-layer
   sample read, per-layer decay/drive/SRR/tone chain, space stage S1+W2,
@@ -70,9 +98,16 @@ part costs, and how to change or extend it.
     tables for the Tetrakt four-layer sample player (S096);
   - `TETRAKT_MODULE_REFERENCE.md`: Tetrakt firmware module layout, files,
     registry, parameter table, cost and extension guide (S096);
+  - `KATRAN_MODELLING_REFERENCE.md`: dual feedback core DSP, half-rate core B,
+    band filter, ring/FM modes, Osc 2 feedback, output drive, step-synced rate,
+    chaos 4-row law, stereo rotation, no-collapse width, run/kick model,
+    arena read, scale folding and CPU optimisations (S103, reworked S105);
+  - `KATRAN_MODULE_REFERENCE.md`: Katran firmware module layout, files,
+    registry, parameter table, cost and extension guide (S103, reworked S105);
   - `COLLOID_MODULE_REFERENCE.md`: Colloid firmware module layout, files,
     registry, parameter table, cost and extension guide (S095; updated S096
-    with gate, pitch envelope, noise, wts scan, Basic-share results);
+    with gate, pitch envelope, noise, wts scan, Basic-share results; updated
+    S103 with mono spr/mot filter balance, paraphonic release hold);
   - `MIXER_SYSTEM_DSP_REFERENCE.md`: what happens to a voice block after it
     leaves the instrument (decimation, mixer, FX bus, output);
   - `EFFECTS_MODULES_DSP_REFERENCE.md`: each Effect module's DSP, binding
@@ -193,7 +228,7 @@ tap is foreground-only, like the rest of the funnel.
 
 ### 3.1 Tagged runtime slots
 
-- `InstrumentManager.c` owns `runtime_slots[6]`, a union of the five engine
+- `InstrumentManager.c` owns `runtime_slots[6]`, a union of the eight engine
   structures, 1,264 B per slot (twice the largest engine, `DrumVoice`,
   632 B), 7,584 B in SRAM1. The reserve follows `sizeof(DrumVoice)`
   automatically, so every byte added to `DrumVoice` costs 12 B of SRAM
@@ -206,6 +241,9 @@ tap is foreground-only, like the rest of the funnel.
   | Cymbal | `CymbalVoice` | 508 |
   | HiHat | `HiHatVoice` | 520 |
   | Alkaline | `AlkalineVoice` | 548 |
+  | Colloid | `ColloidVoice` | 1,248 |
+  | Tetrakt | `TetraktVoice` | 1,080 |
+  | Katran | `KatranVoice` | 1,116 |
 
   Building blocks: `OscInfo` 72 B, `ResonantFilter` 36 B, `Lfo` 124 B,
   `ModulationNode` 44 B, `SlopeEg2` 28 B, `DecayEg` 12 B,
@@ -225,14 +263,17 @@ tap is foreground-only, like the rest of the funnel.
 - **Borrowing rule:** `instrumentManager_runtimeInstance(slot)` and the
   private per-type accessors return a pointer for immediate use only. Never
   keep one across a Scene or Instrument change.
-- **Type limits:** each type has flags: Drum, Snare, Alkaline, Colloid and
-  Tetrakt are Basic; Cymbal and HiHat are Basic (since S094 P2; were
-  Advanced). HiHat is also Choke. Advanced Colloid (`clx`) and Advanced
+- **Type limits:** each type has flags: Drum, Snare, Alkaline, Colloid,
+  Tetrakt and Katran are Basic; Cymbal and HiHat are Basic (since S094 P2;
+  were Advanced). HiHat is also Choke. Advanced Colloid (`clx`) and Advanced
   Alkaline (`alx`) are Advanced (S099). A Scene may hold at most two
   Advanced instruments (`instrumentManager_typeSelectableForSceneSlot()`).
   Advanced types run the same engine as their Basic counterparts plus a
   BBD chorus pass. The engine map (`instrumentManager_typeEngine()`) routes
-  `clx` to the Colloid engine and `alx` to the Alkaline engine.
+  `clx` to the Colloid engine and `alx` to the Alkaline engine. `kat`
+  routes to its own Katran engine. Katran claims 2 FxBuffer voice units
+  per slot (the per-slot cap), so six Katran slots would consume all 12
+  voice units.
 
 ### 3.2 Dispatch functions
 
@@ -269,6 +310,26 @@ type-specific:
 `_transient()`, `_recalcSlotFilter()` and `_slotUsesSrr()` keep their
 `default:` answers (0 / no-op): Alkaline has no filter object, slope
 envelope, distortion stage, transient, prewarp recalc or SRR.
+
+**Trigger flags (S106 P4/P5).** `seq_triggerVoiceEx(voiceNr, vol, note,
+reset, layers, cond)` extends `seq_triggerVoice()` with two additional
+bytes: `layers` carries `SEQ_TRIG_HOLD` (0x40, sustain hold) and
+`SEQ_TRIG_LEGATO` (0x80, legato continuation); `cond` carries
+`COL_TRIG_FIRST` (0x01, first trigger of a chain) and `COL_TRIG_LEGATO`
+(0x02, a legato continuation). These flags reach
+`instrumentManager_triggerTrack()`, which passes them to the voice
+engine's trigger function. Currently only Colloid interprets them
+(see `COLLOID_MODULE_REFERENCE.md` §6); other engines ignore the extra
+bytes and trigger normally.
+
+**Type guard (S106 P5).** `instrumentManager_descriptorInEntry(slot)`
+returns 1 when the slot's loaded descriptor pointer matches what the
+foreground's `runtime_slots[slot]` entry expects. The Scene-change crash
+fix (G1/G2) uses this guard before calling any voice accessor during a
+buffer-exchange race: if the slot's instrument type changed between the
+foreground's setup and the render, the accessor could read fields at
+wrong offsets. Guards added at the two critical sites in
+`InstrumentManager.c` where a descriptor read follows a Scene switch.
 
 ---
 
@@ -408,12 +469,20 @@ before the Morph image on every slot reset. Defined values:
 |---|---|---|---|
 | 0 | `T+D` | `Trns+Drv` | transient click + mix-in + filter drive + ZDF + distortion + SRR (the original chain, bit-identical to pre-S089) |
 | 1 | `WFd` | `WavFldr` | **wavefolder** (ahead of filter) + filter drive + ZDF + distortion + SRR |
+| 2 | `Spc` | `Space` | **stereo spatializer** (VoiceSpace, S101 P3) — replaces transient + post-chain drive + SRR with a stereo spatializer |
 
-Both chains pay the same fixed costs (ZDF filter, post-chain amp/velocity
-ramps, distortion, SRR). The chain type is bound via `IM_SPECIAL_VOICE_CHAIN`
-(enum value 22, `InstrumentManager.h:193`). The transient sub-page layout is
-`wav vol frq chn`. Under WFd, the `wav`/`vol`/`frq` cells drive the fold
-(type, depth, and a per-type secondary control).
+`VOICE_CHAIN_SPACE 2u`, `VOICE_CHAIN_COUNT 3u`. Both T+D and WFd chains pay
+the same fixed costs (ZDF filter, post-chain amp/velocity ramps, distortion,
+SRR). The Spc chain replaces transient + post-chain drive + SRR with a
+stereo spatializer (VoiceSpace, 80 B per voice, mirrored ring
+2,176+32 = one FxBuffer unit). Form E: both taps interpolated, 48/54
+instructions/sample. Time exponential 1.0–49.3 ms, feedback ±0.97,
+spread 0–127. Five cells: tim/fbk/spr on click sub-page, spt/spc on mix
+page. `chn` is not automatable. The chain type is bound via
+`IM_SPECIAL_VOICE_CHAIN` (enum value 22, `InstrumentManager.h:193`). The
+transient sub-page layout is `wav vol frq chn`. Under WFd, the
+`wav`/`vol`/`frq` cells drive the fold (type, depth, and a per-type
+secondary control).
 
 ### 5.1 Drum (`DrumVoice.c`, Basic)
 
@@ -603,10 +672,16 @@ oscillator render in `osc_positionBendApply(&osc, 1)` /
 ```
 modOsc (gain fmModAmount1) + modOsc2 (gain fmModAmount2), saturating --> mod
 osc phase-modulated by mod (FM, gain 1.0)                           --> buf
-ZDF filter                                                          --> buf
+LP filter                                                           --> buf
 transient                                                           --> mod
 fused post-chain: buf + mod (saturating) → amp gain → distortion
 ```
+
+**LP filter (S101 P3).** The low-pass on Cymbal (and HiHat) is now a TPT
+low-pass (`voiceSpace_lp1()`), 29+3 instructions/sample, no division. It
+replaces the ZDF LP (101+3 instructions/sample, 3 VDIV) in every chain.
+Input cubic u−u³/27, output cubic c(0.967−0.1340c²). Same list position,
+same label `LP`.
 
 ### 5.4 HiHat (`HiHat.c`, Advanced + Choke)
 
@@ -914,9 +989,11 @@ function's per-sample loops with a P2 baseline and fails if one grew.
   interpolators' `itg + 1` read (S086). The S087 sample/wavetable readers
   use Q20.12 phase (`OSC_SAMPLE_PHASE_SHIFT` 12), supporting up to 2²⁰
   points per sample (§6.1.4).
-- **Wavetables:** `sawTable`, `triTable`, `recTable` (`wavetable.c`) are 11
-  band-limited octaves × 1,024 samples (22,528 B each, program flash), every
-  level peaking at 32,767. `osc_isTableWave()` names this set. `osc_setFreq()` picks the
+- **Wavetables:** `stockTableRows[31][1024]` (`wavetable.c`, S101) merges
+  the former `sawTable`, `triTable` and `recTable` into one 31-row ×
+  1,024-sample array (63,488 B program flash). `sawTable`/`recTable`/`triTable`
+  are row-pointer macros. Level 0 is lifted to 1 for saw/rec (was silent).
+  `osc_isTableWave()` names this set. `osc_setFreq()` picks the
   octave with `freqToTableIndex()`: the number of the ten edges
   `osc_octaveEdgeHz[k] = 440·2^(k − 5.75)` Hz (16.35 Hz … 8,372 Hz) at or
   below the frequency. All ten compares always run. (Before S073 this was
@@ -1261,20 +1338,21 @@ to avoid zipper noise.
 
 ### 6.4 Transient generator (`transientGenerator.c`)
 
-Plays one of the `transientData` samples (26,460 B in flash) from its start
-on trigger, at pitch `transient->pitch`, scaled by `volume`. Modes 0 (snap
-envelope) and 1 (phase offset at trigger) produce no sample.
+Plays a transient sample from its start on trigger, at pitch
+`transient->pitch`, scaled by `volume`. Modes 0 (snap envelope) and 1
+(phase offset at trigger) produce no sample.
 
-**Sample click list (S087 P3).** The click/transient selector is extended:
-Snp, Ofs, 12 built-in clicks, then one entry per installed sample (`s01`,
-`s02`, …). One-shots only, no loop or wavetable entries. Compact cells show
-`sNN`; the single-parameter view shows the sample's 8-character name on the
-left. `frq` sets the speed (1.0 = file's own rate); `vol` applied on top of
+**Transient list (S101).** The built-in click loop (`transientData`,
+26,460 B flash) is removed. The 12 built-in transients are now card
+samples at `SD_CARD/samples/LXR*.wav`. The transient selector is: Snp,
+Ofs, then installed card samples. `TRANSIENT_USER_FIRST` 2. One-shots
+only, no loop or wavetable entries. Compact cells show `sNN`; the
+single-parameter view shows the sample's 8-character name on the left.
+`frq` sets the speed (1.0 = file's own rate); `vol` applied on top of
 install normalisation. Silent at the end until the next hit. After a
 reinstall: stored value past installed samples → last sample; no samples →
-last built-in click with one silent block first. CPU: 20 instructions per
-sample for the new sample loop vs 22 for built-in clicks. Switching between
-a built-in click and a sample mid-hit stays silent until the next trigger.
+silent. CPU: 20 instructions per sample for the sample loop. Switching
+between samples mid-hit stays silent until the next trigger.
 
 ### 6.5 Wavefolder (`voiceFold.c/.h`) — S089 P2
 

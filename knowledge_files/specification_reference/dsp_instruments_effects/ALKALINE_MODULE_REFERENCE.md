@@ -10,7 +10,8 @@ DSP pipeline alongside the other five types, see
 
 - **Sessions:** S092 (design), S093 P3–P6 (implementation), S094, S099
   P1/P2 (R-S chopped PWM wave, Advanced Alkaline `alx` with BBD chorus,
-  REx tried and removed, R-S width narrowed, effect page rework).
+  REx tried and removed, R-S width narrowed, effect page rework),
+  S101 P1 (half-rate Alkaline BBD chorus `BBD_ALK_HALF_RATE`).
 - **Type:** `INSTRUMENT_TYPE_ALK` (Basic) and `INSTRUMENT_TYPE_ALX`
   (Advanced Alkaline, S099). The Basic Alkaline may take any of the six
   slots without counting towards the Advanced limit. The Advanced Alkaline
@@ -342,14 +343,23 @@ loops exact.
 
 Basic class: may take any slot. `slotUsesSrr()` returns 0 (no SRR, D4).
 
-**Advanced Alkaline (`alx`, S099):** the Basic engine plus a BBD chorus
-pass with stereo output via `right[32]`. `bbdChorus_renderAlkaline()` runs
-the mono-in chorus form at full rate (not half-rate). AlkalineVoice 640 B
-(was 564 B; still inside the 1,264 B union slot). 35 rows, with tone/drive/width
-derived (tone fixed at `BBD_ALK_TONE` 73 / 9 kHz; drive follows post-filter
-drive byte; width from `BBD_ALK_WIDTH(dpt)`). Effect page (fx/dpt/rte/mix)
-on page 4 (5th SELECT click). Estimated Advanced cost: ≈18,900–19,670
-cycles/block (depending on CPI), well inside the 21,803 Advanced cap.
+**Advanced Alkaline (`alx`, S099; chorus half-rate S101):** the Basic
+engine plus a BBD chorus pass with stereo output via `right[32]`.
+The chorus now runs at half rate (`BBD_ALK_HALF_RATE` 1, default on;
+S101 P1). The single full-rate loop is split into three half-rate loops:
+`bbd_alkWH()` (write, 17 instructions/pair), `bbd_alkTH()` (tap,
+33 instructions/pair), and `bbd_alkAH()` = write + left tap. The split
+removes stack spills, saving 12 instructions/sample (~0.45-0.55 k/block).
+Result is bit-identical to the one-loop full-rate form. Sound: wet
+bandwidth ~11 kHz; BBD clip harmonics fold; at 6 kHz wet -2.46 dB vs
+full rate (matches Colloid's half-rate form). Laws: CH-AHALF, CH-GUARD
+extended, CH-ALK adapted. AlkalineVoice 640 B (was 564 B; still inside
+the 1,264 B union slot). 35 rows, with tone/drive/width derived (tone
+fixed at `BBD_ALK_TONE` 73 / 9 kHz; drive follows post-filter drive byte;
+width from `BBD_ALK_WIDTH(dpt)`). Effect page (fx/dpt/rte/mix) on page 4
+(5th SELECT click). Chorus cost: 47.8 instructions/sample (was 59.8
+full-rate). Estimated Advanced cost: ~18,500-19,300 cycles/block
+(depending on CPI), well inside the 21,803 Advanced cap.
 
 ### 7.2 Budget rules
 

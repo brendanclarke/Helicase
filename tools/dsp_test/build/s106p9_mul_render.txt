@@ -1,0 +1,1540 @@
+== audio_check_and_render.part.0
+stmdb sp!, {r4, r5, r6, r7, r8, r9, sl, fp, lr}
+vpush {d8-d9}
+vldr s16, [pc, #568] @ <audio_check_and_render.part.0+0x244>
+sub sp, #260 @ 0x104
+vldr s18, [pc, #568] @ <audio_check_and_render.part.0+0x248>
+vldr s17, [pc, #568] @ <audio_check_and_render.part.0+0x24c>
+ldr r3, [pc, #568] @ (<audio_check_and_render.part.0+0x250>)
+ldrb r3, [r3, #13]
+cmp r3, #2
+beq.w <audio_check_and_render.part.0+0x648>
+ldr r3, [pc, #556] @ (<audio_check_and_render.part.0+0x250>)
+movs r0, #0
+ldr r1, [pc, #556] @ (<audio_check_and_render.part.0+0x254>)
+movs r7, #1
+ldrb.w r2, [r3, #2806] @ 0xaf6
+ldrb.w r3, [r3, #2806] @ 0xaf6
+add.w r2, r2, r2, lsl #1
+str r0, [sp, #20]
+add.w r3, r3, r3, lsl #1
+add.w r0, r1, #1536 @ 0x600
+add.w r2, r1, r2, lsl #8
+ldr.w r9, [pc, #548] @ <audio_check_and_render.part.0+0x268>
+add.w r3, r0, r3, lsl #8
+str r2, [sp, #40] @ 0x28
+str r3, [sp, #36] @ 0x24
+ldr r3, [pc, #520] @ (<audio_check_and_render.part.0+0x258>)
+ldr r3, [r3, #4]
+str r3, [sp, #24]
+mrs r1, PRIMASK
+cpsid i
+ldr r2, [pc, #500] @ (<audio_check_and_render.part.0+0x250>)
+movs r6, #0
+ldrb.w r3, [r2, #2807] @ 0xaf7
+ldrb.w r5, [r2, #2808] @ 0xaf8
+ldrb.w r4, [r2, #2809] @ 0xaf9
+cmp r3, r5
+beq.n <audio_check_and_render.part.0+0xae>
+addw ip, r2, #2812 @ 0xafc
+ldr.w r0, [ip, r3, lsl #2]
+add.w lr, sp, r6, lsl #2
+adds r3, #1
+uxtb r2, r0
+str.w r0, [lr, #128] @ 0x80
+and.w r3, r3, #31
+asr.w r0, r4, r2
+lsl.w r2, r7, r2
+cmp r3, r5
+bic.w r4, r4, r2
+and.w r2, r0, #1
+add.w r0, sp, r6
+add.w r6, r6, #1
+strb.w r2, [r0, #96] @ 0x60
+uxtb r6, r6
+bne.n <audio_check_and_render.part.0+0x72>
+ldr r2, [pc, #420] @ (<audio_check_and_render.part.0+0x250>)
+strb.w r3, [r2, #2807] @ 0xaf7
+ldr r2, [pc, #416] @ (<audio_check_and_render.part.0+0x250>)
+mov.w r8, #0
+ldrb.w r3, [r2, #2940] @ 0xb7c
+strb.w r8, [r2, #2809] @ 0xaf9
+uxtb r3, r3
+str r3, [sp, #8]
+mrs r3, PRIMASK
+cpsid i
+ldrb.w sl, [r2, #2941] @ 0xb7d
+mov r0, r2
+ldrb.w r2, [r2, #2942] @ 0xb7e
+uxtb.w sl, sl
+strb.w r8, [r0, #2941] @ 0xb7d
+uxtb r5, r2
+strb.w r8, [r0, #2942] @ 0xb7e
+msr PRIMASK, r3
+msr PRIMASK, r1
+b.n <audio_check_and_render.part.0+0xf2>
+add.w r8, r8, #1
+cmp.w r8, #7
+beq.n <audio_check_and_render.part.0+0x136>
+lsl.w r3, r7, r8
+tst.w sl, r3
+beq.n <audio_check_and_render.part.0+0xe8>
+uxtb.w r3, r8
+ldr r1, [pc, #332] @ (<audio_check_and_render.part.0+0x250>)
+ldr r2, [pc, #344] @ (<audio_check_and_render.part.0+0x25c>)
+cmp r3, #5
+it cs
+movcs r3, #5
+add r1, r3
+ldrb.w r1, [r1, #2144] @ 0x860
+cmp r1, #10
+add r2, r1
+bhi.n <audio_check_and_render.part.0+0xe8>
+ldrb.w r2, [r2, #168] @ 0xa8
+cmp r2, #5
+bne.n <audio_check_and_render.part.0+0xe8>
+ldr r2, [pc, #320] @ (<audio_check_and_render.part.0+0x260>)
+mov.w r0, #1264 @ 0x4f0
+add.w r8, r8, #1
+mla r0, r0, r3, r2
+bl <Colloid_changeArm>
+cmp.w r8, #7
+bne.n <audio_check_and_render.part.0+0xf2>
+cmp r6, #0
+beq.n <audio_check_and_render.part.0+0x1f6>
+mov.w fp, #1
+add.w r8, sp, #96 @ 0x60
+add.w sl, sp, #128 @ 0x80
+strd r4, r5, [sp, #12]
+mov r4, fp
+mov fp, r8
+b.n <audio_check_and_render.part.0+0x15a>
+cmp r6, r4
+add.w r2, r4, #1
+beq.n <audio_check_and_render.part.0+0x1f2>
+mov r4, r2
+add.w r2, sl, r4, lsl #2
+ldrb.w r8, [fp], #1
+ldrb.w r5, [r2, #-4]
+mov r0, r5
+bl <preset_applyDeferredSceneSlotForTrigger>
+cmp.w r8, #0
+beq.n <audio_check_and_render.part.0+0x150>
+cmp r5, #6
+ite ls
+movls.w r8, #0
+movhi.w r8, #1
+cmp.w r8, #0
+bne.n <audio_check_and_render.part.0+0x150>
+mov r0, r5
+bl <seq_restoreAutomatedParameters.part.0>
+cmp r5, #5
+mov r1, r5
+ldr r3, [pc, #212] @ (<audio_check_and_render.part.0+0x264>)
+it cs
+movcs r1, #5
+lsl.w lr, r7, r1
+b.n <audio_check_and_render.part.0+0x1a8>
+add.w r8, r8, #1
+add.w r3, r3, #388 @ 0x184
+cmp.w r8, #6
+beq.n <audio_check_and_render.part.0+0x150>
+ldrb r2, [r3, #0]
+cmp r2, #0
+beq.n <audio_check_and_render.part.0+0x19a>
+ldrb r2, [r3, #2]
+tst.w r2, lr
+beq.n <audio_check_and_render.part.0+0x19a>
+ldr r3, [pc, #152] @ (<audio_check_and_render.part.0+0x250>)
+mov.w r2, #388 @ 0x184
+mla r2, r2, r8, r3
+ldrb.w ip, [r2, #2944] @ 0xb80
+cmp.w ip, #2
+bne.n <audio_check_and_render.part.0+0x150>
+ldrb.w r2, [r2, #2947] @ 0xb83
+cmp r2, #0
+beq.n <audio_check_and_render.part.0+0x150>
+uxtb.w r8, r8
+mov r0, r5
+str r1, [sp, #28]
+mov r2, r8
+bl <midiNoteMode_flushRelease.lto_priv.0>
+mov r2, r8
+ldr r1, [sp, #28]
+mov r0, r5
+bl <midiNoteMode_queueState.lto_priv.0>
+cmp r6, r4
+add.w r2, r4, #1
+bne.n <audio_check_and_render.part.0+0x158>
+ldrd r4, r5, [sp, #12]
+cmp r4, #0
+beq.n <audio_check_and_render.part.0+0x2aa>
+lsls r3, r4, #31
+bpl.n <audio_check_and_render.part.0+0x21c>
+mov.w r8, #0
+and.w r4, r4, #254 @ 0xfe
+mov sl, r8
+add sl, r9
+mov r0, r8
+bl <seq_restoreAutomatedParameters.part.0>
+ldrb.w r3, [sl, #928] @ 0x3a0
+lsls r2, r3, #31
+bmi.n <audio_check_and_render.part.0+0x26c>
+cmp r4, #0
+beq.n <audio_check_and_render.part.0+0x2aa>
+mov.w r8, #0
+add.w r8, r8, #1
+uxtb.w r8, r8
+lsl.w r3, r7, r8
+mov sl, r8
+tst r3, r4
+uxtb r2, r3
+beq.n <audio_check_and_render.part.0+0x220>
+cmp.w r8, #6
+bic.w r4, r4, r2
+bls.n <audio_check_and_render.part.0+0x208>
+cmp r4, #0
+bne.n <audio_check_and_render.part.0+0x21c>
+b.n <audio_check_and_render.part.0+0x2aa>
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+cmp.w r8, #5
+mov sl, r8
+ldr r3, [pc, #624] @ (<audio_check_and_render.part.0+0x4e4>)
+it cs
+movcs.w sl, #5
+add r3, sl
+ldrb.w r3, [r3, #2144] @ 0x860
+cmp r3, #10
+bhi.n <audio_check_and_render.part.0+0x1f6>
+ldr r2, [pc, #608] @ (<audio_check_and_render.part.0+0x4e8>)
+add r3, r2
+ldrb.w r3, [r3, #168] @ 0xa8
+cmp r3, #5
+bne.n <audio_check_and_render.part.0+0x1f6>
+mov r0, r8
+bl <seq_trackStepSamples>
+ldr r3, [pc, #596] @ (<audio_check_and_render.part.0+0x4ec>)
+mov r1, r0
+mov.w r0, #1264 @ 0x4f0
+mla r0, r0, sl, r3
+bl <Colloid_gateRenew>
+cmp r4, #0
+bne.n <audio_check_and_render.part.0+0x1fa>
+ldrb.w r2, [r9, #935] @ 0x3a7
+ldrb.w r3, [r9, #936] @ 0x3a8
+uxtb.w fp, r2
+cmp r3, #0
+bne.w <audio_check_and_render.part.0+0xb56>
+bl <seq_rampConsumeSteps.lto_priv.0>
+ldrb.w r3, [r9, #972] @ 0x3cc
+cmp r3, #0
+beq.w <audio_check_and_render.part.0+0x412>
+ldr r3, [pc, #536] @ (<audio_check_and_render.part.0+0x4e4>)
+ldrb.w r3, [r3, #2940] @ 0xb7c
+cmp fp, r3
+bcs.w <audio_check_and_render.part.0+0x3d8>
+add.w r3, r9, fp, lsl #2
+ldrh.w r4, [r3, #976] @ 0x3d0
+ldrh.w r2, [r3, #978] @ 0x3d2
+ldr r3, [sp, #8]
+uxth r4, r4
+uxth r2, r2
+cmp r3, fp
+bhi.n <audio_check_and_render.part.0+0x2f0>
+lsls r0, r4, #20
+bpl.n <audio_check_and_render.part.0+0x3d8>
+ubfx sl, r4, #7, #3
+ubfx r8, r2, #0, #9
+cmp.w sl, #7
+mov r3, sl
+beq.n <audio_check_and_render.part.0+0x3f6>
+add.w r1, r9, sl
+ldrb.w r1, [r1, #1492] @ 0x5d4
+str r1, [sp, #12]
+add.w fp, fp, #1
+ldr.w r1, [r9, #1500] @ 0x5dc
+uxtb.w fp, fp
+cbz r1, <audio_check_and_render.part.0+0x32a>
+mov.w r0, r8, lsr #3
+ldrb r0, [r1, r0]
+and.w r1, r2, #7
+lsl.w r1, r7, r1
+tst r0, r1
+bne.n <audio_check_and_render.part.0+0x2ca>
+ldr.w r1, [r9, #1504] @ 0x5e0
+cbz r1, <audio_check_and_render.part.0+0x33a>
+ldrb.w r0, [r9, #1508] @ 0x5e4
+cmp r0, r3
+beq.w <audio_check_and_render.part.0+0x88a>
+lsls r1, r4, #21
+bpl.n <audio_check_and_render.part.0+0x2ca>
+lsrs r1, r2, #9
+cmp.w r8, #384 @ 0x180
+str r3, [sp, #28]
+str r1, [sp, #16]
+bcs.w <audio_check_and_render.part.0+0xa40>
+movs r2, #1
+mov r1, r8
+ldr r0, [sp, #12]
+bl <instrumentManager_targetValid>
+ldr r3, [sp, #28]
+cmp r0, #0
+beq.n <audio_check_and_render.part.0+0x2ca>
+cmp.w sl, #6
+beq.w <audio_check_and_render.part.0+0xd24>
+ldr r0, [pc, #392] @ (<audio_check_and_render.part.0+0x4f0>)
+mov.w r1, r8, lsr #6
+and.w r2, r8, #63 @ 0x3f
+str r3, [sp, #28]
+add.w ip, r0, r1, lsl #3
+ldr.w r1, [r0, r1, lsl #3]
+ldr.w r0, [ip, #4]
+rsb ip, r2, #32
+lsrs r1, r2
+subs r2, #32
+lsl.w ip, r0, ip
+lsr.w r2, r0, r2
+orr.w r1, r1, ip
+orrs r1, r2
+lsls r3, r1, #31
+bmi.n <audio_check_and_render.part.0+0x2ca>
+mov r1, r8
+ldr r2, [sp, #16]
+ldr r0, [sp, #12]
+bl <seq_writeInstrumentAutomation.lto_priv.0>
+mov r1, r0
+cmp r0, #0
+beq.n <audio_check_and_render.part.0+0x2ca>
+tst.w r4, #2048 @ 0x800
+ldr r3, [sp, #28]
+bne.n <audio_check_and_render.part.0+0x2ca>
+cmp.w sl, #7
+beq.n <audio_check_and_render.part.0+0x2ca>
+add.w r2, r9, sl
+ldrb.w r0, [r2, #1492] @ 0x5d4
+cmp r0, #15
+bls.w <audio_check_and_render.part.0+0x102a>
+cmp r0, #16
+bne.n <audio_check_and_render.part.0+0x2ca>
+ldr r2, [pc, #284] @ (<audio_check_and_render.part.0+0x4e4>)
+ldrb.w r2, [r2, #2273] @ 0x8e1
+cmp r2, #0
+beq.w <audio_check_and_render.part.0+0x2ca>
+ldr r2, [pc, #288] @ (<audio_check_and_render.part.0+0x4f4>)
+b.w <audio_check_and_render.part.0+0x1034>
+mrs r2, PRIMASK
+cpsid i
+ldr r3, [pc, #260] @ (<audio_check_and_render.part.0+0x4e4>)
+ldrb.w r3, [r3, #2940] @ 0xb7c
+cmp fp, r3
+bcs.n <audio_check_and_render.part.0+0x3fe>
+ldr r3, [sp, #8]
+cmp r3, fp
+bls.w <audio_check_and_render.part.0+0xb88>
+msr PRIMASK, r2
+b.n <audio_check_and_render.part.0+0x2ca>
+ldrb.w r1, [r9, #1488] @ 0x5d0
+str r1, [sp, #12]
+b.n <audio_check_and_render.part.0+0x30a>
+movs r3, #0
+ldr r1, [pc, #224] @ (<audio_check_and_render.part.0+0x4e4>)
+strb.w r3, [r1, #2940] @ 0xb7c
+strb.w r3, [r9, #972] @ 0x3cc
+strb.w r3, [r9, #935] @ 0x3a7
+msr PRIMASK, r2
+cmp r6, #0
+beq.n <audio_check_and_render.part.0+0x4e0>
+add.w fp, sp, #128 @ 0x80
+add.w sl, sp, #96 @ 0x60
+str r5, [sp, #28]
+add.w r3, fp, r6, lsl #2
+str r3, [sp, #8]
+ldrb.w r4, [fp]
+ldrb.w r6, [fp, #2]
+cmp r4, #6
+bhi.n <audio_check_and_render.part.0+0x4be>
+cmp r4, #5
+ldrb.w r3, [sl]
+mov r5, r4
+ldrb.w r8, [fp, #1]
+it cs
+movcs r5, #5
+cmp r4, #4
+str r3, [sp, #12]
+ldrb.w r3, [fp, #3]
+bhi.w <audio_check_and_render.part.0+0x78e>
+ldr r1, [pc, #168] @ (<audio_check_and_render.part.0+0x4f8>)
+mov.w r0, #1065353216 @ ADDR
+ldr r2, [pc, #140] @ (<audio_check_and_render.part.0+0x4e4>)
+add.w r1, r1, r5, lsl #2
+add r2, r5
+str r0, [r1, #0]
+ldr r1, [pc, #156] @ (<audio_check_and_render.part.0+0x4fc>)
+ldrb.w r2, [r2, #2144] @ 0x860
+add.w r1, r1, r5, lsl #2
+vstr s16, [r1]
+cmp r2, #9
+bhi.n <audio_check_and_render.part.0+0x4be>
+tbh [pc, r2, lsl #1]
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+mov.w r1, #1264 @ 0x4f0
+ldr r2, [pc, #92] @ (<audio_check_and_render.part.0+0x4ec>)
+mla r2, r1, r5, r2
+lsls r1, r3, #25
+bpl.w <audio_check_and_render.part.0+0xbf0>
+mvn.w r0, #2147483648 @ ADDR
+str r0, [sp, #0]
+sbfx r0, r3, #6, #2
+mov r1, r5
+ldr r5, [sp, #12]
+and.w r0, r0, #2
+mov r3, r8
+cmp r5, #0
+it ne
+orrne.w r0, r0, #1
+str r0, [sp, #4]
+mov r0, r2
+mov r2, r6
+bl <Colloid_triggerVoice>
+mov r1, r6
+mov r0, r4
+bl <busComp_sidechainTrigger>
+add.w r0, r4, #8
+add.w fp, fp, #4
+add.w sl, sl, #1
+uxtb r0, r0
+bl <led_pulseLed>
+ldr r3, [sp, #8]
+cmp fp, r3
+bne.n <audio_check_and_render.part.0+0x426>
+ldr r5, [sp, #28]
+movs r4, #0
+b.n <audio_check_and_render.part.0+0x506>
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+adds r4, #1
+cmp r4, #7
+beq.n <audio_check_and_render.part.0+0x542>
+lsl.w r3, r7, r4
+tst r5, r3
+beq.n <audio_check_and_render.part.0+0x500>
+uxtb r3, r4
+ldr r1, [pc, #736] @ (<audio_check_and_render.part.0+0x7f4>)
+ldr r2, [pc, #740] @ (<audio_check_and_render.part.0+0x7f8>)
+cmp r3, #5
+it cs
+movcs r3, #5
+add r1, r3
+ldrb.w r1, [r1, #2144] @ 0x860
+cmp r1, #10
+add r2, r1
+bhi.n <audio_check_and_render.part.0+0x500>
+ldrb.w r2, [r2, #168] @ 0xa8
+cmp r2, #5
+bne.n <audio_check_and_render.part.0+0x500>
+ldr r2, [pc, #716] @ (<audio_check_and_render.part.0+0x7fc>)
+mov.w r0, #1264 @ 0x4f0
+adds r4, #1
+mla r0, r0, r3, r2
+bl <Colloid_changeDecide>
+cmp r4, #7
+bne.n <audio_check_and_render.part.0+0x506>
+bl <seq_rampConsumeSteps.lto_priv.0>
+ldrb.w r3, [r9, #2763] @ 0xacb
+adds r3, #1
+uxtb r3, r3
+cmp r3, #2
+bhi.w <audio_check_and_render.part.0+0x8b2>
+strb.w r3, [r9, #2763] @ 0xacb
+ldr r3, [pc, #676] @ (<audio_check_and_render.part.0+0x800>)
+ldr r0, [sp, #24]
+ldr r3, [r3, #4]
+ldr.w r2, [r9, #2764] @ 0xacc
+subs r3, r3, r0
+ldr.w r1, [r9, #2768] @ 0xad0
+add r2, r3
+cmp r3, r1
+str.w r2, [r9, #2764] @ 0xacc
+bls.n <audio_check_and_render.part.0+0x576>
+str.w r3, [r9, #2768] @ 0xad0
+mrs r4, BASEPRI
+movs r3, #96 @ 0x60
+msr BASEPRI, r3
+dsb sy
+isb sy
+ldr r2, [sp, #36] @ 0x24
+ldr r5, [sp, #20]
+adds r1, r2, r5
+ldr r2, [sp, #40] @ 0x28
+adds r0, r2, r5
+bl <mixer_calcNextSampleBlock>
+msr BASEPRI, r4
+dsb sy
+isb sy
+add.w r3, r5, #256 @ 0x100
+cmp.w r3, #768 @ 0x300
+str r3, [sp, #20]
+bne.w <audio_check_and_render.part.0+0x4e>
+mrs r1, PRIMASK
+cpsid i
+ldr r0, [pc, #572] @ (<audio_check_and_render.part.0+0x7f4>)
+ldr r3, [pc, #580] @ (<audio_check_and_render.part.0+0x800>)
+ldr r3, [r3, #4]
+ldr r2, [r0, #0]
+str r3, [r0, #0]
+subs r3, r3, r2
+ldr r2, [r0, #4]
+add r2, r3
+str r2, [r0, #4]
+ldrb r2, [r0, #13]
+cmp r2, #1
+bhi.n <audio_check_and_render.part.0+0x5d4>
+ldr r2, [r0, #8]
+add r3, r2
+str r3, [r0, #8]
+ldr r0, [pc, #540] @ (<audio_check_and_render.part.0+0x7f4>)
+ldrb r3, [r0, #13]
+cmp r3, #1
+bhi.n <audio_check_and_render.part.0+0x60a>
+ldrb.w r3, [r9, #2772] @ 0xad4
+ldrb.w r2, [r0, #2806] @ 0xaf6
+add r3, r0
+uxtb r2, r2
+strb r2, [r3, #16]
+ldrb.w r3, [r9, #2772] @ 0xad4
+eor.w r3, r3, #1
+strb.w r3, [r9, #2772] @ 0xad4
+ldrb.w r3, [r0, #2806] @ 0xaf6
+eor.w r3, r3, #1
+strb.w r3, [r0, #2806] @ 0xaf6
+ldrb r3, [r0, #13]
+adds r3, #1
+uxtb r3, r3
+strb r3, [r0, #13]
+msr PRIMASK, r1
+ldr.w r3, [r9, #2776] @ 0xad8
+adds r3, #1
+str.w r3, [r9, #2776] @ 0xad8
+ldrb.w r3, [r9, #2780] @ 0xadc
+lsls r2, r3, #31
+bpl.w <audio_check_and_render.part.0+0x16>
+cpsid i
+ldrb.w r3, [r9, #2780] @ 0xadc
+and.w r2, r3, #254 @ 0xfe
+uxtb r3, r3
+strb.w r2, [r9, #2780] @ 0xadc
+cpsie i
+lsls r3, r3, #31
+bpl.w <audio_check_and_render.part.0+0x16>
+bl <timebase_serviceFrontPanelInput.part.0>
+ldr r3, [pc, #436] @ (<audio_check_and_render.part.0+0x7f4>)
+ldrb r3, [r3, #13]
+cmp r3, #2
+bne.w <audio_check_and_render.part.0+0x20>
+add sp, #260 @ 0x104
+vpop {d8-d9}
+ldmia.w sp!, {r4, r5, r6, r7, r8, r9, sl, fp, pc}
+mov r0, r4
+bl <seq_trackStepSamples>
+ldr r2, [pc, #416] @ (<audio_check_and_render.part.0+0x7fc>)
+str r0, [sp, #0]
+mov.w r0, #1264 @ 0x4f0
+mov r3, r8
+mov r1, r5
+mla r0, r0, r5, r2
+mov r2, r6
+bl <Alkaline_triggerVoice>
+b.n <audio_check_and_render.part.0+0x4be>
+ldr r3, [pc, #392] @ (<audio_check_and_render.part.0+0x7fc>)
+mov.w r0, #1264 @ 0x4f0
+mov r1, r5
+mov r2, r6
+mla r0, r0, r5, r3
+sub.w r3, r4, #6
+str.w r8, [sp]
+clz r3, r3
+lsrs r3, r3, #5
+bl <HiHat_triggerVoice.part.0>
+b.n <audio_check_and_render.part.0+0x4be>
+ldr r2, [pc, #360] @ (<audio_check_and_render.part.0+0x7fc>)
+mov.w r0, #1264 @ 0x4f0
+mov r3, r8
+mov r1, r5
+mla r0, r0, r5, r2
+mov r2, r6
+bl <Cymbal_triggerVoice.part.0>
+b.n <audio_check_and_render.part.0+0x4be>
+ldr r2, [pc, #336] @ (<audio_check_and_render.part.0+0x7fc>)
+mov.w r0, #1264 @ 0x4f0
+mov r3, r8
+mov r1, r5
+mla r0, r0, r5, r2
+mov r2, r6
+bl <Snare_triggerVoice.part.0>
+b.n <audio_check_and_render.part.0+0x4be>
+ldr r2, [pc, #316] @ (<audio_check_and_render.part.0+0x7fc>)
+mov.w r0, #1264 @ 0x4f0
+mov r3, r8
+mov r1, r5
+mla r0, r0, r5, r2
+mov r2, r6
+bl <Katran_triggerVoice>
+b.n <audio_check_and_render.part.0+0x4be>
+and.w r3, r3, #15
+cmp r4, #6
+str r3, [sp, #12]
+beq.w <audio_check_and_render.part.0+0xc00>
+mov.w r3, #1264 @ 0x4f0
+ldr r0, [pc, #276] @ (<audio_check_and_render.part.0+0x7fc>)
+add r2, sp, #80 @ 0x50
+mla r0, r3, r5, r0
+movs r3, #0
+str r2, [sp, #16]
+str r3, [sp, #4]
+mov r2, r6
+ldr r3, [sp, #12]
+mov r1, r5
+str r3, [sp, #0]
+mov r3, r8
+bl <Tetrakt_triggerVoice>
+add.w r3, r9, r4
+ldrb.w r0, [r3, #1492] @ 0x5d4
+ldr r3, [sp, #12]
+cbnz r3, <audio_check_and_render.part.0+0x71c>
+ldr r3, [pc, #236] @ (<audio_check_and_render.part.0+0x7fc>)
+mov.w r2, #1264 @ 0x4f0
+mla r3, r2, r5, r3
+ldrb.w r3, [r3, #1114] @ 0x45a
+str r3, [sp, #12]
+ldr r1, [sp, #16]
+str r0, [sp, #32]
+bl <midiNoteMap_load.part.0>
+lsl.w r3, r7, r4
+ldrb.w r2, [sp, #95] @ 0x5f
+ldr r0, [sp, #32]
+tst r2, r3
+beq.w <audio_check_and_render.part.0+0xce8>
+add.w r3, sp, #65 @ 0x41
+mov r2, r8
+mov r1, r4
+ldr r0, [sp, #16]
+str r3, [sp, #4]
+add r3, sp, #64 @ 0x40
+str r3, [sp, #0]
+movs r3, #0
+bl <midiNoteMap_inverse>
+cmp r0, #0
+beq.w <audio_check_and_render.part.0+0xcf8>
+mrs r3, PRIMASK
+cpsid i
+mov r0, r4
+str r3, [sp, #52] @ 0x34
+bl <midiOut_trackNoteOffLocked.lto_priv.0>
+ldrb.w r1, [sp, #64] @ 0x40
+ldr r3, [sp, #12]
+subs r2, r1, #1
+uxtb r2, r2
+cbz r3, <audio_check_and_render.part.0+0x770>
+cmp r2, #15
+bls.w <audio_check_and_render.part.0+0xd7c>
+ldr r3, [sp, #52] @ 0x34
+msr PRIMASK, r3
+b.n <audio_check_and_render.part.0+0x4be>
+ldr r2, [pc, #128] @ (<audio_check_and_render.part.0+0x7fc>)
+mov.w r0, #1264 @ 0x4f0
+mov r3, r8
+mov r1, r5
+mla r0, r0, r5, r2
+mov r2, r6
+bl <Drum_triggerVoice.part.0>
+b.n <audio_check_and_render.part.0+0x4be>
+ldr r2, [pc, #100] @ (<audio_check_and_render.part.0+0x7f4>)
+ldrb.w r2, [r2, #2272] @ 0x8e0
+cmp r2, #16
+beq.w <audio_check_and_render.part.0+0x8a0>
+cmp r2, #15
+bhi.w <audio_check_and_render.part.0+0x44e>
+movw r0, #1738 @ 0x6ca
+ldr r1, [pc, #92] @ (<audio_check_and_render.part.0+0x804>)
+mla r2, r0, r2, r1
+str r2, [sp, #16]
+movs r2, #255 @ 0xff
+ldr r1, [pc, #88] @ (<audio_check_and_render.part.0+0x808>)
+strb.w r2, [sp, #80] @ 0x50
+ldr r2, [sp, #16]
+ldrb.w r0, [r2, #1545] @ 0x609
+movs r2, #0
+ldrb.w ip, [r1]
+adds r1, #40 @ 0x28
+cmp ip, r0
+beq.n <audio_check_and_render.part.0+0x874>
+adds r2, #1
+cmp r2, #10
+bne.n <audio_check_and_render.part.0+0x7bc>
+add r2, sp, #80 @ 0x50
+ldr r1, [pc, #60] @ (<audio_check_and_render.part.0+0x80c>)
+str r3, [sp, #32]
+bl <instrumentManager_descriptorIndexByKey>
+ldr r3, [sp, #32]
+cmp r0, #0
+beq.w <audio_check_and_render.part.0+0x44e>
+ldr r2, [pc, #20] @ (<audio_check_and_render.part.0+0x7f4>)
+ldrb.w r2, [r2, #2149] @ 0x865
+cmp r2, #3
+bhi.w <audio_check_and_render.part.0+0x44e>
+tbb [pc, r2]
+.short 0x1135
+.short 0x3f41
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+ldr r1, [pc, #512] @ (<audio_check_and_render.part.0+0xa14>)
+cmp r4, #6
+bne.n <audio_check_and_render.part.0+0x85e>
+ldrb.w r2, [r9, #1516] @ 0x5ec
+lsls r0, r2, #31
+bpl.w <audio_check_and_render.part.0+0xc76>
+ldrb.w r2, [r9, #1512] @ 0x5e8
+cmp r2, #127 @ 0x7f
+vmov.f32 s14, #112 @ ADDR 1.0
+vldr s13, [pc, #492] @ <audio_check_and_render.part.0+0xa18>
+it cs
+movcs r2, #127 @ 0x7f
+vmov.f32 s12, s14
+vmov s15, r2
+vcvt.f32.s32 s15, s15
+vmul.f32 s15, s15, s18
+vfma.f32 s12, s15, s17
+vmul.f32 s15, s15, s13
+vdiv.f32 s13, s15, s12
+vsub.f32 s14, s14, s13
+vstr s14, [r1, #4]
+b.n <audio_check_and_render.part.0+0x44e>
+cmp r4, #6
+ldr r1, [pc, #448] @ (<audio_check_and_render.part.0+0xa1c>)
+beq.n <audio_check_and_render.part.0+0x816>
+ldrb.w r2, [sp, #80] @ 0x50
+ldr r0, [sp, #16]
+add r0, r2
+ldrb.w r2, [r0, #1674] @ 0x68a
+b.n <audio_check_and_render.part.0+0x824>
+ldr r1, [pc, #432] @ (<audio_check_and_render.part.0+0xa20>)
+b.n <audio_check_and_render.part.0+0x812>
+ldr r1, [pc, #432] @ (<audio_check_and_render.part.0+0xa24>)
+b.n <audio_check_and_render.part.0+0x812>
+add.w r2, r2, r2, lsl #2
+ldr r1, [pc, #428] @ (<audio_check_and_render.part.0+0xa28>)
+add.w r2, r1, r2, lsl #3
+ldrb.w r2, [r2, #2056] @ 0x808
+lsls r2, r2, #29
+bmi.w <audio_check_and_render.part.0+0x44e>
+b.n <audio_check_and_render.part.0+0x7cc>
+mov.w r0, r8, lsr #3
+ldrb r0, [r1, r0]
+and.w r1, r2, #7
+lsl.w r1, r7, r1
+tst r0, r1
+beq.w <audio_check_and_render.part.0+0x33a>
+b.n <audio_check_and_render.part.0+0x2ca>
+ldr r2, [pc, #392] @ (<audio_check_and_render.part.0+0xa2c>)
+ldrb.w r2, [r2, #2273] @ 0x8e1
+cmp r2, #0
+beq.w <audio_check_and_render.part.0+0x44e>
+ldr r2, [pc, #384] @ (<audio_check_and_render.part.0+0xa30>)
+str r2, [sp, #16]
+b.n <audio_check_and_render.part.0+0x7ac>
+movs r3, #0
+ldr r4, [pc, #380] @ (<audio_check_and_render.part.0+0xa34>)
+ldr r6, [pc, #384] @ (<audio_check_and_render.part.0+0xa38>)
+strb.w r3, [r9, #2763] @ 0xacb
+add.w r5, r4, #640 @ 0x280
+bl <seq_rampNowQ4.lto_priv.0>
+sub.w r8, r4, #76 @ 0x4c
+str r0, [sp, #8]
+b.n <audio_check_and_render.part.0+0x8de>
+cmp.w sl, #16
+beq.n <audio_check_and_render.part.0+0x9c6>
+movs r3, #0
+strh r3, [r4, #0]
+adds r4, #10
+cmp r4, r5
+beq.w <audio_check_and_render.part.0+0x558>
+ldrh r3, [r4, #0]
+cmp r3, #0
+beq.n <audio_check_and_render.part.0+0x8d6>
+subs r3, #1
+ubfx fp, r3, #0, #9
+ubfx r2, r3, #9, #7
+uxth r0, r3
+cmp.w fp, #384 @ 0x180
+ite cc
+movcc.w ip, fp, lsr #6
+movcs.w ip, #255 @ 0xff
+cmp r2, #6
+bhi.n <audio_check_and_render.part.0+0x8d2>
+add.w r3, r9, r2
+ldrb.w sl, [r3, #1492] @ 0x5d4
+cmp.w sl, #15
+bhi.n <audio_check_and_render.part.0+0x8cc>
+movw r1, #10529 @ 0x2921
+mla r1, r1, sl, r6
+add.w r1, r1, #8192 @ 0x2000
+ldrb.w r1, [r1, #2333] @ 0x91d
+asrs r1, r2
+lsls r3, r1, #31
+bpl.n <audio_check_and_render.part.0+0x8d2>
+ldr.w r1, [r9, #1500] @ 0x5dc
+cbz r1, <audio_check_and_render.part.0+0x942>
+mov.w lr, fp, lsr #3
+ldrb.w lr, [r1, lr]
+and.w r1, r0, #7
+lsl.w r1, r7, r1
+tst.w lr, r1
+bne.n <audio_check_and_render.part.0+0x8d2>
+ldr.w r1, [r9, #1504] @ 0x5e0
+cbz r1, <audio_check_and_render.part.0+0x950>
+ldrb.w lr, [r9, #1508] @ 0x5e4
+cmp lr, r2
+beq.n <audio_check_and_render.part.0+0xa00>
+cmp.w ip, #5
+bhi.n <audio_check_and_render.part.0+0x984>
+cmp.w fp, #384 @ 0x180
+bcs.n <audio_check_and_render.part.0+0x984>
+and.w r2, fp, #63 @ 0x3f
+add.w r0, r8, ip, lsl #3
+ldr.w r1, [r8, ip, lsl #3]
+ldr r0, [r0, #4]
+rsb ip, r2, #32
+lsrs r1, r2
+subs r2, #32
+lsl.w ip, r0, ip
+lsr.w r2, r0, r2
+orr.w r1, r1, ip
+orrs r1, r2
+lsls r1, r1, #31
+bmi.n <audio_check_and_render.part.0+0x8d2>
+movs r2, #1
+mov r1, fp
+mov r0, sl
+bl <instrumentManager_targetValid>
+cmp r0, #0
+beq.n <audio_check_and_render.part.0+0x8d2>
+ldrh r2, [r4, #6]
+ldrh r0, [r4, #8]
+ldr r3, [sp, #8]
+subs r0, r0, r2
+subs r2, r3, r2
+sxth.w lr, r0
+sxth.w ip, r2
+uxth r1, r2
+bic.w r2, ip, ip, asr #31
+uxth r0, r0
+cmp lr, r2
+bgt.n <audio_check_and_render.part.0+0x9d4>
+ldrb r2, [r4, #3]
+strb r2, [r4, #2]
+ldrb r1, [r4, #4]
+cmp r1, r2
+beq.n <audio_check_and_render.part.0+0x8d6>
+mov r1, fp
+mov r0, sl
+strb r2, [r4, #4]
+bl <seq_writeInstrumentAutomation.lto_priv.0>
+b.n <audio_check_and_render.part.0+0x8d6>
+ldr r3, [pc, #100] @ (<audio_check_and_render.part.0+0xa2c>)
+ldrb.w r1, [r3, #2273] @ 0x8e1
+cmp r1, #0
+beq.n <audio_check_and_render.part.0+0x8d2>
+ldr r1, [pc, #104] @ (<audio_check_and_render.part.0+0xa3c>)
+b.n <audio_check_and_render.part.0+0x918>
+cmp.w ip, #0
+ldrb r2, [r4, #2]
+ble.n <audio_check_and_render.part.0+0x9b4>
+ldrb.w ip, [r4, #3]
+mov.w lr, lr, asr #1
+sub.w ip, ip, r2
+mul.w r1, r1, ip
+cmp r1, #0
+blt.w <audio_check_and_render.part.0+0xb92>
+add r1, lr
+udiv r1, r1, r0
+uxtb r1, r1
+add r2, r1
+uxtb r2, r2
+b.n <audio_check_and_render.part.0+0x9b4>
+and.w r2, r0, #7
+mov.w r0, fp, lsr #3
+lsl.w r2, r7, r2
+ldrb r1, [r1, r0]
+tst r1, r2
+beq.n <audio_check_and_render.part.0+0x950>
+b.n <audio_check_and_render.part.0+0x8d2>
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+sub.w r2, r8, #384 @ 0x180
+uxth r3, r2
+cmp r3, #63 @ 0x3f
+bls.w <audio_check_and_render.part.0+0xba0>
+ldrb.w r3, [r9, #2238] @ 0x8be
+cbz r3, <audio_check_and_render.part.0+0xa9a>
+cmp.w sl, #7
+beq.w <audio_check_and_render.part.0+0x2ca>
+ldrb.w r1, [r9, #1488] @ 0x5d0
+add sl, r9
+cmp r1, #16
+ldrb.w r2, [sl, #1492] @ 0x5d4
+beq.w <audio_check_and_render.part.0+0xff4>
+cmp r1, #15
+bhi.w <audio_check_and_render.part.0+0x2ca>
+movw r0, #1738 @ 0x6ca
+ldr r3, [pc, #740] @ (<audio_check_and_render.part.0+0xd5c>)
+cmp r2, #16
+mla r3, r0, r1, r3
+beq.w <audio_check_and_render.part.0+0xfe6>
+cmp r2, #15
+bhi.w <audio_check_and_render.part.0+0x2ca>
+movw r0, #1738 @ 0x6ca
+ldr r1, [pc, #720] @ (<audio_check_and_render.part.0+0xd5c>)
+mla r2, r0, r2, r1
+ldrb r1, [r3, #0]
+ldrb r3, [r2, #0]
+cmp r1, r3
+bne.w <audio_check_and_render.part.0+0x2ca>
+add.w r4, r8, #64 @ 0x40
+ldr r3, [pc, #704] @ (<audio_check_and_render.part.0+0xd60>)
+uxtb r4, r4
+ldrb.w r8, [r3, #2292] @ 0x8f4
+mov r1, r4
+mov r0, r8
+bl <effects_paramAutomatable>
+cmp r0, #0
+beq.w <audio_check_and_render.part.0+0x2ca>
+cmp.w r8, #4
+bhi.w <audio_check_and_render.part.0+0x2ca>
+ldr r3, [pc, #676] @ (<audio_check_and_render.part.0+0xd64>)
+add.w r3, r3, r8, lsl #6
+ldrb.w r2, [r3, #1736] @ 0x6c8
+cmp r2, r4
+bls.w <audio_check_and_render.part.0+0x2ca>
+ldr.w r3, [r3, #1732] @ 0x6c4
+rsb r2, r4, r4, lsl #3
+adds.w r8, r3, r2, lsl #2
+beq.w <audio_check_and_render.part.0+0x2ca>
+ldrb.w r3, [r8, #22]
+lsls r1, r3, #31
+bpl.n <audio_check_and_render.part.0+0xaee>
+ldr r0, [sp, #16]
+ldr.w r3, [r8, #24]
+blx r3
+str r0, [sp, #16]
+ldrb.w r3, [r8, #21]
+ldr r2, [sp, #16]
+cmp r3, r2
+it cs
+movcs r3, r2
+ldrb.w r2, [r8, #11]
+uxtb r3, r3
+cbz r2, <audio_check_and_render.part.0+0xb0c>
+ldrb.w r2, [r8, #9]
+cmp r3, r2
+it cc
+movcc r3, r2
+movs r1, #1
+sub.w r2, r4, #32
+rsb r0, r4, #32
+lsl.w r2, r1, r2
+lsr.w r0, r1, r0
+lsls r1, r4
+orrs r2, r0
+ldr r0, [pc, #572] @ (<audio_check_and_render.part.0+0xd60>)
+add r4, r0
+strb.w r3, [r4, #2392] @ 0x958
+add.w r3, r0, #2384 @ 0x950
+ldr.w r0, [r0, #2376] @ 0x948
+orrs r0, r1
+str.w r0, [r3, #-8]
+ldr.w r0, [r3, #-4]
+orrs r0, r2
+str.w r0, [r3, #-4]
+ldr r0, [r3, #0]
+bic.w r0, r0, r1
+ldr r1, [r3, #4]
+bic.w r1, r1, r2
+str r0, [r3, #0]
+str r1, [r3, #4]
+b.w <audio_check_and_render.part.0+0x2ca>
+mrs r3, PRIMASK
+cpsid i
+movs r1, #0
+strb.w r1, [r9, #936] @ 0x3a8
+msr PRIMASK, r3
+ldr r3, [pc, #504] @ (<audio_check_and_render.part.0+0xd60>)
+movs r2, #32
+ldr r0, [pc, #508] @ (<audio_check_and_render.part.0+0xd68>)
+strh.w r1, [r3, #2493] @ 0x9bd
+add.w r3, r3, #2384 @ 0x950
+vldr d7, [pc, #476] @ <audio_check_and_render.part.0+0xd54>
+vstr d7, [r3, #-8]
+vstr d7, [r3]
+bl <memset>
+b.w <audio_check_and_render.part.0+0x2bc>
+strb.w fp, [r9, #935] @ 0x3a7
+msr PRIMASK, r2
+b.n <audio_check_and_render.part.0+0x412>
+sub.w r1, lr, r1
+udiv r1, r1, r0
+negs r1, r1
+uxtb r1, r1
+b.n <audio_check_and_render.part.0+0x9fa>
+ldr r4, [pc, #448] @ (<audio_check_and_render.part.0+0xd64>)
+add.w r0, r2, r2, lsl #1
+uxtb.w r8, r8
+add.w r0, r4, r0, lsl #3
+lsls r3, r2, #1
+ldrh.w ip, [r0, #186] @ 0xba
+ldrb.w r0, [r0, #182] @ 0xb6
+cmp r1, ip
+bls.n <audio_check_and_render.part.0+0xcb8>
+uxtb.w r1, ip
+str r1, [sp, #16]
+cmp r0, #7
+bhi.w <audio_check_and_render.part.0+0x2ca>
+add r1, pc, #4 @ (adr r1, <audio_check_and_render.part.0+0xbd0>)
+ldr.w pc, [r1, r0, lsl #2]
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+mov r0, r4
+str r2, [sp, #32]
+str r3, [sp, #16]
+bl <seq_trackStepSamples>
+ldr r3, [sp, #16]
+ldr r2, [sp, #32]
+b.n <audio_check_and_render.part.0+0x49c>
+ldr r3, [pc, #348] @ (<audio_check_and_render.part.0+0xd60>)
+add r1, sp, #80 @ 0x50
+str r4, [sp, #48] @ 0x30
+ldrb.w ip, [r3, #2272] @ 0x8e0
+ldrb.w r3, [r9, #1516] @ 0x5ec
+str r1, [sp, #16]
+str r3, [sp, #32]
+ldrb.w r3, [r9, #2736] @ 0xab0
+str r3, [sp, #44] @ 0x2c
+movs r3, #0
+movs r2, #1
+ldr r4, [sp, #32]
+mov r0, r3
+lsls r2, r3
+ands r2, r4
+bne.n <audio_check_and_render.part.0+0xc62>
+uxtb.w lr, r3
+cmp.w lr, #0
+bne.n <audio_check_and_render.part.0+0xcaa>
+ldr r0, [sp, #44] @ 0x2c
+cbnz r0, <audio_check_and_render.part.0+0xc84>
+cmp.w ip, #16
+beq.n <audio_check_and_render.part.0+0xd14>
+cmp.w ip, #15
+bhi.w <audio_check_and_render.part.0+0x1088>
+ldr r0, [sp, #44] @ 0x2c
+movw lr, #1738 @ 0x6ca
+ldr r2, [pc, #288] @ (<audio_check_and_render.part.0+0xd6c>)
+mla r2, lr, ip, r2
+add r2, r0
+ldrb.w r2, [r2, #572] @ 0x23c
+adds r3, #1
+strb r2, [r1, #0]
+cmp r3, #4
+beq.n <audio_check_and_render.part.0+0xc6e>
+adds r1, #1
+b.n <audio_check_and_render.part.0+0xc1a>
+str r4, [sp, #48] @ 0x30
+ldr r2, [pc, #268] @ (<audio_check_and_render.part.0+0xd70>)
+ldrb r2, [r3, r2]
+adds r3, #1
+cmp r3, #4
+strb r2, [r1, #0]
+bne.n <audio_check_and_render.part.0+0xc5c>
+ldr r4, [sp, #48] @ 0x30
+ldr r0, [pc, #256] @ (<audio_check_and_render.part.0+0xd74>)
+ldr r3, [sp, #16]
+b.n <audio_check_and_render.part.0+0x6f0>
+ldrb.w r2, [r9, #2736] @ 0xab0
+cmp r2, #0
+beq.n <audio_check_and_render.part.0+0xd0c>
+ldrb.w r2, [r9, #2737] @ 0xab1
+b.n <audio_check_and_render.part.0+0x824>
+ldr r0, [sp, #32]
+ldr r4, [sp, #48] @ 0x30
+and.w r0, r0, #2
+str r2, [sp, #52] @ 0x34
+ldrb.w lr, [r9, #2737] @ 0xab1
+adds r3, #1
+adds r1, #1
+uxtb r2, r3
+strb.w lr, [sp, #80] @ 0x50
+cmp r0, #0
+bne.n <audio_check_and_render.part.0+0xc60>
+cmp r2, #0
+beq.n <audio_check_and_render.part.0+0xc8e>
+ldr r2, [sp, #52] @ 0x34
+movs r0, #1
+str r4, [sp, #48] @ 0x30
+cmp.w ip, #16
+beq.n <audio_check_and_render.part.0+0xd16>
+cmp.w ip, #15
+bls.n <audio_check_and_render.part.0+0xc44>
+b.n <audio_check_and_render.part.0+0xc54>
+cmp r0, #7
+bhi.w <audio_check_and_render.part.0+0x2ca>
+addw ip, pc, #8
+ldr.w pc, [ip, r0, lsl #2]
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+mov r1, r0
+mov r2, r8
+mov r3, r6
+mov r0, r4
+bl <midiOut_trackTrigger>
+b.w <audio_check_and_render.part.0+0x4be>
+mrs r5, PRIMASK
+cpsid i
+mov r0, r4
+bl <midiOut_trackNoteOffLocked.lto_priv.0>
+msr PRIMASK, r5
+b.w <audio_check_and_render.part.0+0x4be>
+ldr r2, [sp, #16]
+ldrb.w r2, [r2, #572] @ 0x23c
+b.n <audio_check_and_render.part.0+0x824>
+ldr r0, [sp, #44] @ 0x2c
+ldr r2, [pc, #72] @ (<audio_check_and_render.part.0+0xd60>)
+ldrb.w r2, [r2, #2273] @ 0x8e1
+cmp r2, #0
+beq.n <audio_check_and_render.part.0+0xc54>
+ldr r2, [pc, #84] @ (<audio_check_and_render.part.0+0xd78>)
+b.n <audio_check_and_render.part.0+0xc4e>
+mov r1, r8
+ldr r0, [sp, #12]
+bl <instrumentManager_track7DecayLayer>
+cmp r0, #3
+mov r2, r0
+ldr r3, [sp, #28]
+bhi.w <audio_check_and_render.part.0+0x364>
+add r2, r9
+movs r3, #1
+ldr r1, [sp, #16]
+lsls r3, r0
+strb.w r1, [r2, #1512] @ 0x5e8
+ldrb.w r2, [r9, #1516] @ 0x5ec
+orrs r3, r2
+strb.w r3, [r9, #1516] @ 0x5ec
+b.w <audio_check_and_render.part.0+0x2ca>
+nop.w
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+ldr r3, [pc, #788] @ (<audio_check_and_render.part.0+0x1094>)
+ldrb r3, [r3, #21]
+lsls r0, r3, #27
+bpl.w <audio_check_and_render.part.0+0x770>
+movs r5, #0
+str r4, [sp, #32]
+str.w fp, [sp, #56] @ 0x38
+mov fp, r2
+str.w sl, [sp, #60] @ 0x3c
+mov r4, r5
+mov sl, r1
+str r6, [sp, #44] @ 0x2c
+movs r3, #1
+add.w lr, sp, #66 @ 0x42
+mov r2, r8
+ldr r1, [sp, #32]
+lsl.w ip, r3, r5
+movs r3, #0
+ldr r0, [sp, #16]
+uxtb.w r6, ip
+str r3, [sp, #72] @ 0x48
+strh.w r3, [sp, #76] @ 0x4c
+uxtb r3, r5
+str r6, [sp, #48] @ 0x30
+ldr r6, [sp, #12]
+tst.w ip, r6
+beq.n <audio_check_and_render.part.0+0xe10>
+add.w r6, sp, #67 @ 0x43
+str.w lr, [sp]
+str r6, [sp, #4]
+bl <midiNoteMap_inverse>
+cbz r0, <audio_check_and_render.part.0+0xe10>
+ldrb.w r3, [sp, #66] @ 0x42
+cmp r3, sl
+bne.n <audio_check_and_render.part.0+0xe10>
+ldrb.w r3, [sp, #75] @ 0x4b
+movs r2, #2
+movs r1, #3
+add r0, sp, #72 @ 0x48
+bfi r3, r2, #2, #2
+strb.w r3, [sp, #75] @ 0x4b
+orn r3, fp, #111 @ 0x6f
+strb.w r3, [sp, #72] @ 0x48
+ldrb.w r3, [sp, #67] @ 0x43
+strb.w r3, [sp, #73] @ 0x49
+ldr r3, [sp, #44] @ 0x2c
+and.w r3, r3, #127 @ 0x7f
+strb.w r3, [sp, #74] @ 0x4a
+bl <midiOut_sendMsg>
+ldr r3, [sp, #48] @ 0x30
+orrs r3, r4
+mov r4, r3
+adds r5, #1
+cmp r5, #4
+bne.n <audio_check_and_render.part.0+0xd9a>
+mov r3, r4
+mov r1, sl
+ldr r6, [sp, #44] @ 0x2c
+ldr.w fp, [sp, #56] @ 0x38
+ldr r4, [sp, #32]
+ldr.w sl, [sp, #60] @ 0x3c
+cmp r3, #0
+beq.w <audio_check_and_render.part.0+0x770>
+ldrb.w r0, [sp, #65] @ 0x41
+add.w r2, r9, r4
+orn r0, r0, #127 @ 0x7f
+strb.w r1, [r2, #2748] @ 0xabc
+strb.w r3, [r2, #2756] @ 0xac4
+strb.w r0, [r2, #2740] @ 0xab4
+b.n <audio_check_and_render.part.0+0x770>
+add r3, r2
+add.w r3, r4, r3, lsl #3
+ldrb.w r3, [r3, #183] @ 0xb7
+cmp r3, #6
+bhi.w <audio_check_and_render.part.0+0x2ca>
+cmp r0, #5
+mov.w r1, #1
+ldr r4, [sp, #16]
+ite ne
+movne r2, #1
+moveq r2, #0
+lsl.w r1, r1, r3
+add.w r0, r9, r2
+rsb r2, r2, r2, lsl #3
+add r2, r9
+add r2, r3
+add r3, r9
+strb.w r4, [r2, #2648] @ 0xa58
+ldrb.w r2, [r0, #2672] @ 0xa70
+orr.w r2, r2, r1
+strb.w r2, [r0, #2672] @ 0xa70
+beq.w <audio_check_and_render.part.0+0x1024>
+ldr r2, [sp, #16]
+strb.w r2, [r3, #2684] @ 0xa7c
+b.n <audio_check_and_render.part.0+0xeaa>
+ldr r3, [sp, #16]
+lsls r3, r3, #1
+uxtb r3, r3
+ldr r2, [pc, #508] @ (<audio_check_and_render.part.0+0x1098>)
+strb.w r3, [r2, #2492] @ 0x9bc
+movs r3, #1
+strb.w r3, [r2, #2493] @ 0x9bd
+movs r3, #0
+strb.w r3, [r2, #2494] @ 0x9be
+eor.w r8, r8, #128 @ 0x80
+movs r0, #1
+sub.w r1, r8, #32
+rsb r3, r8, #32
+lsl.w r2, r0, r8
+lsl.w r1, r0, r1
+lsr.w r3, r0, r3
+movs r0, #0
+orrs r3, r1
+movs r1, #0
+bl <seq_sceneAutoUpdate.lto_priv.0>
+b.w <audio_check_and_render.part.0+0x2ca>
+add r3, r2
+add.w r3, r4, r3, lsl #3
+ldrb.w r3, [r3, #183] @ 0xb7
+cmp r3, #5
+bhi.n <audio_check_and_render.part.0+0xeaa>
+add.w r3, r9, r3, lsl #1
+ldr r2, [sp, #16]
+strb.w r2, [r3, #2637] @ 0xa4d
+movs r2, #1
+strb.w r2, [r3, #2636] @ 0xa4c
+b.n <audio_check_and_render.part.0+0xeaa>
+ldr r3, [sp, #16]
+strb.w r3, [r9, #1512] @ 0x5e8
+ldrb.w r3, [r9, #1516] @ 0x5ec
+orr.w r3, r3, #1
+strb.w r3, [r9, #1516] @ 0x5ec
+b.n <audio_check_and_render.part.0+0xeaa>
+ldr r1, [sp, #16]
+mov.w ip, r1, lsl #1
+uxtb.w ip, ip
+add r3, r2
+add.w r3, r4, r3, lsl #3
+ldrb.w r1, [r3, #183] @ 0xb7
+add.w r3, r9, r1
+cmp r1, #5
+strb.w ip, [r3, #2295] @ 0x8f7
+bhi.n <audio_check_and_render.part.0+0xeaa>
+ldr r3, [pc, #368] @ (<audio_check_and_render.part.0+0x1098>)
+ldrb.w r0, [r3, #2272] @ 0x8e0
+cmp r0, #16
+beq.n <audio_check_and_render.part.0+0x1018>
+cmp r0, #15
+bhi.n <audio_check_and_render.part.0+0xeaa>
+add.w r3, r9, r1, lsl #1
+movs r2, #1
+strb.w ip, [r3, #2625] @ 0xa41
+strb.w r2, [r3, #2624] @ 0xa40
+bl <presetMorph_requestVoice>
+b.n <audio_check_and_render.part.0+0xeaa>
+cmp r1, #127 @ 0x7f
+bne.n <audio_check_and_render.part.0+0xf06>
+mov.w ip, #255 @ 0xff
+b.n <audio_check_and_render.part.0+0xf10>
+add.w r0, r8, #120 @ 0x78
+uxtb r0, r0
+cmp r0, #5
+bls.n <audio_check_and_render.part.0+0xf6e>
+add.w r1, r8, #93 @ 0x5d
+uxtb r1, r1
+cmp r1, #28
+bhi.w <audio_check_and_render.part.0+0x2ca>
+add.w r0, r8, #99 @ 0x63
+uxtb r0, r0
+add r3, r2
+add.w r3, r4, r3, lsl #3
+ldrb.w r1, [r3, #183] @ 0xb7
+cmp r1, #6
+bhi.n <audio_check_and_render.part.0+0xeaa>
+ldr r3, [pc, #284] @ (<audio_check_and_render.part.0+0x109c>)
+add.w r2, r1, r1, lsl #2
+movs r4, #1
+ldr.w lr, [pc, #268] @ <audio_check_and_render.part.0+0x1094>
+umull r3, ip, r3, r0
+lsl.w r1, r4, r1
+bic.w r3, ip, #3
+add.w r3, r3, ip, lsr #2
+add.w ip, r9, r2
+subs r3, r0, r3
+ldr r0, [pc, #256] @ (<audio_check_and_render.part.0+0x10a0>)
+uxtb r3, r3
+add r2, r3
+add ip, r3
+ldr r3, [sp, #16]
+strb.w r3, [ip, #2692] @ 0xa84
+sub.w ip, r2, #32
+rsb r3, r2, #32
+lsl.w r2, r4, r2
+lsl.w ip, r4, ip
+lsr.w r3, r4, r3
+ldrb.w r4, [lr, #18]
+orrs r1, r4
+orr.w r3, ip, r3
+uxtb r1, r1
+strb.w r1, [lr, #18]
+ldr.w r1, [r0, #-8]
+orrs r2, r1
+str.w r2, [r0, #-8]
+ldr.w r2, [r0, #-4]
+orrs r3, r2
+str.w r3, [r0, #-4]
+b.n <audio_check_and_render.part.0+0xeaa>
+ldr r2, [pc, #176] @ (<audio_check_and_render.part.0+0x1098>)
+ldrb.w r2, [r2, #2273] @ 0x8e1
+cmp r2, #0
+beq.w <audio_check_and_render.part.0+0x2ca>
+b.n <audio_check_and_render.part.0+0x1008>
+ldr r3, [pc, #160] @ (<audio_check_and_render.part.0+0x1098>)
+ldrb.w r3, [r3, #2273] @ 0x8e1
+cmp r3, #0
+beq.w <audio_check_and_render.part.0+0x2ca>
+cmp r2, #16
+ldr r3, [pc, #160] @ (<audio_check_and_render.part.0+0x10a4>)
+bne.w <audio_check_and_render.part.0+0xa80>
+ldr r2, [pc, #152] @ (<audio_check_and_render.part.0+0x10a4>)
+b.n <audio_check_and_render.part.0+0xa90>
+ldr r3, [sp, #16]
+cmp r3, #127 @ 0x7f
+bne.w <audio_check_and_render.part.0+0xe92>
+movs r3, #255 @ 0xff
+b.n <audio_check_and_render.part.0+0xe98>
+ldrb.w r3, [r3, #2273] @ 0x8e1
+cmp r3, #0
+beq.w <audio_check_and_render.part.0+0xeaa>
+b.n <audio_check_and_render.part.0+0xf34>
+strb.w r4, [r3, #2676] @ 0xa74
+b.n <audio_check_and_render.part.0+0xeaa>
+movw ip, #10529 @ 0x2921
+ldr r2, [pc, #120] @ (<audio_check_and_render.part.0+0x10a8>)
+mla r2, ip, r0, r2
+add.w r2, r2, #8192 @ 0x2000
+ldrb.w r2, [r2, #2333] @ 0x91d
+asr.w r2, r2, sl
+lsls r0, r2, #31
+bpl.w <audio_check_and_render.part.0+0x2ca>
+ldrb r2, [r1, #8]
+lsls r2, r2, #29
+bpl.w <audio_check_and_render.part.0+0x2ca>
+ldrb r1, [r1, #7]
+movw r2, #49203 @ 0xc033
+and.w r1, r1, #15
+lsrs r2, r1
+lsls r0, r2, #31
+bpl.w <audio_check_and_render.part.0+0x2ca>
+mrs r0, PRIMASK
+cpsid i
+add.w ip, r9, sl, lsl #2
+and.w r4, r4, #127 @ 0x7f
+ldr.w r2, [ip, #1568] @ 0x620
+and.w r1, r2, #127 @ 0x7f
+uxtb.w lr, r2
+str r2, [sp, #68] @ 0x44
+cmp r4, r1
+beq.n <audio_check_and_render.part.0+0x10ac>
+msr PRIMASK, r0
+b.w <audio_check_and_render.part.0+0x2ca>
+ldr r2, [sp, #44] @ 0x2c
+adds r3, #1
+strb.w r2, [r1], #1
+b.n <audio_check_and_render.part.0+0xc1a>
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+ldrh.w r2, [sp, #70] @ 0x46
+tst.w lr, #128 @ 0x80
+ldrb.w r1, [sp, #69] @ 0x45
+str r2, [sp, #28]
+bne.n <audio_check_and_render.part.0+0x1152>
+msr PRIMASK, r0
+cmp r1, #0
+beq.w <audio_check_and_render.part.0+0x2ca>
+subs r2, r1, #1
+mov r1, r3
+add r3, sp, #80 @ 0x50
+ldr r0, [sp, #12]
+uxtb r2, r2
+str r3, [sp, #0]
+mov r3, r8
+bl <pat_findStepAutomation>
+cmp r0, #0
+beq.w <audio_check_and_render.part.0+0x2ca>
+bl <seq_rampNowQ4.lto_priv.0>
+ldr r3, [sp, #28]
+mov r2, r0
+subs r3, r3, r0
+sxth r3, r3
+cmp r3, #0
+ble.w <audio_check_and_render.part.0+0x2ca>
+orr.w r1, r8, sl, lsl #9
+mov.w ip, #0
+movs r3, #64 @ 0x40
+ldr r4, [pc, #156] @ (<audio_check_and_render.part.0+0x1198>)
+adds r1, #1
+mov r0, ip
+b.n <audio_check_and_render.part.0+0x1112>
+cmp.w r8, #0
+bne.n <audio_check_and_render.part.0+0x110e>
+cmp r3, #64 @ 0x40
+it eq
+moveq r3, lr
+cmp r0, #64 @ 0x40
+beq.n <audio_check_and_render.part.0+0x1184>
+ldrh.w r8, [r4, ip, lsl #1]
+uxtb.w lr, r0
+add.w ip, ip, #5
+adds r0, #1
+cmp r1, r8
+bne.n <audio_check_and_render.part.0+0x1102>
+mov r3, lr
+add.w r3, r3, r3, lsl #2
+add.w r3, r9, r3, lsl #1
+strh.w r2, [r3, #1602] @ 0x642
+ldr r2, [sp, #28]
+strh.w r1, [r3, #1596] @ 0x63c
+strh.w r2, [r3, #1604] @ 0x644
+ldr r2, [sp, #16]
+strb.w r2, [r3, #1598] @ 0x63e
+strb.w r2, [r3, #1600] @ 0x640
+ldrb.w r2, [sp, #80] @ 0x50
+strb.w r2, [r3, #1599] @ 0x63f
+b.w <audio_check_and_render.part.0+0x2ca>
+strb.w r4, [ip, #1568] @ 0x620
+msr PRIMASK, r0
+movs r2, #0
+ldr r4, [pc, #56] @ (<audio_check_and_render.part.0+0x1198>)
+mov lr, r2
+ldrh.w ip, [r4, r2, lsl #1]
+add.w r0, ip, #4294967295 @ ADDR
+cmp.w ip, #0
+beq.n <audio_check_and_render.part.0+0x117a>
+ubfx r0, r0, #9, #8
+cmp r3, r0
+it eq
+strheq.w lr, [r4, r2, lsl #1]
+adds r2, #5
+cmp.w r2, #320 @ 0x140
+bne.n <audio_check_and_render.part.0+0x1160>
+b.n <audio_check_and_render.part.0+0x10c0>
+cmp r3, #64 @ 0x40
+bne.n <audio_check_and_render.part.0+0x1126>
+ldrh.w r3, [r9, #2236] @ 0x8bc
+adds r3, #1
+strh.w r3, [r9, #2236] @ 0x8bc
+b.w <audio_check_and_render.part.0+0x2ca>
+nop
+.word ADDR

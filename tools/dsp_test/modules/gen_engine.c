@@ -1,5 +1,8 @@
 /*
- * gen_engine.c - host laws GE-1 .. GE-15 (HP7) and GR-1 .. GR-7 (HP6) for
+ * gen_engine.c - host laws GE-1 .. GE-17 (HP7; GE-16 S106 P9 F3: the
+ * OFF_MID field decode; GE-17 S106 P9 Step Multiple: the aux field) and
+ * GR-1 .. GR-9 (HP6; GR-8 S106 P9: the live arp's routed-read branch; GR-9
+ * its per-step decision) for
  * the type-agnostic generator engine and the routed step read (S106 P7).
  *
  * What:       compiles the firmware's GeneratorEngine.c with -DGEN_HOST_TEST
@@ -58,9 +61,25 @@ uint8_t sceneModTarget_genLaneOf(uint16_t id, uint8_t *track, uint8_t *lane)
     return 1u;
 }
 
+/* S106 P9: the live arp mailbox and guard that the extracted seq_stepRead()
+ * reads first (sequencer.c's names and widths; GR-8). */
+static volatile uint8_t seq_liveArpMask;
+static volatile uint8_t seq_liveArpNote[NUM_TRACKS];
+static volatile uint8_t seq_liveArpVel[NUM_TRACKS];
+static volatile uint8_t seq_liveArpFill[NUM_TRACKS];
+static uint8_t          seq_liveArpGuard[NUM_TRACKS];
+/* S106 P9 Step Multiple: the step event's decision the read returns (GR-9;
+ * 0 = a note on the step, as the zeroed storage reads for GR-8). */
+static uint8_t          seq_liveArpTim[NUM_TRACKS];
+
 #include "gen_engine_seqfuncs.c"
 
 /* ---- the test type tst: one row, one field table, one build() ---- */
+/* S106 P9: tst has an aux field too (GE-17): three values, default 1. */
+static const char tstAuxNames[3][4] = { "aa ", "bb ", "cc " };
+static const gen_field_desc_t tstAux = {
+    "aux", "Aux     ", tstAuxNames, GEN_LANE_AUX, GEN_AUX_SHIFT, 4u, 3u, 1u, 0u
+};
 static const gen_field_desc_t tstFields[] = {
     { "ofs", "Offset  ", 0, 0u, 0u, 7u, 128u, 0u,
       GEN_FIELD_ORDERED | GEN_FIELD_OFF_ZERO },
@@ -94,7 +113,8 @@ const gen_type_desc_t gen_typeTst = {
     GEN_F_PASS_WHEN_EMPTY | GEN_F_SUSTAIN_ON | GEN_F_ATO_ON,
     { PAT_SPECIAL_NOTE_BIT, PAT_SPECIAL_VEL_BIT, PAT_SPECIAL_COND_BIT,
       PAT_SPECIAL_ROLL_BIT },
-    tstBuild
+    tstBuild,
+    &tstAux
 };
 
 const gen_type_desc_t *const gen_hostRegistry[] = { &gen_typeOff, &gen_typeTst };
@@ -295,7 +315,8 @@ int main(void)
     memset(host_gen[0].lane[0], 0x55, GEN_LANES);
     memset(host_gen[0].lane_morph[0], 0x55, GEN_LANES);
     gen_setType(0u, 0u, 1u, 1u);
-    expect(host_gen[0].type[0] == 0x81u, "GE-11: ato comes from the type",
+    /* S106 P9: and the aux default (tst's 1, bits 3..6). */
+    expect(host_gen[0].type[0] == 0x89u, "GE-11: ato and aux come from the type",
            host_gen[0].type[0], 0u);
     expect(host_gen[0].lane[0][0] == 0u &&
            host_gen[0].lane_morph[0][0] == 0u,
@@ -371,6 +392,40 @@ int main(void)
     }
     gen_clearAllStepOverrides();
     gen_service();
+
+    /* GE-16 (S106 P9 F3): GEN_FIELD_OFF_MID through the engine's own
+     * decode. count 128: 63 is off, 0..62 = -63..-1, 64..127 = 0..+63;
+     * the text is off, -NN, "  0" (no sign; Q14) and +NN; OFF_ZERO and
+     * SIGNED keep their meanings (their zero shows "+ 0" with SIGNED). */
+    {
+        const gen_field_desc_t m = { 0, 0, 0, 0u, 0u, 7u, 128u, 63u,
+                                     GEN_FIELD_ORDERED | GEN_FIELD_OFF_MID };
+        const gen_field_desc_t sg = { 0, 0, 0, 0u, 0u, 7u, 128u, 0u,
+                                      GEN_FIELD_SIGNED };
+        char out[3];
+
+        expect(gen_fieldIsOff(&m, 63u) && !gen_fieldIsOff(&m, 0u) &&
+               !gen_fieldIsOff(&m, 64u),
+               "GE-16: OFF_MID: only 63 is off", 0u, 0u);
+        expect(gen_fieldNumber(&m, 0u) == -63 && gen_fieldNumber(&m, 62u) == -1 &&
+               gen_fieldNumber(&m, 64u) == 0 && gen_fieldNumber(&m, 127u) == 63,
+               "GE-16: OFF_MID numbers", (unsigned)(gen_fieldNumber(&m, 62u) + 100),
+               (unsigned)(gen_fieldNumber(&m, 0u) + 100));
+        expect(gen_fieldIsOff(&tstFields[0], 0u) &&
+               !gen_fieldIsOff(&tstFields[0], 63u) &&
+               gen_fieldNumber(&sg, 64u) == 0 && gen_fieldNumber(&sg, 59u) == -5,
+               "GE-16: OFF_ZERO and SIGNED unchanged", 0u, 0u);
+        gen_fieldText3(&m, 63u, out);
+        expect(memcmp(out, "off", 3) == 0, "GE-16: 63 shows off", out[0], 0u);
+        gen_fieldText3(&m, 64u, out);
+        expect(memcmp(out, "  0", 3) == 0, "GE-16: 64 shows   0", out[0], 0u);
+        gen_fieldText3(&m, 62u, out);
+        expect(memcmp(out, "- 1", 3) == 0, "GE-16: 62 shows - 1", out[2], 0u);
+        gen_fieldText3(&m, 76u, out);
+        expect(memcmp(out, "+12", 3) == 0, "GE-16: 76 shows +12", out[1], 0u);
+        gen_fieldText3(&sg, 64u, out);
+        expect(memcmp(out, "+ 0", 3) == 0, "GE-16: SIGNED 0 keeps + 0", out[0], 0u);
+    }
 
     /* GR-1: with only off registered the read is the Pattern bit and
      * specials (the inert-identity gate). */
@@ -457,10 +512,88 @@ int main(void)
     expect(seq_stepAutoCount(0u, 0u, 1u) == 0u,
            "GR-7: ato off reads no automation", 0u, 0u);
 
+    /* GR-8 (S106 P9, W3): an armed live arp reads first - a trigger with
+     * the mailbox's note, velocity and len and nothing else, ahead of the
+     * generator store and the Pattern - and inside the guard an empty step;
+     * disarmed, the routed read is as before. */
+    resetAll();
+    host_trig[0][2][5] = 1u;
+    host_spec[0][2][5].note = 40u;
+    host_spec[0][2][5].roll = 10u;            /* a stored sus */
+    {
+        pat_step_specials_t sp;
+
+        seq_liveArpMask = 0x04u;
+        seq_liveArpNote[2] = 72u;
+        seq_liveArpVel[2] = 88u;
+        seq_liveArpFill[2] = 30u;
+        seq_liveArpGuard[2] = 0u;
+        expect(seq_stepRead(2u, 0u, 5u, &sp) == 1u && sp.note == 72u &&
+               sp.velocity == 88u && sp.fill == 30u && sp.roll == 0u &&
+               sp.condition == 0u,
+               "GR-8: the mailbox, not the Pattern's sus", sp.note, sp.roll);
+        expect(seq_stepRead(2u, 0u, 6u, &sp) == 1u && sp.note == 72u,
+               "GR-8: every step reads the mailbox", sp.note, 0u);
+        seq_liveArpGuard[2] = 5u;
+        expect(seq_stepRead(2u, 0u, 5u, &sp) == 0u,
+               "GR-8: inside the guard the step is empty", 0u, 0u);
+        seq_liveArpMask = 0u;
+        seq_liveArpGuard[2] = 0u;
+        expect(seq_stepRead(2u, 0u, 5u, &sp) == 1u && sp.note == 40u &&
+               sp.roll == 10u, "GR-8: disarmed reads the Pattern", sp.note,
+               sp.roll);
+    }
+
+    /* GR-9 (S106 P9 Step Multiple): the read returns the step event's
+     * decision: no note -> an empty step; a note with a position -> the
+     * trigger with that micro-timing (and its flag); timing 0 -> no flag. */
+    resetAll();
+    {
+        pat_step_specials_t sp;
+
+        seq_liveArpMask = 0x04u;
+        seq_liveArpGuard[2] = 0u;
+        seq_liveArpTim[2] = SEQ_LIVE_ARP_NO_NOTE;
+        expect(seq_stepRead(2u, 0u, 3u, &sp) == 0u,
+               "GR-9: no repeat in this step reads empty", 0u, 0u);
+        seq_liveArpTim[2] = 50u;
+        expect(seq_stepRead(2u, 0u, 3u, &sp) == 1u && sp.timing == 50u &&
+               (sp.flags & PAT_SPECIAL_TIMING_BIT) != 0u,
+               "GR-9: a repeat at half the step", sp.timing, sp.flags);
+        seq_liveArpTim[2] = 0u;
+        expect(seq_stepRead(2u, 0u, 3u, &sp) == 1u && sp.timing == 0u &&
+               (sp.flags & PAT_SPECIAL_TIMING_BIT) == 0u,
+               "GR-9: on the step: no timing", sp.timing, sp.flags);
+        seq_liveArpMask = 0u;
+    }
+
+    /* GE-17 (S106 P9 Step Multiple): the aux field lives in the type byte's
+     * bits 3..6: the type id (mask 0x07) and ato survive it; gen_auxSet()
+     * keeps both and clamps to the count; gen_auxGet() clamps a stored
+     * value; off has no aux; the lanes (and so Morph) never see it. */
+    resetAll();
+    host_gen[0].type[0] = (uint8_t)(1u | GEN_ATO_BIT);
+    expect(gen_auxDesc(0u, 0u) == &tstAux && gen_auxGet(0u, 0u) == 0u,
+           "GE-17: tst has an aux field, stored 0", 0u, 0u);
+    gen_auxSet(0u, 0u, 2u);
+    expect(host_gen[0].type[0] == (uint8_t)(1u | GEN_ATO_BIT | (2u << 3)) &&
+           gen_trackType(0u, 0u) == &gen_typeTst && gen_auxGet(0u, 0u) == 2u,
+           "GE-17: set keeps the id and ato", host_gen[0].type[0], 0u);
+    gen_auxSet(0u, 0u, 9u);
+    expect(gen_auxGet(0u, 0u) == 2u, "GE-17: set clamps to count - 1",
+           gen_auxGet(0u, 0u), 0u);
+    host_gen[0].type[0] = (uint8_t)(1u | (7u << 3));
+    expect(gen_auxGet(0u, 0u) == 2u && gen_trackType(0u, 0u) == &gen_typeTst,
+           "GE-17: a stored value past the count reads clamped", 0u, 0u);
+    host_gen[0].type[0] = 0u;
+    gen_auxSet(0u, 0u, 1u);
+    expect(gen_auxDesc(0u, 0u) == 0 && host_gen[0].type[0] == 0u,
+           "GE-17: off has no aux and is left alone", host_gen[0].type[0], 0u);
+
     if (failures) {
         printf("gen_engine: %d failure(s)\n", failures);
         return 1;
     }
-    printf("gen_engine: GE-1..GE-15 and GR-1..GR-7 pass\n");
+    printf("gen_engine: GE-1..GE-17 and GR-1..GR-9 pass\n");
     return 0;
 }

@@ -670,6 +670,7 @@ scene_replaced: | $(GEN)
 # GE-9 must fail.
 gen_engine: | $(GEN)
 	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.c \
+	  --macro SEQ_LIVE_ARP_NO_NOTE \
 	  --func seq_stepRead --func seq_stepAutoCount \
 	  --out $(GEN)/gen_engine_seqfuncs.c
 	$(HOSTCC) $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
@@ -691,8 +692,10 @@ gen_engine: | $(GEN)
 	  echo "gen_engine_break: FAILED (the inverted pass rule was not caught)"; \
 	  exit 1; else echo "gen_engine_break: caught (GE-9 fails as expected)"; fi
 	# S106 P8 (Q12): ato kept from the old byte; GE-11 must fail.
+	# (S106 P9: the anchor is the ato term alone; the type byte now also
+	# takes the aux default on the next line.)
 	mkdir -p build/break_gen_engine_ato
-	sed 's/(uint8_t)(type | ((d->flags \& GEN_F_ATO_ON) ? GEN_ATO_BIT/(uint8_t)(type | ((g->type[track] \& GEN_ATO_BIT) ? GEN_ATO_BIT/' \
+	sed 's/((d->flags \& GEN_F_ATO_ON) ? GEN_ATO_BIT : 0u)/((g->type[track] \& GEN_ATO_BIT) ? GEN_ATO_BIT : 0u)/' \
 	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
 	  > build/break_gen_engine_ato/GeneratorEngine.c
 	@grep -q 'g->type\[track\] & GEN_ATO_BIT) ? GEN_ATO_BIT' build/break_gen_engine_ato/GeneratorEngine.c || \
@@ -704,6 +707,51 @@ gen_engine: | $(GEN)
 	@if ./build/gen_engine_break_ato >/dev/null 2>&1; then \
 	  echo "gen_engine_break_ato: FAILED (ato kept was not caught)"; \
 	  exit 1; else echo "gen_engine_break_ato: caught (GE-11 fails as expected)"; fi
+	# S106 P9: the live arp's guard ignored (the press and the next grid
+	# step would flam); GR-8 must fail.
+	mkdir -p build/break_gen_engine_guard
+	sed 's/return (uint8_t)(seq_liveArpGuard\[track\] == 0u);/return 1u;/' \
+	  $(GEN)/gen_engine_seqfuncs.c > build/break_gen_engine_guard/gen_engine_seqfuncs.c
+	@grep -q '        return 1u;' build/break_gen_engine_guard/gen_engine_seqfuncs.c && \
+	  ! grep -q 'seq_liveArpGuard\[track\] == 0u' build/break_gen_engine_guard/gen_engine_seqfuncs.c || \
+	  { echo "gen_engine_break_guard: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_gen_engine_guard $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h modules/gen_engine.c \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  -o build/gen_engine_break_guard -lm
+	@if ./build/gen_engine_break_guard >/dev/null 2>&1; then \
+	  echo "gen_engine_break_guard: FAILED (an ignored guard was not caught)"; \
+	  exit 1; else echo "gen_engine_break_guard: caught (GR-8 fails as expected)"; fi
+	# S106 P9 F3: OFF_MID's negatives decoded one off (value - m - 1 below
+	# the middle, so 62 reads -2 and 0 reads -64); GE-16 must fail.
+	mkdir -p build/break_gen_engine_offmid
+	sed 's/return (int16_t)((int16_t)value < m ? (int16_t)value - m$$/return (int16_t)((int16_t)value < m ? (int16_t)value - m - 1/' \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  > build/break_gen_engine_offmid/GeneratorEngine.c
+	@grep -q 'value < m ? (int16_t)value - m - 1' build/break_gen_engine_offmid/GeneratorEngine.c || \
+	  { echo "gen_engine_break_offmid: sed did not apply"; exit 1; }
+	$(HOSTCC) $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h modules/gen_engine.c \
+	  build/break_gen_engine_offmid/GeneratorEngine.c \
+	  -o build/gen_engine_break_offmid -lm
+	@if ./build/gen_engine_break_offmid >/dev/null 2>&1; then \
+	  echo "gen_engine_break_offmid: FAILED (a shifted OFF_MID decode was not caught)"; \
+	  exit 1; else echo "gen_engine_break_offmid: caught (GE-16 fails as expected)"; fi
+	# S106 P9 Step Multiple: gen_auxSet() keeps only ato (the type id lost,
+	# so the track turns off); GE-17 must fail.
+	mkdir -p build/break_gen_engine_aux
+	sed 's/(uint8_t)((g->type\[track\] \& (uint8_t)~GEN_AUX_MASK) |/(uint8_t)((g->type[track] \& GEN_ATO_BIT) |/' \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  > build/break_gen_engine_aux/GeneratorEngine.c
+	@grep -q '(uint8_t)((g->type\[track\] & GEN_ATO_BIT) |' build/break_gen_engine_aux/GeneratorEngine.c || \
+	  { echo "gen_engine_break_aux: sed did not apply"; exit 1; }
+	$(HOSTCC) $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h modules/gen_engine.c \
+	  build/break_gen_engine_aux/GeneratorEngine.c \
+	  -o build/gen_engine_break_aux -lm
+	@if ./build/gen_engine_break_aux >/dev/null 2>&1; then \
+	  echo "gen_engine_break_aux: FAILED (a lost type id was not caught)"; \
+	  exit 1; else echo "gen_engine_break_aux: caught (GE-17 fails as expected)"; fi
 
 # S106 P7: the Generator page's cell logic, laws MG-1 .. MG-12 in
 # modules/menu_genfield.c (S106 P8: MG-8..MG-12, the field helpers). Breaks:
@@ -781,7 +829,10 @@ menu_genfield: | $(GEN)
 	  echo "menu_genfield_break_clamp: FAILED (the 127 clamp was not caught)"; \
 	  exit 1; else echo "menu_genfield_break_clamp: caught (MG-12 fails as expected)"; fi
 
-# S106 P8: the arpeggiator type, laws GA-1 .. GA-14 in modules/gen_arp.c
+# S106 P8: the arpeggiator type, laws GA-1 .. GA-20 in modules/gen_arp.c
+# (S106 P9: GA-15 .. GA-18, the live arp's notes; break: an unsorted chord;
+# P9 follow-ups F1-F3: GA-19, GA-20; breaks: velocity per window, octaves;
+# P9 Step Multiple: GA-21, GA-22; break: the in-step position dropped)
 # (GeneratorArp.c included over the firmware engine). Breaks: a rel step made
 # exclusive (GA-2 must fail); shf's step forced to 2 (GA-7 must fail).
 gen_arp: | $(GEN)
@@ -818,6 +869,62 @@ gen_arp: | $(GEN)
 	@if ./build/gen_arp_break_shf >/dev/null 2>&1; then \
 	  echo "gen_arp_break_shf: FAILED (a non-permutation shf was not caught)"; \
 	  exit 1; else echo "gen_arp_break_shf: caught (GA-7 fails as expected)"; fi
+	# S106 P9: the live chord left in press order (its sort removed), so
+	# the up order no longer runs low to high from the root; GA-16 must fail.
+	mkdir -p build/break_gen_arp_chord
+	sed 's/            for (j = i; j > 0u \&\& chord\[j - 1u\] > x; j--)/            for (j = i; 0; j--)/' \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorArp.c > build/break_gen_arp_chord/GeneratorArp.c
+	@grep -q '            for (j = i; 0; j--)' build/break_gen_arp_chord/GeneratorArp.c || \
+	  { echo "gen_arp_break_chord: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_gen_arp_chord $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h -include gen_arp_roll.h modules/gen_arp.c \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  -o build/gen_arp_break_chord -lm
+	@if ./build/gen_arp_break_chord >/dev/null 2>&1; then \
+	  echo "gen_arp_break_chord: FAILED (an unsorted chord was not caught)"; \
+	  exit 1; else echo "gen_arp_break_chord: caught (GA-16 fails as expected)"; fi
+	# S106 P9 F1: the Pattern arp's velocity back on the window index k
+	# (every plain step k = 0, so h-l never alternates); GA-19 must fail.
+	mkdir -p build/break_gen_arp_vel
+	sed 's/gen_arpVelocity(velPat, in.vel, vk++,/gen_arpVelocity(velPat, in.vel, k,/' \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorArp.c > build/break_gen_arp_vel/GeneratorArp.c
+	@grep -q 'gen_arpVelocity(velPat, in.vel, k,' build/break_gen_arp_vel/GeneratorArp.c || \
+	  { echo "gen_arp_break_vel: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_gen_arp_vel $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h -include gen_arp_roll.h modules/gen_arp.c \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  -o build/gen_arp_break_vel -lm
+	@if ./build/gen_arp_break_vel >/dev/null 2>&1; then \
+	  echo "gen_arp_break_vel: FAILED (a per-window velocity was not caught)"; \
+	  exit 1; else echo "gen_arp_break_vel: caught (GA-19 fails as expected)"; fi
+	# S106 P9 F2: the octave taken from the interval index, not the
+	# repeat (i % nOfs for i / nOfs); GA-2, GA-9 and GA-20 must fail.
+	mkdir -p build/break_gen_arp_oct
+	sed 's|12 \* (int16_t)(i / nOfs)|12 * (int16_t)(i % nOfs)|' \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorArp.c > build/break_gen_arp_oct/GeneratorArp.c
+	@grep -q '12 \* (int16_t)(i % nOfs)' build/break_gen_arp_oct/GeneratorArp.c || \
+	  { echo "gen_arp_break_oct: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_gen_arp_oct $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h -include gen_arp_roll.h modules/gen_arp.c \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  -o build/gen_arp_break_oct -lm
+	@if ./build/gen_arp_break_oct >/dev/null 2>&1; then \
+	  echo "gen_arp_break_oct: FAILED (a wrong octave repeat was not caught)"; \
+	  exit 1; else echo "gen_arp_break_oct: caught (GA-2, GA-9, GA-20 fail as expected)"; fi
+	# S106 P9 Step Multiple: the in-step position left out of the store, so
+	# every repeat lands on its step's start; GA-21 must fail.
+	mkdir -p build/break_gen_arp_pos
+	sed 's/(uint8_t)(gen_arpPosCode\[pos6 % 6u\] << GEN_POS_SHIFT)/(uint8_t)0u/' \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorArp.c > build/break_gen_arp_pos/GeneratorArp.c
+	@grep -q '                    (uint8_t)0u);' build/break_gen_arp_pos/GeneratorArp.c || \
+	  { echo "gen_arp_break_pos: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_gen_arp_pos $(HOSTFLAGS) -DGEN_HOST_TEST $(GEN_HOST_INC) \
+	  -include gen_host.h -include gen_arp_roll.h modules/gen_arp.c \
+	  $(ROOT)/Core/Bank/Scene/Pattern/GeneratorEngine.c \
+	  -o build/gen_arp_break_pos -lm
+	@if ./build/gen_arp_break_pos >/dev/null 2>&1; then \
+	  echo "gen_arp_break_pos: FAILED (a lost in-step position was not caught)"; \
+	  exit 1; else echo "gen_arp_break_pos: caught (GA-21 fails as expected)"; fi
 
 # S104 P1: tempo in 1/100 BPM (laws in modules/seq_tempo.c). Break: the
 # integer 60000 / bpm period must fail TP-PERIOD at 133.00.
@@ -865,7 +972,15 @@ seq_rollclass: | $(GEN)
 	  --func seq_firePlainStep --func seq_fireStepTrigger --func seq_stepNoTrigger \
 	  --func seq_keyHoldFlags --func seq_keyHoldBegin --func seq_keyHoldEnd \
 	  --func seq_releaseTrackHolds \
+	  --func seq_liveArpFire --func seq_processLiveArpTicks \
+	  --func seq_liveArpBegin --func seq_liveArpSet --func seq_liveArpEnd \
+	  --func seq_liveArpTakeFired \
+	  --func seq_liveArpInterval --func seq_liveArpStepEvent \
 	  --out $(GEN)/rc_funcs.c
+	$(EX) --src $(ROOT)/Core/Sequencer/sequencer.c \
+	  --macro SEQ_LIVE_ARP_NO_NOTE --macro SEQ_LIVE_ARP_ANCHOR \
+	  --macro SEQ_LIVE_ARP_FROM_CLOCK --object seq_liveArpSixthTim \
+	  --out $(GEN)/rc_livearp.h
 	$(HOSTCC) $(HOSTFLAGS) modules/seq_rollclass.c $(ROOT)/Core/Sequencer/StepScale.c \
 	  -o build/seq_rollclass -lm
 	./build/seq_rollclass
@@ -910,6 +1025,33 @@ seq_rollclass: | $(GEN)
 	@if ./build/seq_rollclass_break_own >/dev/null 2>&1; then \
 	  echo "seq_rollclass_break_own: FAILED (a replaced key hold still released)"; \
 	  exit 1; else echo "seq_rollclass_break_own: caught (KH-4 fails as expected)"; fi
+	# S106 P9: the stopped live arp drops the step's fraction at each note
+	# (the carry replaced by a whole step); LA-2b must fail.
+	mkdir -p build/break_rollclass_livearp
+	# (S106 P9 Step Multiple: the carry is one repeat, seq_liveArpInterval();
+	# the guard first checks the anchor exists, then that it is gone.)
+	sed 's/seq_liveArpRem\[track\] + seq_liveArpInterval(track) - 256u;/seq_liveArpInterval(track);/' \
+	  $(GEN)/rc_funcs.c > build/break_rollclass_livearp/rc_funcs.c
+	@grep -q 'seq_liveArpRem\[track\] + seq_liveArpInterval(track) - 256u' $(GEN)/rc_funcs.c && \
+	  ! grep -q 'seq_liveArpRem\[track\] + seq_liveArpInterval(track) - 256u' build/break_rollclass_livearp/rc_funcs.c || \
+	  { echo "seq_rollclass_break_livearp: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_rollclass_livearp $(HOSTFLAGS) modules/seq_rollclass.c \
+	  $(ROOT)/Core/Sequencer/StepScale.c -o build/seq_rollclass_break_livearp -lm
+	@if ./build/seq_rollclass_break_livearp >/dev/null 2>&1; then \
+	  echo "seq_rollclass_break_livearp: FAILED (a dropped step fraction was not caught)"; \
+	  exit 1; else echo "seq_rollclass_break_livearp: caught (LA-2b fails as expected)"; fi
+	# S106 P9 Step Multiple: a step without a repeat does not move the
+	# phase on, so a multiple above 1 stalls; LA-8 must fail.
+	mkdir -p build/break_rollclass_phase
+	sed 's/ph = (uint8_t)(ph - 6u);/ph = (uint8_t)(ph);/' \
+	  $(GEN)/rc_funcs.c > build/break_rollclass_phase/rc_funcs.c
+	@grep -q 'ph = (uint8_t)(ph);' build/break_rollclass_phase/rc_funcs.c || \
+	  { echo "seq_rollclass_break_phase: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_rollclass_phase $(HOSTFLAGS) modules/seq_rollclass.c \
+	  $(ROOT)/Core/Sequencer/StepScale.c -o build/seq_rollclass_break_phase -lm
+	@if ./build/seq_rollclass_break_phase >/dev/null 2>&1; then \
+	  echo "seq_rollclass_break_phase: FAILED (a stalled phase was not caught)"; \
+	  exit 1; else echo "seq_rollclass_break_phase: caught (LA-8 fails as expected)"; fi
 
 # S098 P1: Scene switch identity (laws in modules/scene_identity.c). Break:
 # comparing whole address entries (pool offsets included) must fail law 1.

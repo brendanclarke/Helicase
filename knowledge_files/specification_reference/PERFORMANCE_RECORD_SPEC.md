@@ -4,8 +4,9 @@
 
 This is the authoritative reference for the PERF performance surface, live
 record/erase controls, the BAR overlay trigger engine, and the gesture-to-engine
-control flow, **current as of Session 091** (2026-11-05,
-`dev-ph7-voice_expansion`).
+control flow, **current as of Session 106** (2026-11-30,
+`dev-ph7-alkaline`). S106 added §3.13 (sustain-mode recording and generator
+track interactions).
 
 This document covers the **control layer**: how physical and MIDI gestures reach
 the sequencer engines, and what the user sees and hears.  The internal engine
@@ -64,6 +65,7 @@ dead end.
 | REC tap | Toggle live record LATCH on release (before 300 ms) |
 | REC hold (> 300 ms) | OVERDUB while held |
 | SHIFT+CLEAR (either order, while armed) | Live erase; SEQ/VOICE presses become erase gestures per mode |
+| SHIFT+BAR `<`/`>` (any mode, S102) | Toggle chromatic keyboard overlay. While up, BAR transposes ±3 octaves; SEQ keys play notes on the selected track. Full specification: `MENU_UI_SPEC.md` §5.5 |
 | SHIFT+REC | Latched settings menu (`RECORDING_PAGE`) — any mode |
 | MODE press | Close SHIFT+REC and chain editor; leave PERF force-releases looper |
 
@@ -150,7 +152,32 @@ Single and flam types ignore the rhythm.
 
 One executor and one state table for panel and MIDI.
 
-### 2.7 Timing facts
+### 2.7 Chromatic keyboard as a third user (S102)
+
+The chromatic keyboard overlay (SHIFT+BAR, `MENU_UI_SPEC.md` §5.5) is a
+third caller of the overlay engine.  Single types bypass the engine and go
+through `midiNoteMode_noteOn/Off()` directly (so a Colloid holds and plays
+paraphonic intervals).  Flam and roll types use
+`buttonHandler_overlayStart()` with `heldMidiNote` = none and no
+`bh_overlayVoiceMask` bit, so `overlayReconfigure()` and
+`overlayMidiNoteOff()` never touch a keyboard note.
+
+Ownership is `bh_chroma.track` (0xFF = none):
+
+1. `buttonHandler_overlayStart()`: after the old gesture's final drain, a
+   new gesture on the keyboard's track clears the ownership.
+2. `buttonHandler_overlayEndTrack()`: clears ownership after the final drain.
+3. While a keyboard roll is held, `buttonHandler_overlayTick()` publishes
+   the keyboard BAR's `pv` rhythm; otherwise the PERF overlay's.  The live
+   engine has one rhythm, so a MIDI/VOICE roll at the same time plays the
+   keyboard's rhythm.
+
+While the keyboard is up, BAR presses transpose the octave instead of
+toggling `bh_overlayActive`.  The PERF overlay state is kept; VOICE buttons
+and MIDI notes still use it.  CC2 on G still sets the overlay (it is MIDI,
+not a BAR press).
+
+### 2.8 Timing facts
 
 Live ticks run before the transport gate, so held rolls play while stopped
 (internal tempo, or measured external tempo while stopped under external sync).
@@ -300,6 +327,30 @@ step.  There is no slow/fast split and no per-hit quantisation.
 `mrp` (`PAR_MORPH`) has no recording target.  Each individual voice or FX Morph
 edit uses its own path (`liveRec_morphValue[7]` / `liveRec_recordValue7()`), so
 a global Morph change cannot leak into a pending write.
+
+### 3.13 Generator track interactions (S106)
+
+**Sustain-mode recording:** when the track's sustain mode is on, notes
+held longer than one step are recorded as sustain (`sus`) or
+sustain-legato (`s-l`) steps. `liveRec_holdValue()` returns `s-l` for
+overlapping note-on events on a track with `GEN_F_LEGATO_INPUT` (V6),
+enabling the arp's legato continuity. Release steps (`rel`) are not
+live-recorded; they are placed manually in the STEP editor.
+
+**Key hold (W6):** not yet implemented. Future: a held key could
+record the held-step lane values as generator-lane automation entries,
+so the arp's intervals and directions are recorded per step alongside
+the trigger.
+
+**Echo-mark suppression (V8):** on routed tracks
+(`gen_trackRoutes(track)` = 1), `LiveRecord.c` suppresses echo marks
+(the visual feedback of live-recorded steps on the step LEDs), because
+the page shows the generated output, not the Pattern input.
+
+**Lane automation recording (W6, future):** generator lane targets
+(layout B) are valid LATCH targets; `gen_laneStoredValue()` provides
+the seed value. A LATCH take that adjusts a Generator field cell records
+the lane byte (packed fields) as step automation for the lane target.
 
 ---
 

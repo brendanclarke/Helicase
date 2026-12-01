@@ -1,0 +1,664 @@
+== TIM3_IRQHandler
+mov.w r3, #1073741824 @ ADDR
+ldr.w r2, [r3, #1040] @ 0x410
+lsls r1, r2, #31
+bmi.n <TIM3_IRQHandler+0xe>
+bx lr
+movs r2, #0
+stmdb sp!, {r4, r5, r6, r7, r8, r9, sl, fp, lr}
+movs r4, #32
+sub sp, #28
+ldr r5, [pc, #700] @ (<TIM3_IRQHandler+0x2d8>)
+ldr.w fp, [pc, #788] @ <TIM3_IRQHandler+0x330>
+ldr.w sl, [pc, #788] @ <TIM3_IRQHandler+0x334>
+ldr.w r9, [pc, #788] @ <TIM3_IRQHandler+0x338>
+str.w r2, [r3, #1040] @ 0x410
+b.n <TIM3_IRQHandler+0xa8>
+ldrb r3, [r5, #0]
+add r6, sp, #24
+add.w r3, sl, r3, lsl #3
+ldmia.w r3, {r0, r1}
+ldrb r3, [r5, #0]
+mov r7, r1
+adds r3, #1
+and.w r3, r3, #31
+stmdb r6, {r0, r1}
+strb r3, [r5, #0]
+ldrb.w r6, [sp, #16]
+ldrb.w r8, [sp, #17]
+msr PRIMASK, r2
+sub.w r2, r8, #1
+movs r3, #0
+add r0, sp, #8
+strb.w r6, [sp, #8]
+clz r2, r2
+str.w r3, [sp, #9]
+strb.w r3, [sp, #13]
+lsrs r2, r2, #5
+ldrb.w r3, [sp, #11]
+bfi r3, r2, #0, #1
+strb.w r3, [sp, #11]
+bl <midiOut_forward>
+ldrb.w r3, [r9, #1]
+lsls r2, r3, #30
+bpl.n <TIM3_IRQHandler+0xa0>
+ldr r3, [pc, #596] @ (<TIM3_IRQHandler+0x2dc>)
+ldrb r0, [r3, #0]
+cmp r0, #2
+beq.w <TIM3_IRQHandler+0x1c2>
+cmp r0, #4
+beq.n <TIM3_IRQHandler+0x182>
+cmp r0, #1
+bne.n <TIM3_IRQHandler+0xa0>
+cmp.w r8, #1
+beq.w <TIM3_IRQHandler+0x5ea>
+subs r4, #1
+ands.w r4, r4, #255 @ 0xff
+beq.n <TIM3_IRQHandler+0xbc>
+mrs r2, PRIMASK
+cpsid i
+ldrb r1, [r5, #0]
+ldrb.w r3, [fp]
+cmp r1, r3
+bne.n <TIM3_IRQHandler+0x2c>
+msr PRIMASK, r2
+movs r4, #16
+ldr.w r8, [pc, #636] @ <TIM3_IRQHandler+0x33c>
+ldr.w sl, [pc, #636] @ <TIM3_IRQHandler+0x340>
+ldr r5, [pc, #536] @ (<TIM3_IRQHandler+0x2e0>)
+add.w r6, sp, r4
+ldr r7, [pc, #532] @ (<TIM3_IRQHandler+0x2e4>)
+ldr.w fp, [pc, #628] @ <TIM3_IRQHandler+0x344>
+ldr.w r9, [pc, #520] @ <TIM3_IRQHandler+0x2dc>
+b.n <TIM3_IRQHandler+0x10a>
+ldrb r3, [r5, #0]
+add.w r3, fp, r3, lsl #3
+ldmia.w r3, {r0, r1}
+ldrb r3, [r5, #0]
+adds r3, #1
+and.w r3, r3, #15
+stmia.w r6, {r0, r1}
+strb r3, [r5, #0]
+ldr r1, [sp, #20]
+ldrb.w r3, [sp, #16]
+msr PRIMASK, ip
+cmp r3, #1
+beq.n <TIM3_IRQHandler+0x146>
+cmp r3, #2
+beq.n <TIM3_IRQHandler+0x1f4>
+subs r4, #1
+ands.w r4, r4, #255 @ 0xff
+beq.n <TIM3_IRQHandler+0x11c>
+mrs ip, PRIMASK
+cpsid i
+ldrb r2, [r5, #0]
+ldrb r3, [r7, #0]
+cmp r2, r3
+bne.n <TIM3_IRQHandler+0xd8>
+msr PRIMASK, ip
+ldr.w r3, [r8]
+ldr.w r2, [sl]
+ldr r1, [pc, #448] @ (<TIM3_IRQHandler+0x2e8>)
+subs r3, r3, r2
+vldr s14, [r1]
+vmov s15, r3
+vcvt.f32.u32 s15, s15
+vcmpe.f32 s15, s14
+vmrs APSR_nzcv, fpscr
+bge.w <TIM3_IRQHandler+0x502>
+add sp, #28
+ldmia.w sp!, {r4, r5, r6, r7, r8, r9, sl, fp, pc}
+ldrb.w r2, [r9]
+subs r2, #3
+cmp r2, #1
+bhi.n <TIM3_IRQHandler+0x102>
+movs r0, #3
+str r3, [sp, #4]
+bl <seq_noteExtSyncActivity>
+ldr r2, [pc, #400] @ (<TIM3_IRQHandler+0x2ec>)
+ldrb.w r0, [r2, #3890] @ 0xf32
+cmp r0, #0
+bne.n <TIM3_IRQHandler+0x23c>
+ldr r3, [sp, #4]
+str.w r1, [r2, #3996] @ 0xf9c
+strb.w r3, [r2, #3890] @ 0xf32
+ldr r3, [pc, #384] @ (<TIM3_IRQHandler+0x2f0>)
+ldrb r3, [r3, #0]
+cmp r3, #0
+beq.n <TIM3_IRQHandler+0x102>
+ldr r3, [pc, #380] @ (<TIM3_IRQHandler+0x2f4>)
+ldrb r0, [r3, #11]
+add.w r0, r0, r0, lsl #1
+bl <seq_extClockTicks>
+b.n <TIM3_IRQHandler+0x102>
+ldr r3, [pc, #372] @ (<TIM3_IRQHandler+0x2f8>)
+ldrb r3, [r3, #0]
+cbz r3, <TIM3_IRQHandler+0x194>
+ldr r3, [pc, #368] @ (<TIM3_IRQHandler+0x2fc>)
+ldr r2, [pc, #372] @ (<TIM3_IRQHandler+0x300>)
+ldr r3, [r3, #0]
+subs r3, r7, r3
+cmp r3, r2
+bls.n <TIM3_IRQHandler+0xa0>
+cmp.w r8, #0
+beq.w <TIM3_IRQHandler+0x5d0>
+cmp.w r8, #1
+bne.w <TIM3_IRQHandler+0xa0>
+ldr r3, [pc, #348] @ (<TIM3_IRQHandler+0x304>)
+ldrb r3, [r3, #0]
+cbz r3, <TIM3_IRQHandler+0x1b8>
+ldr r3, [pc, #348] @ (<TIM3_IRQHandler+0x308>)
+ldr r2, [pc, #336] @ (<TIM3_IRQHandler+0x300>)
+ldr r3, [r3, #0]
+subs r3, r7, r3
+cmp r3, r2
+bls.w <TIM3_IRQHandler+0xa0>
+mov r1, r7
+movs r0, #1
+bl <seq_noteExtSyncActivity>
+b.n <TIM3_IRQHandler+0x1d0>
+cmp.w r8, #0
+bne.w <TIM3_IRQHandler+0xa0>
+mov r1, r7
+bl <seq_noteExtSyncActivity>
+subs r6, #248 @ 0xf8
+cmp r6, #4
+bhi.w <TIM3_IRQHandler+0xa0>
+add r3, pc, #4 @ (adr r3, <TIM3_IRQHandler+0x1e0>)
+ldr.w pc, [r3, r6, lsl #2]
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+ldrb.w r3, [r9]
+subs r3, #3
+cmp r3, #1
+bhi.n <TIM3_IRQHandler+0x102>
+movs r0, #3
+bl <seq_noteExtSyncActivity>
+movs r3, #0
+ldr r2, [pc, #228] @ (<TIM3_IRQHandler+0x2ec>)
+strb.w r3, [r2, #3890] @ 0xf32
+ldr r2, [pc, #252] @ (<TIM3_IRQHandler+0x30c>)
+strb r3, [r2, #0]
+ldr r2, [pc, #252] @ (<TIM3_IRQHandler+0x310>)
+strb r3, [r2, #0]
+bl <seq_setStepIndexToStart.lto_priv.0>
+movs r3, #0
+ldr r2, [pc, #248] @ (<TIM3_IRQHandler+0x314>)
+movs r1, #1
+str r3, [r2, #0]
+ldr r2, [pc, #244] @ (<TIM3_IRQHandler+0x318>)
+strh r3, [r2, #0]
+ldr r2, [pc, #244] @ (<TIM3_IRQHandler+0x31c>)
+strb r1, [r2, #0]
+ldr r2, [pc, #244] @ (<TIM3_IRQHandler+0x320>)
+strb r3, [r2, #0]
+movs r3, #0
+ldr r2, [pc, #184] @ (<TIM3_IRQHandler+0x2e8>)
+str r3, [r2, #0]
+ldr.w r3, [r8]
+str.w r3, [sl]
+b.n <TIM3_IRQHandler+0x102>
+ldr.w r3, [r2, #3996] @ 0xf9c
+str.w r1, [r2, #3996] @ 0xf9c
+subs r3, r1, r3
+cmp r3, #199 @ 0xc7
+bls.n <TIM3_IRQHandler+0x16c>
+vmov s15, r3
+ldr r3, [pc, #164] @ (<TIM3_IRQHandler+0x2f4>)
+vldr s10, [pc, #208] @ <TIM3_IRQHandler+0x324>
+vmov.f32 s12, #112 @ ADDR 1.0
+ldrb r3, [r3, #11]
+vcvt.f32.u32 s15, s15
+vldr s11, [pc, #200] @ <TIM3_IRQHandler+0x328>
+vmov s13, r3
+vcvt.f32.u32 s13, s13
+vdiv.f32 s14, s10, s13
+vmul.f32 s15, s14, s15
+vdiv.f32 s14, s11, s15
+vcmpe.f32 s14, s12
+vmrs APSR_nzcv, fpscr
+bmi.w <TIM3_IRQHandler+0x5ee>
+vldr s15, [pc, #168] @ <TIM3_IRQHandler+0x32c>
+vmov.f32 s13, #96 @ ADDR 0.5
+movw r2, #655 @ 0x28f
+vcmpe.f32 s14, s15
+vmrs APSR_nzcv, fpscr
+vselgt.f32 s15, s15, s14
+vadd.f32 s15, s15, s13
+vcvt.u32.f32 s15, s15
+vmov r3, s15
+uxth r3, r3
+cmp r3, r2
+it cs
+movcs r3, r2
+cmp r3, #1
+it cc
+movcc r3, #1
+add.w r3, r3, r3, lsl #2
+add.w r3, r3, r3, lsl #2
+lsls r0, r3, #2
+uxth r0, r0
+bl <seq_setTempoCenti>
+b.n <TIM3_IRQHandler+0x16c>
+movs r1, #0
+mov r0, r1
+bl <seq_setRunningEx>
+ldr r3, [pc, #28] @ (<TIM3_IRQHandler+0x2ec>)
+movs r2, #0
+strb.w r2, [r3, #3954] @ 0xf72
+b.n <TIM3_IRQHandler+0xa0>
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+movs r3, #0
+ldr.w r8, [pc, #820] @ <TIM3_IRQHandler+0x680>
+ldr r6, [pc, #748] @ (<TIM3_IRQHandler+0x63c>)
+strb.w r3, [r6, #3993] @ 0xf99
+ldrb.w r3, [r8]
+cmp r3, #0
+bne.n <TIM3_IRQHandler+0x3d6>
+ldr r1, [pc, #736] @ (<TIM3_IRQHandler+0x640>)
+mov.w ip, #255 @ 0xff
+ldr r2, [pc, #736] @ (<TIM3_IRQHandler+0x644>)
+mov r7, r3
+strb r3, [r2, #0]
+ldrb r2, [r1, #0]
+adds r2, #1
+uxtb r2, r2
+strb r2, [r1, #0]
+ldr r1, [pc, #724] @ (<TIM3_IRQHandler+0x648>)
+ldr r2, [pc, #728] @ (<TIM3_IRQHandler+0x64c>)
+ldr r1, [r1, #0]
+str r1, [sp, #4]
+mrs r1, PRIMASK
+cpsid i
+add.w r0, r2, r3, lsl #2
+strb.w ip, [r2, r3, lsl #2]
+strb r7, [r0, #1]
+msr PRIMASK, r1
+adds r3, #1
+cmp r3, #7
+bne.n <TIM3_IRQHandler+0x378>
+ldr r2, [pc, #700] @ (<TIM3_IRQHandler+0x650>)
+movs r1, #1
+ldr r3, [pc, #700] @ (<TIM3_IRQHandler+0x654>)
+strb r1, [r2, #0]
+ldr r1, [pc, #700] @ (<TIM3_IRQHandler+0x658>)
+ldr r0, [pc, #700] @ (<TIM3_IRQHandler+0x65c>)
+strb r7, [r1, #0]
+ldr r1, [pc, #700] @ (<TIM3_IRQHandler+0x660>)
+str r7, [r3, #0]
+strb r7, [r1, #8]
+ldr r1, [pc, #700] @ (<TIM3_IRQHandler+0x664>)
+strh r7, [r0, #0]
+strb r7, [r1, #0]
+ldr r1, [pc, #696] @ (<TIM3_IRQHandler+0x668>)
+strb.w r7, [r6, #3890] @ 0xf32
+strb r7, [r1, #0]
+ldr r1, [pc, #692] @ (<TIM3_IRQHandler+0x66c>)
+strb r7, [r1, #0]
+bl <seq_setStepIndexToStart.lto_priv.0>
+ldr r1, [sp, #4]
+ldr r2, [pc, #656] @ (<TIM3_IRQHandler+0x650>)
+ldr r0, [pc, #664] @ (<TIM3_IRQHandler+0x65c>)
+ldr r3, [pc, #656] @ (<TIM3_IRQHandler+0x654>)
+cmp r1, #0
+bne.w <TIM3_IRQHandler+0x624>
+movs r3, #0
+ldr r2, [pc, #632] @ (<TIM3_IRQHandler+0x648>)
+str r3, [r2, #0]
+movs r3, #1
+strb.w r3, [r8]
+mov.w r3, #1073741824 @ ADDR
+ldr r3, [r3, #36] @ 0x24
+str.w r3, [r6, #3956] @ 0xf74
+movs r3, #0
+strb.w r3, [r6, #3954] @ 0xf72
+b.n <TIM3_IRQHandler+0xa0>
+movs r7, #0
+ldr r6, [pc, #592] @ (<TIM3_IRQHandler+0x63c>)
+movs r0, #1
+mov r1, r7
+strb.w r7, [r6, #3993] @ 0xf99
+bl <seq_setRunningEx>
+mov.w r3, #1073741824 @ ADDR
+strb.w r7, [r6, #3954] @ 0xf72
+ldr r3, [r3, #36] @ 0x24
+str.w r3, [r6, #3956] @ 0xf74
+b.n <TIM3_IRQHandler+0xa0>
+ldr r6, [pc, #560] @ (<TIM3_IRQHandler+0x63c>)
+ldrb.w r3, [r6, #3954] @ 0xf72
+cmp r3, #0
+bne.n <TIM3_IRQHandler+0x4e0>
+movs r3, #1
+ldr r2, [pc, #584] @ (<TIM3_IRQHandler+0x660>)
+str.w r7, [r6, #3956] @ 0xf74
+strb.w r3, [r6, #3954] @ 0xf72
+ldrh r3, [r2, #2]
+uxth r3, r3
+adds r3, #50 @ 0x32
+cmp r3, #99 @ 0x63
+bhi.w <TIM3_IRQHandler+0x5fc>
+vldr s15, [pc, #580] @ <TIM3_IRQHandler+0x670>
+ldr r3, [pc, #580] @ (<TIM3_IRQHandler+0x674>)
+movs r2, #1
+movs r1, #0
+vstr s15, [r3]
+vstr s15, [r3, #4]
+vstr s15, [r3, #8]
+vstr s15, [r3, #12]
+vstr s15, [r3, #16]
+vstr s15, [r3, #20]
+vstr s15, [r3, #24]
+vstr s15, [r3, #28]
+add.w r3, r3, r1, lsl #2
+strb.w r2, [r6, #3992] @ 0xf98
+vstr s15, [r3]
+ldr r3, [pc, #528] @ (<TIM3_IRQHandler+0x674>)
+vldr s15, [pc, #532] @ <TIM3_IRQHandler+0x678>
+add.w r2, r3, #32
+vldmia r3!, {s14}
+cmp r3, r2
+vadd.f32 s15, s15, s14
+bne.n <TIM3_IRQHandler+0x46a>
+vmov.f32 s12, #64 @ ADDR 0.125
+vldr s13, [pc, #512] @ <TIM3_IRQHandler+0x67c>
+vmov.f32 s14, #56 @ ADDR 24.0
+vmul.f32 s15, s15, s12
+vmul.f32 s15, s15, s14
+vdiv.f32 s14, s13, s15
+vcmpe.f32 s14, #0.0
+vmrs APSR_nzcv, fpscr
+ble.w <TIM3_IRQHandler+0x5cc>
+vcvt.u32.f32 s14, s14
+movw r2, #655 @ 0x28f
+vmov r3, s14
+uxth r3, r3
+cmp r3, r2
+it cs
+movcs r3, r2
+cmp r3, #1
+it cc
+movcc r3, #1
+add.w r3, r3, r3, lsl #2
+add.w r0, r3, r3, lsl #2
+lsls r0, r0, #2
+uxth r0, r0
+bl <seq_setTempoCenti>
+ldr r3, [pc, #440] @ (<TIM3_IRQHandler+0x680>)
+ldrb r2, [r3, #0]
+ldrb.w r3, [r6, #3993] @ 0xf99
+adds r3, #1
+strb.w r3, [r6, #3993] @ 0xf99
+cmp r2, #0
+beq.w <TIM3_IRQHandler+0xa0>
+movs r0, #4
+bl <seq_extClockTicks>
+b.n <TIM3_IRQHandler+0xa0>
+ldr.w r3, [r6, #3956] @ 0xf74
+ldrb.w r1, [r6, #3992] @ 0xf98
+subs r3, r7, r3
+str.w r7, [r6, #3956] @ 0xf74
+adds r2, r1, #1
+vmov s15, r3
+addw r3, r6, #3960 @ 0xf78
+and.w r2, r2, #7
+vcvt.f32.u32 s15, s15
+b.n <TIM3_IRQHandler+0x454>
+ldr.w r3, [r8]
+vldr s13, [pc, #380] @ <TIM3_IRQHandler+0x684>
+subs r3, r3, r2
+ldr.w r2, [r8]
+vmov s15, r3
+ldr r3, [pc, #328] @ (<TIM3_IRQHandler+0x660>)
+str.w r2, [sl]
+vldr s12, [r3, #4]
+vcvt.f32.u32 s15, s15
+vcmpe.f32 s12, s13
+vsub.f32 s15, s15, s14
+vmrs APSR_nzcv, fpscr
+ble.n <TIM3_IRQHandler+0x5e4>
+vldr s14, [r3, #4]
+vmov.f32 s13, #16 @ ADDR 4.0
+vldr s10, [pc, #332] @ <TIM3_IRQHandler+0x688>
+vldr s12, [pc, #332] @ <TIM3_IRQHandler+0x68c>
+vdiv.f32 s11, s10, s14
+vdiv.f32 s14, s11, s12
+vmul.f32 s14, s14, s13
+ldr r4, [pc, #320] @ (<TIM3_IRQHandler+0x690>)
+vsub.f32 s15, s14, s15
+ldr r2, [pc, #320] @ (<TIM3_IRQHandler+0x694>)
+ldrb r3, [r4, #0]
+vstr s15, [r2]
+cmp r3, #4
+beq.w <TIM3_IRQHandler+0x6ac>
+cmp r3, #0
+beq.w <TIM3_IRQHandler+0x6d6>
+ldr r5, [pc, #280] @ (<TIM3_IRQHandler+0x680>)
+ldrb r3, [r5, #0]
+cmp r3, #0
+beq.n <TIM3_IRQHandler+0x5f2>
+ldr r2, [pc, #212] @ (<TIM3_IRQHandler+0x644>)
+ldrb r3, [r2, #0]
+cmp r3, #0
+beq.w <TIM3_IRQHandler+0x140>
+ldrb r3, [r2, #0]
+subs r3, #1
+uxtb r3, r3
+strb r3, [r2, #0]
+mov.w r2, #1073741824 @ ADDR
+ldr r3, [pc, #180] @ (<TIM3_IRQHandler+0x63c>)
+ldr r1, [r2, #36] @ 0x24
+ldr.w r2, [r3, #3876] @ 0xf24
+subs r2, r1, r2
+str.w r2, [r3, #3880] @ 0xf28
+str.w r1, [r3, #3876] @ 0xf24
+bl <seq_processLiveTicks>
+bl <seq_processLiveArpTicks>
+ldrb r3, [r5, #0]
+cbz r3, <TIM3_IRQHandler+0x5a6>
+bl <seq_processSchedulerTick.part.0>
+ldrb r3, [r4, #0]
+cmp r3, #4
+beq.w <TIM3_IRQHandler+0x706>
+cmp r3, #0
+bne.w <TIM3_IRQHandler+0x140>
+ldr r4, [pc, #160] @ (<TIM3_IRQHandler+0x658>)
+ldrb r3, [r4, #0]
+cmp r3, #0
+beq.w <TIM3_IRQHandler+0x738>
+adds r3, #1
+uxtb r3, r3
+cmp r3, #3
+it hi
+movhi r3, #0
+strb r3, [r4, #0]
+b.n <TIM3_IRQHandler+0x140>
+movs r0, #100 @ 0x64
+b.n <TIM3_IRQHandler+0x4c0>
+ldr r3, [pc, #196] @ (<TIM3_IRQHandler+0x698>)
+movs r2, #1
+mov r1, r7
+movs r0, #2
+str r7, [r3, #0]
+ldr r3, [pc, #192] @ (<TIM3_IRQHandler+0x69c>)
+strb r2, [r3, #0]
+bl <seq_noteExtSyncActivity>
+b.n <TIM3_IRQHandler+0x1d0>
+vldr s14, [pc, #184] @ <TIM3_IRQHandler+0x6a0>
+b.n <TIM3_IRQHandler+0x54c>
+mov r0, r8
+b.n <TIM3_IRQHandler+0x1ca>
+movs r0, #100 @ 0x64
+b.n <TIM3_IRQHandler+0x2c0>
+bl <seq_processLiveTicks>
+bl <seq_processLiveArpTicks>
+b.n <TIM3_IRQHandler+0x5a6>
+ldrh r3, [r2, #2]
+vmov.f32 s14, #56 @ ADDR 24.0
+ldr r2, [pc, #160] @ (<TIM3_IRQHandler+0x6a4>)
+uxth r3, r3
+vldr s12, [pc, #116] @ <TIM3_IRQHandler+0x67c>
+adds r3, #50 @ 0x32
+umull r2, r3, r2, r3
+lsrs r3, r3, #5
+vmov s15, r3
+vcvt.f32.s32 s15, s15
+vdiv.f32 s13, s12, s15
+vdiv.f32 s15, s13, s14
+b.n <TIM3_IRQHandler+0x42e>
+strb r7, [r2, #0]
+subs r2, r1, #1
+str r2, [r3, #0]
+ldr r3, [pc, #124] @ (<TIM3_IRQHandler+0x6a8>)
+umull r2, r3, r3, r2
+lsrs r3, r3, #4
+strh r3, [r0, #0]
+bl <seq_realignActivePatternToMasterClock>
+b.n <TIM3_IRQHandler+0x3ca>
+nop
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+ldr r3, [pc, #196] @ (<TIM3_IRQHandler+0x774>)
+ldrb r2, [r3, #0]
+cbz r2, <TIM3_IRQHandler+0x6d6>
+mov.w r2, #1073741824 @ ADDR
+ldr r1, [pc, #192] @ (<TIM3_IRQHandler+0x778>)
+ldr r2, [r2, #36] @ 0x24
+ldr r1, [r1, #0]
+subs r2, r2, r1
+ldr r1, [pc, #188] @ (<TIM3_IRQHandler+0x77c>)
+cmp r2, r1
+bls.n <TIM3_IRQHandler+0x74e>
+movs r2, #0
+strb r2, [r3, #0]
+movs r3, #0
+ldr r2, [pc, #180] @ (<TIM3_IRQHandler+0x780>)
+str r3, [r2, #0]
+ldr.w r3, [r8]
+str.w r3, [sl]
+ldr r2, [pc, #172] @ (<TIM3_IRQHandler+0x784>)
+movs r1, #0
+ldr r3, [pc, #172] @ (<TIM3_IRQHandler+0x788>)
+strb r1, [r2, #0]
+mov.w r2, #1073741824 @ ADDR
+ldr r1, [r2, #36] @ 0x24
+ldr.w r2, [r3, #3876] @ 0xf24
+subs r2, r1, r2
+str.w r2, [r3, #3880] @ 0xf28
+str.w r1, [r3, #3876] @ 0xf24
+bl <seq_processLiveTicks>
+bl <seq_processLiveArpTicks>
+ldr r3, [pc, #144] @ (<TIM3_IRQHandler+0x78c>)
+ldrb r3, [r3, #0]
+cmp r3, #0
+bne.w <TIM3_IRQHandler+0x5a2>
+b.n <TIM3_IRQHandler+0x5a6>
+ldr r3, [pc, #108] @ (<TIM3_IRQHandler+0x774>)
+ldrb r2, [r3, #0]
+cmp r2, #0
+beq.w <TIM3_IRQHandler+0x5b4>
+mov.w r2, #1073741824 @ ADDR
+ldr r1, [pc, #96] @ (<TIM3_IRQHandler+0x778>)
+ldr r2, [r2, #36] @ 0x24
+ldr r1, [r1, #0]
+subs r2, r2, r1
+ldr r1, [pc, #92] @ (<TIM3_IRQHandler+0x77c>)
+cmp r2, r1
+bls.w <TIM3_IRQHandler+0x140>
+ldr.w r2, [r8]
+movs r1, #0
+str.w r2, [sl]
+strb r1, [r3, #0]
+movs r3, #0
+ldr r2, [pc, #76] @ (<TIM3_IRQHandler+0x780>)
+str r3, [r2, #0]
+b.n <TIM3_IRQHandler+0x5b4>
+ldr r2, [pc, #84] @ (<TIM3_IRQHandler+0x790>)
+str.w r3, [sp, #17]
+strb.w r3, [sp, #21]
+ldrb r3, [r2, #1]
+lsls r3, r3, #26
+bmi.n <TIM3_IRQHandler+0x762>
+movs r3, #1
+strb r3, [r4, #0]
+b.n <TIM3_IRQHandler+0x140>
+ldr r5, [pc, #60] @ (<TIM3_IRQHandler+0x78c>)
+ldrb r2, [r5, #0]
+cmp r2, #0
+beq.w <TIM3_IRQHandler+0x5f2>
+ldr r2, [pc, #40] @ (<TIM3_IRQHandler+0x784>)
+ldrb r1, [r2, #0]
+cmp r1, #0
+beq.n <TIM3_IRQHandler+0x708>
+b.n <TIM3_IRQHandler+0x578>
+movs r3, #248 @ 0xf8
+movs r1, #3
+add r0, sp, #16
+strb.w r3, [sp, #16]
+bl <midiOut_sendMsg>
+ldrb r3, [r4, #0]
+b.n <TIM3_IRQHandler+0x5be>
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR
+.word ADDR

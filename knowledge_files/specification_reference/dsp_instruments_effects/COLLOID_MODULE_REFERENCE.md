@@ -11,11 +11,25 @@ pipeline alongside the other five types, see `INSTRUMENTS_DSP_REFERENCE.md`.
   S096 P2 (instrument fixes), S096 P3 (gate, pitch envelope, noise,
   wavetable scan, MIDI note modes, Basic-share acceptance), S099 P1/P2
   (chopped PWM R-S wave, Advanced Colloid `clx` with BBD chorus, PWM Sin
-  removed, amp-attack minimum removed, effect page rework).
+  removed, amp-attack minimum removed, effect page rework),
+  S101 P2 (CL5 filter stagger `col_svfControl2()`),
+  S103 P6 (mono spr/mot filter balance, paraphonic release hold).
 - **Type:** `INSTRUMENT_TYPE_COLLOID` (Basic) and `INSTRUMENT_TYPE_CLX`
   (Advanced Colloid). The Basic Colloid may take any of the six slots
   without counting towards the Advanced limit. The Advanced Colloid (`clx`)
   runs the same engine plus a BBD chorus pass.
+- **S103 changes:** Mono `spr`/`mot` filter balance: in a mono route,
+  `spr` controls A/B filter share, `mot` morphs serial↔parallel.
+  `col_monoMixControl()` computes gains; `col_renderSer()` applies them.
+  Bit-identical at `spr` 63 / `mot` 0 over 60 blocks (CO-MONO1). Mono
+  loop 99→116 instructions/sample. All ser modes 7.1–7.2 under par.
+  +7 mono* floats (+28 B) in `ColloidVoice`. `spr` and `mot` live in
+  every route (`colloidParameters_cellInactive()` updated). Long-view
+  labels: "Filter / Balance" and "Filter / Ser>Par" under a mono Colloid.
+  `instrumentManager_slotColloidMono(slot)` helper added.
+  Short-label merge tier D: filter envelope labels `fat`→`atk`,
+  `fde`→`dec`, `fsl`→`slv`, `fre`→`rel`, `fam`→`amt`.
+  Voice struct **1,248 B** (was 1,220 B after S101).
 - **S099 changes:** Chopped PWM wave R-S added (`COL_PWM_RS` 3,
   `col_chopDcInit()` + `col_chopPairAdd()` in ITCM `.itcm.s099p1`);
   REx tried and removed by ear; PWM Sin removed from all engines
@@ -24,7 +38,8 @@ pipeline alongside the other five types, see `INSTRUMENTS_DSP_REFERENCE.md`.
   envelopes run plain ADSR from gate); Advanced Colloid type `clx`
   (BBD chorus kernel, half-rate wet `BBD_COL_HALF_RATE`, 63 rows);
   effect page fx/dpt/rte/mix on page 4; `csr` derived from route.
-  Voice struct 1,224 B (was 1,236 B after S096, was 1,112 B after S095 P3).
+  Voice struct 1,220 B (was 1,224 B after S099, 1,236 B after S096, 1,112 B after S095 P3;
+  S101 CL1 revert restored 1,220).
 - **S096 changes:** C1 real note gate, C2a pitch envelope (third ADSR),
   C2b noise source (`nos`), C2c wavetable scan (`wts`), oscillator count
   10 for wav/wtb and 6 for pwm/wts (was 12/6), UBP and off filter types,
@@ -38,7 +53,7 @@ pipeline alongside the other five types, see `INSTRUMENTS_DSP_REFERENCE.md`.
 
 | File | Role |
 |---|---|
-| `Core/DSP/Instruments/Colloid/ColloidVoice.h/.c` | Voice struct (1,224 B after S099; was 1,236 B after S096, 1,112 B after S095 P3), init, trigger, gate machine (C1), pitch envelope (C2a), noise source (C2b), async (control rate), sync-block (audio rate), chop block (`col_chopDcInit`, `col_chopPairAdd` in ITCM, `col_chopBlock`), parameter apply. S099: amp-attack minimum removed; all envelopes run plain ADSR from gate |
+| `Core/DSP/Instruments/Colloid/ColloidVoice.h/.c` | Voice struct (1,248 B after S103; was 1,220 B after S101, 1,224 B after S099, 1,236 B after S096, 1,112 B after S095 P3), init, trigger, gate machine (C1), pitch envelope (C2a), noise source (C2b), async (control rate), sync-block (audio rate), chop block (`col_chopDcInit`, `col_chopPairAdd` in ITCM, `col_chopBlock`), parameter apply. S099: amp-attack minimum removed; all envelopes run plain ADSR from gate. S101: `col_svfControl2()` / `col_svfCarry()` filter stagger. S103: `col_monoMixControl()`, `col_renderSer()` mono filter balance |
 | `Core/DSP/Instruments/Colloid/ColloidOsc.h/.c` | Integer pair-loop oscillator engine: `col_read()`, `col_pulse()`, four loop functions in ITCM; noise loop (C2b, no ITCM); wavetable scan loops (C2c). S099: PWM Sin form WS loops removed |
 | `Core/DSP/Instruments/Colloid/ColloidParameters.h/.c` | Parameter descriptor table (59 rows Basic / 63 rows Advanced clx after S099; was 59 after S096, 50 after S095 P3), 8 pages (Basic) / 8+ pages (clx), labels, format helpers, cell-inactive predicates |
 | `Core/DSP/Instruments/Colloid/ColloidTables.h/.c` | Position tables (PWM width indexed by pos), interval tables, format lookup tables |
@@ -60,7 +75,7 @@ rule; parameters in normal sources (`-O2`); tables in normal sources.
 | Directory | `/Instrument/Colloid` (FAT 8.3-safe) |
 | Display label | `Colloid ` (fits 8 LCD cells) |
 | Flags | `INSTRUMENT_FLAG_BASIC` |
-| Struct | `ColloidVoice` in the `InstrumentRuntimeSlot` union (1,224 B after S099; was 1,236 B after S096, 1,112 B after S095 P3) |
+| Struct | `ColloidVoice` in the `InstrumentRuntimeSlot` union (1,248 B after S103; was 1,220 B after S101, 1,224 B after S099, 1,236 B after S096, 1,112 B after S095 P3) |
 
 The registry row is designated (`[INSTRUMENT_TYPE_COLLOID] = { ... }` in
 `instrument_registry[]`). The type was appended (never inserted), so the
@@ -68,7 +83,7 @@ The registry row is designated (`[INSTRUMENT_TYPE_COLLOID] = { ... }` in
 
 ---
 
-## 3. Voice Struct (`ColloidVoice`, 1,224 B after S099; was 1,236 B after S096, 1,112 B after S095 P3)
+## 3. Voice Struct (`ColloidVoice`, 1,248 B after S103; was 1,220 B after S101, 1,224 B after S099, 1,236 B after S096, 1,112 B after S095 P3)
 
 Key fields:
 
@@ -139,8 +154,18 @@ discarded before filtering and reconstructed after).
 ### 4.3 Filter
 
 Per sample, the TPT SVF evaluates with precomputed reciprocal
-(`1 / (1 + g + g·k)` from `col_svfControl`). Filter type selected by
-`typ` parameter (LP/BP/HP/Notch).
+(`1 / (1 + g + g·k)` from `col_svfControl`/`col_svfControl2`). Filter
+type selected by `typ` parameter (LP/BP/HP/Notch).
+
+**CL5 filter stagger (S101 P2):** both filters' coefficient controls now
+run every other block via `col_svfControl2()`, which computes two-block
+ramps (`COL_SLEW2`). On the intervening block, `col_svfCarry()` advances
+the ramp start forward by one block. Both filters update on the same
+block (CO-RTE fix: alternating the two filters between blocks failed).
+Parity is determined by `nPhase`. Sound: filter envelope and knob moves
+reach the filters up to 0.73 ms later than before, but coefficients are
+still ramped per sample, so the transition is smooth. Law CO-SVF
+restated.
 
 In stereo parallel mode: filter₁ processes L, filter₂ processes R.
 In mono series: filter₁ then filter₂ in cascade on the mono signal.
@@ -175,7 +200,8 @@ usual.
 the sync block:
 
 1. Read and cache parameters from the Scene image
-2. Compute filter coefficients (`col_svfControl`)
+2. Compute filter coefficients (`col_svfControl2` every other block,
+   `col_svfCarry` on the intervening block; CL5, S101)
 3. Compute envelope rates
 4. Update LFO
 5. Apply modulation targets
@@ -208,6 +234,24 @@ the sync block:
 **Transport stop**:
 - All Colloid voices with `sus` on enter release immediately
 - This is checked every block: `susOn = sus && seq_isRunning()`
+
+**Sustain specials and legato trigger (S106 P4/P5):**
+
+The arp's sustain/legato steps interact with Colloid's gate machine
+through two trigger flags in the layers byte and two condition flags:
+
+| Flag | Value | Set when | Effect |
+|---|---|---|---|
+| `SEQ_TRIG_HOLD` | `0x40` (layers) | A sustain or sustain-legato step fires | Gate holds open (the envelope stays at sustain level until the hold ends) |
+| `SEQ_TRIG_LEGATO` | `0x80` (layers) | A legato or sustain-legato step fires | No envelope reset: `Colloid_trigger()` skips attack restart; phases, wavetable frames and LFO state are preserved |
+| `COL_TRIG_FIRST` | `0x01` (condition) | First trigger of a legato chain | Full attack reset despite legato flag (the first note of a chain must sound) |
+| `COL_TRIG_LEGATO` | `0x02` (condition) | A legato continuation step | `Colloid_isSounding()` returns 1 during the hold, so the sequencer does not start a new note |
+
+`Colloid_isSounding(slot)` returns 1 when the voice's gate is in HOLD
+or ATTACK state: the sequencer uses this to decide whether a legato
+step joins an existing gate or starts a new one. `seq_susHoldMask`
+(volatile uint8_t) tracks which tracks have held notes for stop/mute
+release: a transport stop or mute releases every held track's gate.
 
 ---
 
@@ -255,10 +299,12 @@ the sync block:
 ### Cell-inactive predicates
 
 `colloidParameters_cellInactive()` returns true for:
-- `spr` and `mot` when filter mode is mono series (not stereo parallel):
-  displayed as `---`
 - Offset rows (`fro`/`reo`/`eno`/`dro`) when filter mode is mono series
   and the offset would have no audible effect
+
+**S103 change:** `spr` and `mot` now live in every route (mono and stereo).
+In mono, `spr` controls A/B filter balance and `mot` morphs serial↔parallel.
+They are no longer inactive in mono series.
 
 ---
 
@@ -288,7 +334,7 @@ After B1-B6 optimisation (S096), all Basic Colloid modes fit the Basic share
 | wav 10, stereo filter | ≤ 19,620 | Yes (Basic = 19,620) |
 | pwm 6, Saw/Rec | ≤ 19,620 | Yes |
 | pwm 6, Tri (Sin removed S099) | ≤ 19,620 | Yes |
-| pwm 6, R-S (chop, S099) | ≤ 19,620 | Yes (host: chop6-par 387.8, below pwm6-par) |
+| pwm 6, R-S (chop, S099) | ≤ 19,620 | Yes (host: chop6-par 387.8, below pwm6-par 400.8) |
 | wts 6, wavetable scan | ≤ 19,620 | Yes |
 | nos 6, noise | ≤ 19,620 | Yes |
 | **Basic worst case** | **≤ 19,620** | Yes |
@@ -305,7 +351,8 @@ Device measurements from `SD_CARD_ADV/asavetrc.bin` (slot 3 as clx):
 The Advanced step costs +2,026 cycles at the median (instruction model: 2,025
 at CPI 1.4). The p95 exceedance comes from the Colloid engine itself (its
 Basic p95 20,267 was already above the Basic share). Host: `clx-pwm6-par`
-449.8 instructions/sample (chorus 47.0, with half-rate wet `BBD_COL_HALF_RATE`).
+447.7 instructions/sample (chorus 47.0, with half-rate wet `BBD_COL_HALF_RATE`;
+was 449.8 before CL5, S101).
 
 Cost per instruction: 1.37–1.41 cycles/instr.
 
@@ -358,6 +405,6 @@ The oscillator count is per-type: 10 for wav/wtb, 6 for pwm/wts/nos
 
 1. Add the mode to the `typ` parameter menu list.
 2. Add the output selection in the per-sample filter evaluation.
-3. Update `col_svfControl()` if the new mode needs different coefficient
-   preparation.
+3. Update `col_svfControl2()` if the new mode needs different coefficient
+   preparation (note: runs every other block; see CL5 stagger, S101).
 4. Verify cost on device.

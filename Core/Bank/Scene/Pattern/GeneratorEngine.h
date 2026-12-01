@@ -41,8 +41,51 @@
 #define GEN_LANES            SCENE_GEN_LANES /* 5 automatable 7-bit lanes */
 #define GEN_SPECIAL_SLOTS    4u              /* specials stored per step */
 #define GEN_FIELDS_MAX       7u              /* field cells on the page */
-#define GEN_TYPE_MASK        0x7Fu
+/*
+ * The stored type byte (scene_gen_settings_t.type[t]).
+ * S106 P9 (Step Multiple, S106_P9_REVISIONS.md §10.2, Q19):
+ *   bits 0..2  the type id (GEN_TYPE_MASK; 8 types, the registry order is
+ *              the storage schema);
+ *   bits 3..6  the type's aux field (GEN_AUX_MASK): one non-automatable
+ *              4-bit value per type (gen_type_desc_t.aux; the arp's Step
+ *              Multiple). Not a lane, so it is never a Pattern target, never
+ *              Morphed and has no held-step override; a type change writes
+ *              its default; a stored 0 is the first value;
+ *   bit 7      ato (GEN_ATO_BIT).
+ * Before S106 P9 the id used bits 0..6; with two types registered every
+ * stored byte keeps its meaning (aux bits 0).
+ */
+#define GEN_TYPE_MASK        0x07u
+#define GEN_AUX_SHIFT        3u
+#define GEN_AUX_MASK         0x78u
 #define GEN_ATO_BIT          0x80u
+/*
+ * The aux field's lane marker (gen_field_desc_t.lane of a type's aux
+ * descriptor). It is not an index into a lane image: gen_fieldGet()/Set()
+ * never take an aux descriptor; gen_auxGet()/gen_auxSet() read and write
+ * the type byte's bits 3..6.
+ */
+#define GEN_LANE_AUX         5u
+/*
+ * A store slot that carries a condition and an in-step position (S106 P9,
+ * Step Multiple, §10.6, Q22).
+ *
+ * What:  a slot_map entry: bits 0..5 of the stored byte are the condition
+ *        (0..36, PatternData.h), bits 6..7 a position code: 0 on the step,
+ *        1 = a third, 2 = a half, 3 = two thirds of the step later. The read
+ *        (gen_readStep()) turns a non-zero code into the step's micro-timing
+ *        (gen_posTiming[]: 34, 50, 67 %), so the step event's existing
+ *        shuffle/micro-timing deferral places the note.
+ * Why:   a type that places notes inside steps (the arp under a Step
+ *        Multiple) needs a timing per step; a fifth slot would cost 896 B of
+ *        RAM (7 x 128), the condition byte has two spare bits.
+ * Use:   gen_posTiming[] and GEN_POS_SHIFT are the encoding; a build writes
+ *        (cond | code << GEN_POS_SHIFT) into that slot.
+ */
+#define GEN_SLOT_COND_POS    0x80u
+#define GEN_POS_SHIFT        6u
+#define GEN_POS_COND_MASK    0x3Fu
+extern const uint8_t gen_posTiming[4];
 /*
  * Time budget of one switch-time build (S106 P6 AQ6 (c)): tracks beyond it
  * are built by gen_service(), one per pass. Placeholder until P8 measures
@@ -61,6 +104,22 @@ enum {
 #define GEN_FIELD_ORDERED   0x01u  /* Morph steps by index (else switches at 50 %) */
 #define GEN_FIELD_OFF_ZERO  0x02u  /* value 0 is off: Morph to/from it switches */
 #define GEN_FIELD_SIGNED    0x04u  /* shows value - 64 (64 = 0); 0 shows off with OFF_ZERO */
+/*
+ * S106 P9 F3: the middle value is off (S106_P9_REVISIONS.md §9.3).
+ *
+ * What:  for a field of count c, value m = c / 2 - 1 is off; values below it
+ *        are the negatives (value - m: 0 .. m - 1 -> -m .. -1) and values
+ *        above it count from 0 (value - m - 1: m + 1 .. c - 1 -> 0 ..
+ *        c - m - 2). For count 128: 0 = -63, 62 = -1, 63 = off, 64 = 0,
+ *        127 = +63. The text is off, -NN, 0 (no sign) or +NN.
+ * Why:   a knob turned from off reaches -1 one way and 0 the other, not the
+ *        far end of the range (OFF_ZERO's 0 = off puts -63 next to off).
+ * Use:   gen_fieldIsOff() and gen_fieldNumber() decode it; Morph steps an
+ *        ORDERED field in numbers, so -2 -> +2 passes 0, never off; off on
+ *        either side switches at 50 %. GEN_F_PASS_WHEN_EMPTY treats it as
+ *        OFF_ZERO's 0 is treated. Not combined with OFF_ZERO or SIGNED.
+ */
+#define GEN_FIELD_OFF_MID   0x08u
 
 /*
  * One field: a page cell and a bit range of one lane (S106 P7, RE3).
@@ -80,7 +139,7 @@ typedef struct {
 } gen_field_desc_t;
 
 /* Type flags (gen_type_desc_t.flags; S106 P7 PQ9). */
-#define GEN_F_PASS_WHEN_EMPTY 0x01u /* every OFF_ZERO field 0: play the Pattern (G22) */
+#define GEN_F_PASS_WHEN_EMPTY 0x01u /* every OFF_ZERO / OFF_MID field off: play the Pattern (G22) */
 #define GEN_F_WRAPS           0x02u /* the build depends on the effective length */
 #define GEN_F_LEGATO_INPUT    0x04u /* live record writes s-l for overlapping notes (V6) */
 #define GEN_F_SUSTAIN_ON      0x08u /* choosing the type sets sustain mode on (V9) */
@@ -100,6 +159,7 @@ typedef struct {
     uint32_t seed;                            /* gen_rand8() seed (AQ5 (a)) */
     uint8_t *trig;                            /* [PATTERN_TRACK_BYTES] */
     uint8_t (*spec)[GEN_SPECIAL_SLOTS];       /* [NUM_STEPS] */
+    uint8_t aux;                              /* S106 P9: the aux value (gen_auxGet()) */
 } gen_build_ctx_t;
 
 /* One generator type: data plus its only code, build() (S106 P7 C2). */
@@ -111,6 +171,10 @@ typedef struct {
     uint8_t flags;
     uint8_t slot_map[GEN_SPECIAL_SLOTS];      /* PAT_SPECIAL_*_BIT per slot */
     void (*build)(const gen_build_ctx_t *ctx);
+    /* S106 P9: the type's non-automatable aux field (names, count <= 16,
+     * default; lane GEN_LANE_AUX), or NULL. The Generator page shows it on
+     * sub-page 1 beside ato (PAR_GEN_AUX). */
+    const gen_field_desc_t *aux;
 } gen_type_desc_t;
 
 /* One input step as a build reads it (S106 P7, the shared scan). */
@@ -149,7 +213,30 @@ void gen_fieldSet(const gen_field_desc_t *f, uint8_t value,
 uint8_t gen_fieldMergeLane(const gen_field_desc_t *f, uint8_t laneByte,
                            uint8_t value);
 void gen_fieldText3(const gen_field_desc_t *f, uint8_t value, char out[3]);
+/*
+ * A field value's meaning (S106 P9 F3; the one decode of the off and sign
+ * flags). gen_fieldIsOff(): 1 when value is the field's off value
+ * (OFF_ZERO: 0; OFF_MID: count / 2 - 1), else 0. gen_fieldNumber(): the
+ * number the value shows (OFF_MID: below the middle value - m, above it
+ * value - m - 1; SIGNED: value - 64; else value); undefined for off.
+ * Callers: gen_fieldText3(), the Morph, the pass rule, the arp's interval
+ * reads (GeneratorArp.c). Any context; no state.
+ */
+uint8_t gen_fieldIsOff(const gen_field_desc_t *f, uint8_t value);
+int16_t gen_fieldNumber(const gen_field_desc_t *f, uint8_t value);
 uint8_t gen_fieldsOfTarget(uint8_t scene, uint8_t track, uint16_t target);
+/*
+ * The aux field (S106 P9, Step Multiple; the type byte's bits 3..6).
+ * gen_auxDesc(): the descriptor of (scene, track)'s type, or NULL (off, or a
+ * type without one). gen_auxGet(): its value, clamped to count - 1 (0 with
+ * no descriptor). gen_auxSet(): writes the bits through scene_setGenByte()
+ * (AutoSave, the engine notice, so the played Scene rebuilds), keeping the
+ * type id and ato; a type without an aux field is left alone.
+ * Context: foreground.
+ */
+const gen_field_desc_t *gen_auxDesc(uint8_t scene, uint8_t track);
+uint8_t gen_auxGet(uint8_t scene, uint8_t track);
+void gen_auxSet(uint8_t scene, uint8_t track, uint8_t value);
 uint8_t gen_laneInUse(uint8_t track, uint8_t lane);
 /*
  * A lane target's stored Normal lane byte (S106 P8, W2). *value receives
@@ -187,5 +274,27 @@ void gen_effectiveLanes(uint8_t track, uint8_t scene, uint8_t out[GEN_LANES]);
 uint8_t gen_readStep(uint8_t track, uint8_t step, pat_step_specials_t *sp);
 uint8_t gen_outputBit(uint8_t track, uint8_t step);
 uint8_t gen_takeUiChanged(void);
+
+/*
+ * The live arp's note source (S106 P9, S106_P9_REVISIONS.md W2; code in
+ * GeneratorArp.c). Foreground only.
+ * gen_arpTrackIsArp(track): 1 when the track's played Scene has the arp.
+ * gen_arpLiveNote(track, keys, nKeys, vel, p, out): the note at sequence
+ * position p for the held keys (internal notes, press order): one key =
+ * root + the lane intervals (0 returned when they are all off: pass, G22);
+ * two or more = the first four keys as the notes (root = the lowest); oct,
+ * dir, vel (per retrigger, S106 P9 F1) and nln from the effective lanes;
+ * mul6 (S106 P9 Step Multiple) from the aux field. 1 and *out on success.
+ */
+typedef struct {
+    uint8_t note;       /* internal note 0..127 */
+    uint8_t vel;        /* 1..127 */
+    uint8_t fill;       /* the nln percent, the step's len (seq_lenStart()) */
+    uint8_t mul6;       /* the repeat interval in sixths of a step, >= 6 */
+} gen_arp_live_note_t;
+
+uint8_t gen_arpTrackIsArp(uint8_t track);
+uint8_t gen_arpLiveNote(uint8_t track, const uint8_t *keys, uint8_t nKeys,
+                        uint8_t vel, uint8_t p, gen_arp_live_note_t *out);
 
 #endif /* GENERATORENGINE_H_ */

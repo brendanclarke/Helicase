@@ -16,6 +16,7 @@
 #include "InstrumentManager.h"
 #include "ColloidParameters.h"   /* S096 P3 C3: COL_IDX_* */
 #include "timebase.h"            /* S103 P6: timebase_tim2Now/Delta (the release hold) */
+#include "GeneratorEngine.h"     /* S106 P9: the live arp's note source */
 #endif
 #include "MidiNoteMap.h"     /* MIDI_NOTEMAP_ROOT_INTERNAL (header-only) */
 #include <string.h>
@@ -130,6 +131,26 @@ static uint8_t midiNoteMode_epoch;
  */
 static uint8_t midiNoteMode_held[7];
 
+/*
+ * The live arp's foreground state (S106 P9, S106_P9_REVISIONS.md W1/W2;
+ * RAM row L, 8 B SRAM1).
+ *
+ * What:       midiNoteMode_arpPos[t]: the sequence position of track t's
+ *             live arp - the position of the note in the sequencer's mailbox
+ *             (0 at a hold's first armed note; +1 per note the sequencer
+ *             played, seq_liveArpTakeFired(); kept while keys are added or
+ *             released, P1 §6.6). midiNoteMode_arpArmed: bit t = the
+ *             sequencer's live arp is armed for t (seq_liveArpBegin() .. _End()).
+ * Held keys:  an MNM_ARP group of the pool (the slot's group, mode MNM_ARP;
+ *             voice[slot].note0 holds the track, because tracks 5 and 6 share
+ *             slot 5), keys in press order, so the pool approved for the
+ *             paraphonic mode needs no new RAM.
+ * Context:    main loop (MIDI dispatch, the chromatic keyboard, the overlay,
+ *             midiNoteMode_service()).
+ */
+static uint8_t midiNoteMode_arpPos[7];
+static uint8_t midiNoteMode_arpArmed;
+
 _Static_assert(sizeof(midiNoteMode_key_t) == 3u, "a held key is three bytes");
 _Static_assert(sizeof(midiNoteMode_group_t) == 388u, "a group is 388 bytes");
 _Static_assert(sizeof(midiNoteMode_voice_t) == 8u, "a voice is eight bytes");
@@ -165,6 +186,8 @@ void midiNoteMode_init(void)
     midiNoteMode_age = 0u;
     midiNoteMode_epoch = 0u;
     memset(midiNoteMode_held, 0, sizeof(midiNoteMode_held));   /* S106 P4 */
+    memset(midiNoteMode_arpPos, 0, sizeof(midiNoteMode_arpPos));   /* S106 P9 */
+    midiNoteMode_arpArmed = 0u;
 }
 
 midiNoteMode_t midiNoteMode_trackMode(uint8_t scene_index, uint8_t track,
@@ -172,6 +195,15 @@ midiNoteMode_t midiNoteMode_trackMode(uint8_t scene_index, uint8_t track,
 {
     const uint8_t type = midiNoteMode_slotType(scene_index, midiNoteMode_slotOf(track));
 
+    /*
+     * S106 P9 (W1; P1 §6.6): an arp track's notes drive the live arp, ahead
+     * of every other mode (a Colloid on its own channel is not paraphonic
+     * while it is arp; a Tetrakt plays the arp, not its layers). The type is
+     * read from the track's played Scene (gen_arpTrackIsArp()): the arp that
+     * sounds, as the Pattern arp builds from it. Never cached (MEMORY.md).
+     */
+    if (gen_arpTrackIsArp(track))
+        return MNM_ARP;
     if (type == (uint8_t)INSTRUMENT_TYPE_TKT)
         return MNM_LAYER4;
     /* S096 P3 C3: a Colloid on its own (non-G) channel, with the BAR overlay
@@ -621,6 +653,157 @@ static uint8_t midiNoteMode_paraOff(uint8_t track, uint8_t internal)
     return 1u;
 }
 
+/*
+ * The live arp's held set (S106 P9, S106_P9_REVISIONS.md W1).
+ *
+ * midiNoteMode_arpGroupOf(): the track's MNM_ARP group (the slot's group
+ * with mode MNM_ARP and voice[slot].note0 == track), created when `create`
+ * and the slot has none. A slot whose group belongs to another mode, or to
+ * the slot's other track (5/6), gives none: the key then plays as a normal
+ * note, and midiNoteMode_service() frees the other group when it no longer
+ * resolves. Output: the group index or 0xFF.
+ */
+static uint8_t midiNoteMode_arpGroupOf(uint8_t track, uint8_t create)
+{
+    const uint8_t slot = midiNoteMode_slotOf(track);
+    uint8_t gi = midiNoteMode_groupOfSlot(slot);
+
+    if (gi != 0xFFu)
+        return (midiNoteMode_group[gi].mode == MNM_ARP &&
+                midiNoteMode_voice[slot].note0 == track) ? gi : 0xFFu;
+    if (!create)
+        return 0xFFu;
+    gi = midiNoteMode_newGroup(slot, 0u);
+    if (gi != 0xFFu) {
+        midiNoteMode_group[gi].mode = MNM_ARP;
+        midiNoteMode_voice[slot].note0 = track;
+    }
+    return gi;
+}
+
+/*
+ * Publish the live arp's next note (S106 P9, W2).
+ *
+ * What: asks GeneratorArp for the note at the track's position, from the
+ * held keys (press order; at most the first four reach the chord rule), the
+ * newest key's velocity and the track's effective lanes (and, S106 P9, the
+ * Step Multiple, out.mul6), then:
+ *  - not armed and playable: arms the sequencer (seq_liveArpBegin(): the
+ *    note plays on the next master tick, Q3 (b)) from position 0;
+ *  - armed and playable: replaces the mailbox (seq_liveArpSet());
+ *  - armed but no longer playable (one key left with every interval off, or
+ *    the type changed): disarms (seq_liveArpEnd()).
+ * Why: one place turns the held set into the mailbox, called at every key
+ * change and after every note the sequencer plays (midiNoteMode_service()),
+ * so lane edits, Morph and lane automation reach the next note too.
+ * Inputs: track, gi (its MNM_ARP group). Output: 1 when armed after the
+ * call. Context: main loop. Affiliates: gen_arpLiveNote(),
+ * seq_liveArpBegin/Set/End().
+ */
+static uint8_t midiNoteMode_arpPublish(uint8_t track, uint8_t gi)
+{
+    const midiNoteMode_group_t *g = &midiNoteMode_group[gi];
+    const uint8_t bit = (uint8_t)(1u << track);
+    uint8_t notes[4];
+    uint8_t n = 0u;
+    gen_arp_live_note_t out;
+
+    while (n < 4u && n < g->count) {
+        notes[n] = g->key[n].note;
+        n++;
+    }
+    if (n == 0u)
+        return 0u;
+    if ((midiNoteMode_arpArmed & bit) == 0u)
+        midiNoteMode_arpPos[track] = 0u;       /* a new arp starts at 0 */
+    if (!gen_arpLiveNote(track, notes, n, g->key[g->count - 1u].vel,
+                         midiNoteMode_arpPos[track], &out)) {
+        if ((midiNoteMode_arpArmed & bit) != 0u) {
+            seq_liveArpEnd(track);
+            midiNoteMode_arpArmed &= (uint8_t)~bit;
+        }
+        return 0u;
+    }
+    /* S106 P9 Step Multiple: the repeat interval (out.mul6, sixths of a
+     * step) travels with every publish, so a changed mul applies from the
+     * next note. */
+    if ((midiNoteMode_arpArmed & bit) == 0u) {
+        seq_liveArpBegin(track, out.note, out.vel, out.fill, out.mul6);
+        midiNoteMode_arpArmed |= bit;
+    } else {
+        seq_liveArpSet(track, out.note, out.vel, out.fill, out.mul6);
+    }
+    return 1u;
+}
+
+/* End a track's live arp and free its group (S106 P9). */
+static void midiNoteMode_arpStop(uint8_t track, uint8_t gi)
+{
+    const uint8_t bit = (uint8_t)(1u << track);
+
+    if ((midiNoteMode_arpArmed & bit) != 0u) {
+        seq_liveArpEnd(track);
+        midiNoteMode_arpArmed &= (uint8_t)~bit;
+    }
+    midiNoteMode_freeGroup(gi);
+}
+
+/*
+ * A live arp key on / off (S106 P9, W1; contract in MidiNoteModes.h).
+ * On: on an arp track the key joins the held set (a repeated key updates
+ * its velocity), and the mailbox is republished; 1 = the arp plays (no
+ * direct trigger), 0 = not arp, no group, or a single key that passes.
+ * Off: the key leaves the set; the last key-up ends the arp (the sounding
+ * note keeps its nln window) and frees the group; otherwise the mailbox is
+ * republished with the position kept.
+ */
+uint8_t midiNoteMode_arpKeyOn(uint8_t track, uint8_t internal, uint8_t vel)
+{
+    uint8_t gi;
+    midiNoteMode_group_t *g;
+    int16_t ki;
+
+    if (track >= 7u || !gen_arpTrackIsArp(track))
+        return 0u;
+    gi = midiNoteMode_arpGroupOf(track, 1u);
+    if (gi == 0xFFu)
+        return 0u;
+    g = &midiNoteMode_group[gi];
+    ki = midiNoteMode_findKey(g, internal);
+    if (ki >= 0) {
+        g->key[ki].vel = vel;
+    } else if (g->count < MIDI_NOTEMODE_KEYS) {
+        g->key[g->count].note = internal;
+        g->key[g->count].vel = vel;
+        g->key[g->count].owner = 0xFFu;
+        g->count++;
+    }
+    return midiNoteMode_arpPublish(track, gi);
+}
+
+void midiNoteMode_arpKeyOff(uint8_t track, uint8_t internal)
+{
+    uint8_t gi;
+    midiNoteMode_group_t *g;
+    int16_t ki;
+
+    if (track >= 7u)
+        return;
+    gi = midiNoteMode_arpGroupOf(track, 0u);
+    if (gi == 0xFFu)
+        return;
+    g = &midiNoteMode_group[gi];
+    ki = midiNoteMode_findKey(g, internal);
+    if (ki < 0)
+        return;
+    midiNoteMode_removeKey(g, (uint8_t)ki);
+    if (g->count == 0u) {
+        midiNoteMode_arpStop(track, gi);
+        return;
+    }
+    (void)midiNoteMode_arpPublish(track, gi);
+}
+
 uint8_t midiNoteMode_noteOn(uint8_t track, uint8_t channel, uint8_t internal,
                             uint8_t sub, uint8_t midiNote, uint8_t vel,
                             uint16_t ageUs)
@@ -683,17 +866,32 @@ uint8_t midiNoteMode_noteOn(uint8_t track, uint8_t channel, uint8_t internal,
         const uint8_t sounding = instrumentManager_colloidAmpSounding(track);
         const uint8_t heldBefore = (track < 7u) ? midiNoteMode_held[track] : 0u;
         uint8_t flags = seq_keyHoldFlags(track);
+        /*
+         * S106 P9 (W1; P1 §6.6): on an arp track the key joins the live
+         * arp's held set and the sequencer plays the arp (one note per step
+         * of the track); the key itself triggers nothing and starts no key
+         * hold (the arp's notes are gated by nln, V7). Everything else of a
+         * normal key stays: the held count (the sustain-mode hold and its
+         * recording end at the last key-up) and the LiveRecord report below
+         * (G30: live record writes the keys as input). A single key whose
+         * intervals are all off passes (midiNoteMode_arpKeyOn() returns 0)
+         * and plays as a normal note.
+         */
+        const uint8_t arpPlays = (mode == MNM_ARP)
+            ? midiNoteMode_arpKeyOn(track, internal, vel) : 0u;
 
         if (track < 7u && heldBefore < 0xFFu)
             midiNoteMode_held[track] = (uint8_t)(heldBefore + 1u);
         lr.keyFlags = (uint8_t)(LIVEREC_KEY_NOTE |
                                 (sounding ? LIVEREC_KEY_SOUNDING : 0u));
-        if (flags != 0u) {
-            if (heldBefore != 0u && sounding)
-                flags |= SEQ_TRIG_LEGATO;
-            seq_keyHoldBegin(track);
+        if (!arpPlays) {
+            if (flags != 0u) {
+                if (heldBefore != 0u && sounding)
+                    flags |= SEQ_TRIG_LEGATO;
+                seq_keyHoldBegin(track);
+            }
+            seq_triggerVoiceEx(track, vel, internal, 1u, flags);
         }
-        seq_triggerVoiceEx(track, vel, internal, 1u, flags);
     }
     liveRec_triggerIn(&lr);
     (void)midiNote;
@@ -703,10 +901,17 @@ uint8_t midiNoteMode_noteOn(uint8_t track, uint8_t channel, uint8_t internal,
 uint8_t midiNoteMode_noteOff(uint8_t track, uint8_t channel,
                              uint8_t internal, uint8_t sub, uint16_t ageUs)
 {
+    const midiNoteMode_t mode = (track < 7u)
+        ? midiNoteMode_trackMode(scene_getActiveIndex(), track, channel)
+        : MNM_NORMAL;
+
     (void)sub;
-    if (track < 7u &&
-        midiNoteMode_trackMode(scene_getActiveIndex(), track, channel) == MNM_PARA)
+    if (mode == MNM_PARA)
         return midiNoteMode_paraOff(track, internal);
+    /* S106 P9 (W1): the key leaves the live arp's held set (the last one
+     * ends the arp); the held count below then ends the hold as usual. */
+    if (mode == MNM_ARP)
+        midiNoteMode_arpKeyOff(track, internal);
     /* NORMAL and LAYER4: a note-off still ends an overlay roll (handled by
      * MidiNotes before this call); a single trigger ignores it. S106 P4: the
      * track's held-key count falls; its last key-up ends a sustain-mode hold
@@ -757,6 +962,38 @@ void midiNoteMode_service(void)
         uint8_t ok = 1u;
         uint8_t s;
 
+        /*
+         * S106 P9 (W2/W3): a held live arp. What: when its track is no
+         * longer arp (a type change, or a per-track Scene change to a Scene
+         * without the arp), the arp ends and the group is freed (the keys'
+         * later note-offs then take the normal path, which only lowers the
+         * held count). Otherwise the notes the sequencer played since the
+         * last pass advance the position, and the mailbox is republished
+         * every pass, so the next note follows lane edits, Morph and lane
+         * automation at once. Cost: one gen_arpLiveNote() per held arp
+         * track per main-loop pass (N <= 20, no static state).
+         */
+        if (g->mode == MNM_ARP) {
+            for (s = 0u; s < MIDI_NOTEMODE_GROUPS; s++)
+                if ((g->members & (uint8_t)(1u << s)) != 0u) { slot = s; break; }
+            if (slot == 0xFFu) {
+                midiNoteMode_freeGroup(gi);
+                continue;
+            }
+            track = midiNoteMode_voice[slot].note0;
+            if (track >= 7u) {
+                midiNoteMode_freeGroup(gi);
+                continue;
+            }
+            if (!gen_arpTrackIsArp(track)) {
+                midiNoteMode_arpStop(track, gi);
+                continue;
+            }
+            midiNoteMode_arpPos[track] = (uint8_t)(midiNoteMode_arpPos[track] +
+                                                   seq_liveArpTakeFired(track));
+            (void)midiNoteMode_arpPublish(track, gi);
+            continue;
+        }
         if (g->mode != MNM_PARA)
             continue;
         for (s = 0u; s < MIDI_NOTEMODE_GROUPS; s++)
@@ -769,7 +1006,9 @@ void midiNoteMode_service(void)
         if (instrumentManager_typeEngine((instrument_type_t)midiNoteMode_slotType(scene, slot))
                 != INSTRUMENT_TYPE_COL ||
             buttonHandler_overlayActive() != 0u ||
-            g->channel == midiIn_globalChannel())
+            g->channel == midiIn_globalChannel() ||
+            /* S106 P9: an arp track is never paraphonic (MNM_ARP first) */
+            gen_arpTrackIsArp(track))
             ok = 0u;
         if (ok && slot >= 5u) {
             ok = (uint8_t)(midiNoteMode_effChannel(scene, 5u) == g->channel ||

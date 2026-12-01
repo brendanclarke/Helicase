@@ -69,7 +69,20 @@ notemode_break_count: notemode_test.c $(NOTE_SRC) ../../Core/MIDI/MidiNoteModes.
 	$(CC) $(CFLAGS) -DMIDI_NOTEMODE_HOST_TEST -I. -I../.. -I../../Core/MIDI \
 	    -o $@ notemode_test.c break_count/MidiNoteModes.c
 
-run: notemap_test notemode_test notemode_break_hold notemap_break_omni notemode_break_count
+# S106 P9: the live arp's break build. An arp key that also triggers the
+# voice directly (the MNM_ARP skip removed) must fail NM-ARP2.
+notemode_break_arp: notemode_test.c $(NOTE_SRC) ../../Core/MIDI/MidiNoteModes.h \
+	    notemode_host.h nm_keys.h nm_trig.h ../../Core/MIDI/MidiNoteMap.h
+	mkdir -p break_arp
+	sed 's/        if (!arpPlays) {/        if (1) {/' \
+	    $(NOTE_SRC) > break_arp/MidiNoteModes.c
+	@grep -q '        if (1) {' break_arp/MidiNoteModes.c || \
+	  { echo "notemode_break_arp: sed did not apply"; exit 1; }
+	$(CC) $(CFLAGS) -DMIDI_NOTEMODE_HOST_TEST -I. -I../.. -I../../Core/MIDI \
+	    -o $@ notemode_test.c break_arp/MidiNoteModes.c
+
+run: notemap_test notemode_test notemode_break_hold notemap_break_omni notemode_break_count \
+     notemode_break_arp
 	./notemap_test
 	./notemode_test
 	@if ./notemap_break_omni >/dev/null 2>&1; then \
@@ -81,10 +94,14 @@ run: notemap_test notemode_test notemode_break_hold notemap_break_omni notemode_
 	@if ./notemode_break_count >/dev/null 2>&1; then \
 	  echo "notemode_break_count: FAILED (no decrement not caught)"; exit 1; \
 	else echo "notemode_break_count: caught (NM-KEY2 fails as expected)"; fi
+	@if ./notemode_break_arp >/dev/null 2>&1; then \
+	  echo "notemode_break_arp: FAILED (a direct arp-key trigger not caught)"; exit 1; \
+	else echo "notemode_break_arp: caught (NM-ARP2 fails as expected)"; fi
 
 clean:
 	rm -rf notemap_test notemode_test notemode_break_hold notemap_break_omni \
-	    notemode_break_count break_hold break_count break_omni omni_map.c nm_keys.h \
+	    notemode_break_count notemode_break_arp break_hold break_count break_arp \
+	    break_omni omni_map.c nm_keys.h \
 	    nm_trig.h
 
 .PHONY: run clean

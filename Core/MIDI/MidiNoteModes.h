@@ -11,7 +11,12 @@
  *               later keys set in1..in3, the earliest held key is the
  *               fundamental, all keys up releases);
  *   MNM_POLY    reserved for the polyphonic mode (a later pNN group), which
- *               will take precedence over MNM_PARA.
+ *               will take precedence over MNM_PARA;
+ *   MNM_ARP     S106 P9: a track whose played Scene gives it the arp
+ *               generator: held keys drive the live arp (no direct trigger;
+ *               the sequencer plays one arp note per step of the track,
+ *               running or stopped). Takes precedence over every other mode
+ *               (P1 §6.6).
  * State: two fixed pools sized for the polyphonic mode, every key in full
  * detail (approved): groups (a set of held keys, press order) and voices
  * (one per slot). Six instances of any mode fit; tracks 5 and 6 share slot
@@ -33,7 +38,8 @@ typedef enum {
     MNM_NORMAL = 0,
     MNM_LAYER4,
     MNM_PARA,
-    MNM_POLY
+    MNM_POLY,
+    MNM_ARP     /* S106 P9: appended, so the stored group modes keep their values */
 } midiNoteMode_t;
 
 /* Empty the pools (boot). */
@@ -91,7 +97,23 @@ uint8_t midiNoteMode_noteOff(uint8_t track, uint8_t channel,
 void midiNoteMode_prepareTrigger(uint8_t voice);
 
 /* Revalidate every active group against the active Scene (P3f). Caller:
- * main.c midi_service(), every main-loop pass. Context: foreground. */
+ * main.c midi_service(), every main-loop pass. Context: foreground.
+ * S106 P9: also refills each held live arp's mailbox after the sequencer
+ * played a note, and ends a live arp whose track is no longer arp. */
 void midiNoteMode_service(void);
+
+/*
+ * A live arp key from outside the note modes (S106 P9, Q6: the PERF/MIDI
+ * BAR overlay's singles). midiNoteMode_arpKeyOn(track, internal, vel): on an
+ * arp track the key joins the track's held set; returns 1 when the live arp
+ * plays it (the caller must not trigger the voice), 0 when the track is not
+ * arp or the single key passes (all intervals off: the caller plays it).
+ * midiNoteMode_arpKeyOff(track, internal): the key leaves the set (no-op
+ * when it is not held). Neither reports to LiveRecord (the caller does).
+ * Context: foreground. Callers: buttonHandler_overlayStart(),
+ * buttonHandler_overlayEndTrack(); internally midiNoteMode_noteOn()/Off().
+ */
+uint8_t midiNoteMode_arpKeyOn(uint8_t track, uint8_t internal, uint8_t vel);
+void midiNoteMode_arpKeyOff(uint8_t track, uint8_t internal);
 
 #endif /* MIDINOTEMODES_H_ */

@@ -394,6 +394,31 @@ void    seq_liveSetRhythm(uint8_t rhythm);
 uint8_t seq_liveTakeHits(uint8_t track, uint32_t *stampUs,
                          uint8_t *flamMain);
 /*
+ * The live arp (S106 P9, S106_P9_REVISIONS.md W3). Foreground only; the
+ * caller is MidiNoteModes.c (MNM_ARP). TIM3 plays the mailbox once per step
+ * of the track: at the track's step events while the transport runs (the
+ * routed read), on the master tick while it is stopped, at the current tempo.
+ * seq_liveArpBegin(track, note, vel, fill, mul6): arm the track; the mailbox
+ *   note (fill = the nln percent) plays on the next master tick (a hold's
+ *   first note, Q3 (b)), and running step events within half a step after it
+ *   play nothing.
+ * seq_liveArpSet(track, note, vel, fill, mul6): replace the mailbox (the next
+ *   note).
+ * mul6 (S106 P9 Step Multiple): the repeat interval in sixths of a step
+ *   (6 = one note per step; 6..27; below 6 is taken as 6). Running, a repeat
+ *   that falls inside a step plays there with micro-timing; stopped, the
+ *   clock waits mul6 / 6 steps. A changed mul6 applies from the next note.
+ * seq_liveArpEnd(track): disarm; the sounding note keeps its nln window.
+ * seq_liveArpTakeFired(track): notes fired since the last call (0..255);
+ *   the caller advances its position by it and refills the mailbox.
+ */
+void    seq_liveArpBegin(uint8_t track, uint8_t note, uint8_t vel,
+                         uint8_t fill, uint8_t mul6);
+void    seq_liveArpSet(uint8_t track, uint8_t note, uint8_t vel, uint8_t fill,
+                       uint8_t mul6);
+void    seq_liveArpEnd(uint8_t track);
+uint8_t seq_liveArpTakeFired(uint8_t track);
+/*
  * Stopped-transport voice preview.
  *
  * Why: front-panel VOICE re-press audition should use Sequencer's existing

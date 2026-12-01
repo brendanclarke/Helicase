@@ -940,6 +940,85 @@ static volatile uint8_t  seq_liveFlamMask;
 static volatile uint32_t seq_liveHitUs[NUM_TRACKS];
 
 /*
+ * The live arp's clock and mailbox (S106 P9, S106_P9_REVISIONS.md W3; RAM
+ * row L, 51 B SRAM1).
+ *
+ * What: while live keys hold an arp track (MidiNoteModes.c MNM_ARP), the
+ * foreground keeps the next arp note in a per-track mailbox and TIM3 plays
+ * it once per step of the track:
+ *   - seq_liveArpMask: bit t = track t's live arp is armed (written under
+ *     PRIMASK by the seq_liveArp* API; read in TIM3);
+ *   - seq_liveArpNowMask: bit t = fire the mailbox on the next master tick
+ *     (the first note of a hold, plays at once, Q3 (b));
+ *   - seq_liveArpTailMask: bit t = the hold ended with the transport stopped
+ *     while its last note's length window still runs, so the live tick keeps
+ *     counting that window down (seq_processRollTicks() runs only while the
+ *     transport runs);
+ *   - seq_liveArpNote/Vel/Fill[t]: the mailbox (the note at the foreground's
+ *     next position; gen_arpLiveNote());
+ *   - seq_liveArpRem[t]: Q8.8 master ticks to the next note while the
+ *     transport is stopped (1 step = stepScale_ticksQ8(), 1,536..49,152);
+ *     reset to one repeat (M steps, S106 P9 Step Multiple) at every fire, so
+ *     a stop continues the rhythm from the last note;
+ *   - seq_liveArpGuard[t]: master ticks during which a step event plays no
+ *     arp note: half a step after the first note, so the press and the next
+ *     grid step never sound as a flam (Q3 (b));
+ *   - seq_liveArpFired[t]: notes fired since the foreground last took the
+ *     count (saturating); the foreground advances its position by it and
+ *     refills the mailbox (midiNoteMode_service()).
+ * Why: the timing belongs to the master clock (TIM3), as the live overlay
+ * rolls (above); the note choice belongs to the foreground, which owns the
+ * held keys and the generator's lanes. The mailbox keeps TIM3 to byte
+ * reads (no sequence code in the ISR).
+ * Running transport: the step event's routed read (seq_stepRead()) returns
+ * the mailbox, so shuffle, micro-timing deferral and the nln window apply
+ * as to any step; seq_firePlainStep() counts the fire. Stopped transport:
+ * seq_processLiveArpTicks() fires on its own accumulator.
+ * Not cleared by Scene changes or transport resets: a held gesture belongs
+ * to the panel or MIDI; MidiNoteModes ends it (seq_liveArpEnd()).
+ * Context: TIM3 (reads, the counters) and foreground (the API, PRIMASK).
+ * Affiliates: MidiNoteModes.c (the only caller of the API), GeneratorArp.c
+ * gen_arpLiveNote(), seq_stepRead(), seq_firePlainStep(),
+ * seq_processLiveArpTicks().
+ *
+ * S106 P9 Step Multiple (S106_P9_REVISIONS.md §10.4, §10.5; RAM +35 B):
+ * the arp repeats every M steps (M = mul6 / 6; 1, 1 1/3, 1 1/2, 2, 2 2/3,
+ * 3, 4 1/2), each note placed inside its step by micro-timing.
+ *   - seq_liveArpMul6[t]: M in sixths of a step (6..27; the mailbox, from
+ *     gen_arpLiveNote()'s mul6);
+ *   - seq_liveArpPhase[t]: running, the sixths from the current step's start
+ *     to the next note (always < mul6), or SEQ_LIVE_ARP_ANCHOR (the hold's
+ *     first note has fired; the first step event after the guard anchors
+ *     the grid) or SEQ_LIVE_ARP_FROM_CLOCK (stopped: the first step event
+ *     after a transport start takes the phase from the stopped clock, so the
+ *     rhythm continues, Q24);
+ *   - seq_liveArpTim[t]: this step's decision, made once at the step event
+ *     (seq_liveArpStepEvent()): the note's micro-timing 0..99, or
+ *     SEQ_LIVE_ARP_NO_NOTE. Every reader of the step (the step event, the
+ *     muted probe, a deferred re-read) sees the same answer;
+ *   - seq_liveArpRem[t] is 32-bit: M x one step reaches 4.5 x 49,152 Q8.8
+ *     ticks.
+ */
+#define SEQ_LIVE_ARP_NO_NOTE     0xFFu
+#define SEQ_LIVE_ARP_ANCHOR      0xFFu
+#define SEQ_LIVE_ARP_FROM_CLOCK  0xFEu
+static volatile uint8_t  seq_liveArpMask;
+static volatile uint8_t  seq_liveArpNowMask;
+static uint8_t           seq_liveArpTailMask;
+static volatile uint8_t  seq_liveArpNote[NUM_TRACKS];
+static volatile uint8_t  seq_liveArpVel[NUM_TRACKS];
+static volatile uint8_t  seq_liveArpFill[NUM_TRACKS];
+static uint32_t          seq_liveArpRem[NUM_TRACKS];
+static uint8_t           seq_liveArpGuard[NUM_TRACKS];
+static volatile uint8_t  seq_liveArpFired[NUM_TRACKS];
+static volatile uint8_t  seq_liveArpMul6[NUM_TRACKS];
+static uint8_t           seq_liveArpPhase[NUM_TRACKS];
+static uint8_t           seq_liveArpTim[NUM_TRACKS];
+/* Defined beside the live arp's tick (S106 P9 Step Multiple). */
+static uint32_t seq_liveArpInterval(uint8_t track);
+static void seq_liveArpStepEvent(uint8_t track);
+
+/*
  * Per-track play state (S078 §4.4).
  *
  * What: one byte per track packing runtime play mode state. Bit 0 is the
@@ -3960,6 +4039,25 @@ static void seq_firePlainStep(uint8_t track, const pat_step_specials_t *sp,
     } else {
         seq_lenStart(track, sp->fill);   /* S096 P3 */
     }
+    /*
+     * A live arp note fired at a step event (S106 P9, W3).
+     * What: while the track's live arp is armed, the step's trigger came from
+     * the mailbox (seq_stepRead()), so this fire - on time or deferred by
+     * shuffle/micro-timing - counts one arp note for the foreground, which
+     * then advances its position and refills the mailbox; and the stopped
+     * clock restarts one step from here, so a transport stop continues the
+     * rhythm from the last note. Why here: the one plain path both the
+     * on-time step and the deferred fire use, so a deferred note is counted
+     * when it sounds, after its deferred re-read, never before (counting at
+     * the step event would let the foreground refill the mailbox under a
+     * pending deferral). Cost: one mask test per plain fire.
+     */
+    if ((seq_liveArpMask >> track) & 1u) {
+        if (seq_liveArpFired[track] < 0xFFu)
+            seq_liveArpFired[track]++;
+        /* S106 P9 Step Multiple: one repeat (M steps) from this fire. */
+        seq_liveArpRem[track] = seq_liveArpInterval(track);
+    }
 }
 
 /*
@@ -4024,6 +4122,43 @@ static void seq_stepNoTrigger(uint8_t track, const pat_step_specials_t *sp)
 static uint8_t seq_stepRead(uint8_t track, uint8_t scene, uint8_t step,
                             pat_step_specials_t *sp)
 {
+    /*
+     * A held live arp plays first (S106 P9, W3; P1 §6.6: the store and the
+     * Pattern are ignored under a hold).
+     * What: while the track's live arp is armed, every step reads as a
+     * trigger with the mailbox's note, velocity and len (fill) and no roll,
+     * timing, rhythm or condition; the step machinery then fires it like a
+     * Pattern step (shuffle and micro-timing deferral, the nln window,
+     * seq_firePlainStep()). Within the guard after a hold's first note the
+     * step reads as empty, so the press and the next grid step do not
+     * flam (Q3 (b)). Why: N1 - one arp note per step of the track - in time
+     * with the track's own steps while running. Every reader of a step
+     * (the step event, the deferred re-read, the ramp predictor, the muted
+     * probe) sees the same note; the position advances only at a fire.
+     * S106 P9 Step Multiple: the step carries a note only when the step
+     * event's decision says so (seq_liveArpTim[], seq_liveArpStepEvent()),
+     * and then with that decision's micro-timing, so the existing deferral
+     * places the repeat inside the step (M = 1: every step, timing 0).
+     */
+    if ((seq_liveArpMask >> track) & 1u) {
+        const uint8_t tim = seq_liveArpTim[track];
+
+        sp->note = seq_liveArpNote[track];
+        sp->velocity = seq_liveArpVel[track];
+        sp->condition = 0u;
+        sp->roll = 0u;
+        sp->timing = (tim == SEQ_LIVE_ARP_NO_NOTE) ? 0u : tim;
+        sp->rhythm = 0u;
+        sp->fill = seq_liveArpFill[track];
+        sp->flags = (uint8_t)(PAT_SPECIAL_NOTE_BIT | PAT_SPECIAL_VEL_BIT |
+                              PAT_SPECIAL_FILL_BIT |
+                              (sp->timing ? PAT_SPECIAL_TIMING_BIT : 0u));
+        (void)scene;
+        (void)step;
+        if (tim == SEQ_LIVE_ARP_NO_NOTE)
+            return 0u;                  /* no repeat falls in this step */
+        return (uint8_t)(seq_liveArpGuard[track] == 0u);
+    }
     if (((gen_activeMask & (uint8_t)~gen_passMask) >> track) & 1u)
         return gen_readStep(track, step, sp);
     *sp = pat_readStepSpecials(scene, track, step);
@@ -4204,6 +4339,11 @@ static void seq_advanceTrackStep(uint8_t track)
 		break;
 	}
 
+	/* S106 P9 Step Multiple: decide once, before any reader of this step
+	 * (the muted probe, the step read, a deferred re-read), whether a live
+	 * arp repeat falls in it and where (seq_liveArpStepEvent()). */
+	seq_liveArpStepEvent(track);
+
 	{
 		uint8_t track_muted = (uint8_t)((seq_mutedTracks >> track) & 1u);
 		uint8_t process_step = (uint8_t)(!track_muted);
@@ -4305,8 +4445,10 @@ static void seq_advanceTrackStep(uint8_t track)
 		const uint8_t step_active = seq_stepRead(
 		    track, seq_perTrackPattern[track], (uint8_t)seq_stepIndex[track],
 		    &sp);
-		/* SD4: the live-record ring's fired bit reads the input Pattern. */
-		const uint8_t pat_active = gen_trackRoutes(track)
+		/* SD4: the live-record ring's fired bit reads the input Pattern.
+		 * S106 P9: so does a live-arp track (its step reads the mailbox). */
+		const uint8_t pat_active =
+		    (gen_trackRoutes(track) || ((seq_liveArpMask >> track) & 1u))
 		    ? pat_isStepActive(track, (uint8_t)seq_stepIndex[track],
 		                       seq_perTrackPattern[track])
 		    : step_active;
@@ -7562,6 +7704,280 @@ static void seq_processLiveTicks(void)
 }
 
 /*
+ * The live arp's repeat in Q8.8 master ticks (S106 P9 Step Multiple): M
+ * steps of the track's effective scale, M = mul6 / 6. The divide truncates
+ * less than one Q8.8 unit (1/256 tick) per note, only when the step times
+ * mul6 is not a multiple of 6 (a 2t or 4t over a step that is not a
+ * multiple of 3/256 tick); the stopped clock keeps every other fraction.
+ * Context: TIM3.
+ */
+static uint32_t seq_liveArpInterval(uint8_t track)
+{
+	return ((uint32_t)stepScale_ticksQ8(seq_effectiveTrackScale[track]) *
+	        seq_liveArpMul6[track]) / 6u;
+}
+
+/*
+ * A position in sixths of a step as micro-timing (S106 P9 Step Multiple):
+ * ceil(100 x sixth / 6), so the deferral's truncating tick conversion
+ * lands on the exact tick for every even step length (the same values as
+ * GeneratorEngine.c gen_posTiming[] for a third, a half, two thirds).
+ */
+static const uint8_t seq_liveArpSixthTim[6] = { 0u, 17u, 34u, 50u, 67u, 84u };
+
+/*
+ * The live arp's decision for one step event (S106 P9 Step Multiple;
+ * S106_P9_REVISIONS.md §10.4).
+ *
+ * What: for an armed track, at the step event, before any reader of the
+ * step: inside the hold's first-note guard, no note (and the anchor stays
+ * pending); else the phase (sixths from this step's start to the next note)
+ * decides: < 6 -> a note this step with that position as micro-timing,
+ * then the phase moves on one repeat less one step (+ mul6 - 6); else no
+ * note, and the phase moves one step closer (- 6). Special phases:
+ *  - SEQ_LIVE_ARP_ANCHOR (the first note has fired, running): this step is
+ *    the anchor, the phase becomes mul6 - 6, so the second note lands M - 1
+ *    steps after it (with its position) - a first gap of M - 1/2 .. M + 1/2
+ *    steps, P9's rule (Q3 (b)) for any M;
+ *  - SEQ_LIVE_ARP_FROM_CLOCK (the transport has just started): the phase is
+ *    the stopped clock's time left, rounded up to a sixth (one divide), so
+ *    the stopped rhythm continues (Q24);
+ *  - a phase >= mul6 (the multiple was shortened during the hold): it is
+ *    clamped to mul6 - 6.
+ * With mul6 = 6 (M = 1) the phase stays 0 and every step after the guard
+ * has a note at timing 0: P9's behaviour exactly.
+ * A muted track's phase advances with the grid (an unmute stays in time);
+ * its note neither plays nor counts (seq_firePlainStep() is not reached).
+ * Why: every reader of the step must see the same answer (P9: the read
+ * itself has no side effects); the step event is the one place that runs
+ * once per step. Context: TIM3 (seq_advanceTrackStep()). Cost: one mask
+ * test on a track without a live arp.
+ */
+static void seq_liveArpStepEvent(uint8_t track)
+{
+	uint8_t m6;
+	uint8_t ph;
+
+	if (((seq_liveArpMask >> track) & 1u) == 0u)
+		return;
+	seq_liveArpTim[track] = SEQ_LIVE_ARP_NO_NOTE;
+	if (seq_liveArpGuard[track] != 0u ||
+	    ((seq_liveArpNowMask >> track) & 1u) != 0u)
+		return;
+	m6 = seq_liveArpMul6[track];
+	if (m6 < 6u)
+		m6 = 6u;
+	ph = seq_liveArpPhase[track];
+	if (ph == SEQ_LIVE_ARP_ANCHOR) {
+		ph = (uint8_t)(m6 - 6u);
+	} else if (ph == SEQ_LIVE_ARP_FROM_CLOCK) {
+		const uint32_t step =
+		    stepScale_ticksQ8(seq_effectiveTrackScale[track]);
+		uint32_t s6 = step ? (seq_liveArpRem[track] * 6u + step - 1u) / step
+		                   : 0u;
+
+		ph = (uint8_t)((s6 > m6) ? m6 : s6);
+	} else if (ph >= m6) {
+		ph = (uint8_t)(m6 - 6u);
+	}
+	if (ph < 6u) {
+		seq_liveArpTim[track] = seq_liveArpSixthTim[ph];
+		ph = (uint8_t)(ph + m6 - 6u);
+	} else {
+		ph = (uint8_t)(ph - 6u);
+	}
+	seq_liveArpPhase[track] = ph;
+}
+
+/*
+ * One live arp note from the live tick (S106 P9, W3).
+ * What: the mailbox's note as a resetting trigger with no SEQ_TRIG_KEY and
+ * no hold (V7: the arp's notes take the voice's ownership, a key-up cuts
+ * nothing), then its nln window (seq_lenStart()), and one count for the
+ * foreground. A muted track plays nothing and does not advance, as a muted
+ * track's step events do not. Context: TIM3 (seq_processLiveArpTicks()).
+ */
+static void seq_liveArpFire(uint8_t track)
+{
+	if (((seq_mutedTracks >> track) & 1u) != 0u)
+		return;
+	seq_triggerVoiceEx(track, seq_liveArpVel[track], seq_liveArpNote[track],
+	                   1u, 0u);
+	seq_lenStart(track, seq_liveArpFill[track]);
+	if (seq_liveArpFired[track] < 0xFFu)
+		seq_liveArpFired[track]++;
+}
+
+/*
+ * The live arp's master-tick service (S106 P9, S106_P9_REVISIONS.md W3).
+ *
+ * What: once per 96-PPQ master tick, beside the live overlay engine (the
+ * same two call sites, so it runs with the transport stopped at the current
+ * tempo, N2), for each armed track:
+ *  - a pending first note (seq_liveArpNowMask: a hold's first key) fires at
+ *    once; the stopped clock restarts one step from it and the guard is set
+ *    to half a step, so a running step event that falls sooner plays nothing
+ *    (Q3 (b));
+ *  - the guard counts down;
+ *  - stopped: the Q8.8 accumulator counts one tick (256) down; at or below
+ *    one tick the mailbox note fires and one step (stepScale_ticksQ8() of the
+ *    track's effective scale) is added, keeping the fraction, so a triplet
+ *    scale stays exact over any number of notes;
+ *  - running: the accumulator counts down but never fires (the step events
+ *    play the arp, seq_stepRead()); it rests at 0, so a stop plays the next
+ *    note at once when a whole step has passed since the last one.
+ * S106 P9 Step Multiple: "one step" above is one repeat, M steps
+ * (seq_liveArpInterval()); the first note running sets the phase anchor,
+ * and every stopped tick marks the phase to be taken from this clock at the
+ * next running step event.
+ * Stopped, the arp tracks' nln windows (seq_lenWindow) count here too,
+ * because seq_processRollTicks() runs only while the transport runs; a hold
+ * ended while stopped keeps its last window counting (seq_liveArpTailMask)
+ * until it closes or the transport starts.
+ * Why: N1/N2 - one arp note per step of the track, running or stopped, on
+ * the master clock that the live overlay rolls use (S084 P2).
+ * Inputs: seq_liveArp* (above), seq_running, seq_effectiveTrackScale.
+ * Outputs: triggers, nln windows, the fired counts. Context: TIM3 only.
+ * Cost: one mask test per tick when nothing is held.
+ * Affiliates: seq_processLiveTicks(), seq_liveArpFire(), the seq_liveArp*
+ * API below, seq_firePlainStep() (the running fire's count).
+ */
+static void seq_processLiveArpTicks(void)
+{
+	const uint8_t armed = seq_liveArpMask;
+	uint8_t track;
+
+	if ((uint8_t)(armed | seq_liveArpTailMask) == 0u)
+		return;
+	for (track = 0u; track < NUM_TRACKS; track++) {
+		const uint8_t bit = (uint8_t)(1u << track);
+		uint32_t step;
+
+		if (((armed | seq_liveArpTailMask) & bit) == 0u)
+			continue;
+		/* Stopped: the arp's nln window counts here (the running count is
+		 * seq_processRollTicks()); its end releases the gate as there. */
+		if (!seq_running && seq_lenWindow[track] != 0u &&
+		    --seq_lenWindow[track] == 0u) {
+			instrumentManager_requestGateRelease(track, 0u);
+			seq_susHoldMask &= (uint8_t)~bit;
+		}
+		if ((seq_liveArpTailMask & bit) != 0u &&
+		    (seq_running || seq_lenWindow[track] == 0u || (armed & bit) != 0u))
+			seq_liveArpTailMask &= (uint8_t)~bit;
+		if ((armed & bit) == 0u)
+			continue;
+		step = stepScale_ticksQ8(seq_effectiveTrackScale[track]);
+		if (seq_liveArpGuard[track] != 0u)
+			seq_liveArpGuard[track]--;
+		/* S106 P9 Step Multiple: stopped, the next running step event takes
+		 * its phase from this clock (Q24: a start continues the rhythm). */
+		if (!seq_running)
+			seq_liveArpPhase[track] = SEQ_LIVE_ARP_FROM_CLOCK;
+		if ((seq_liveArpNowMask & bit) != 0u) {
+			seq_liveArpNowMask &= (uint8_t)~bit;
+			seq_liveArpFire(track);
+			/* S106 P9 Step Multiple: the next stopped note one repeat
+			 * (M steps) out; running, the guard's end anchors the grid. */
+			seq_liveArpRem[track] = seq_liveArpInterval(track);
+			seq_liveArpGuard[track] = (uint8_t)(step >> 9);  /* half a step */
+			if (seq_running)
+				seq_liveArpPhase[track] = SEQ_LIVE_ARP_ANCHOR;
+			continue;
+		}
+		if (seq_liveArpRem[track] > 256u) {
+			seq_liveArpRem[track] -= 256u;
+		} else if (seq_running) {
+			seq_liveArpRem[track] = 0u;     /* due; the step events play */
+		} else {
+			seq_liveArpFire(track);
+			seq_liveArpRem[track] =
+			    seq_liveArpRem[track] + seq_liveArpInterval(track) - 256u;
+		}
+	}
+}
+
+/*
+ * Live arp API (S106 P9, W2/W3; contracts in sequencer.h). Foreground only;
+ * every multi-byte write is under PRIMASK, so TIM3 never reads a half-written
+ * mailbox. Caller: MidiNoteModes.c (MNM_ARP).
+ */
+void seq_liveArpBegin(uint8_t track, uint8_t note, uint8_t vel, uint8_t fill,
+                      uint8_t mul6)
+{
+	const uint8_t bit = (uint8_t)(1u << track);
+	uint32_t primask;
+
+	if (track >= NUM_TRACKS)
+		return;
+	primask = __get_PRIMASK();
+	__disable_irq();
+	seq_liveArpNote[track] = note;
+	seq_liveArpVel[track] = vel;
+	seq_liveArpFill[track] = fill;
+	seq_liveArpMul6[track] = (uint8_t)((mul6 < 6u) ? 6u : mul6);
+	seq_liveArpPhase[track] = SEQ_LIVE_ARP_ANCHOR;
+	seq_liveArpTim[track] = SEQ_LIVE_ARP_NO_NOTE;
+	seq_liveArpFired[track] = 0u;
+	seq_liveArpGuard[track] = 0u;
+	seq_liveArpRem[track] = 0u;
+	seq_liveArpTailMask &= (uint8_t)~bit;
+	seq_liveArpNowMask |= bit;
+	seq_liveArpMask |= bit;
+	__set_PRIMASK(primask);
+}
+
+void seq_liveArpSet(uint8_t track, uint8_t note, uint8_t vel, uint8_t fill,
+                    uint8_t mul6)
+{
+	uint32_t primask;
+
+	if (track >= NUM_TRACKS)
+		return;
+	primask = __get_PRIMASK();
+	__disable_irq();
+	seq_liveArpNote[track] = note;
+	seq_liveArpVel[track] = vel;
+	seq_liveArpFill[track] = fill;
+	/* S106 P9: a changed multiple applies from the next note; the step
+	 * event clamps a phase left over from a longer one. */
+	seq_liveArpMul6[track] = (uint8_t)((mul6 < 6u) ? 6u : mul6);
+	__set_PRIMASK(primask);
+}
+
+void seq_liveArpEnd(uint8_t track)
+{
+	const uint8_t bit = (uint8_t)(1u << track);
+	uint32_t primask;
+
+	if (track >= NUM_TRACKS)
+		return;
+	primask = __get_PRIMASK();
+	__disable_irq();
+	seq_liveArpMask &= (uint8_t)~bit;
+	seq_liveArpNowMask &= (uint8_t)~bit;
+	/* The last note keeps its nln window: stopped, the live tick counts it. */
+	if (!seq_running && seq_lenWindow[track] != 0u)
+		seq_liveArpTailMask |= bit;
+	__set_PRIMASK(primask);
+}
+
+uint8_t seq_liveArpTakeFired(uint8_t track)
+{
+	uint32_t primask;
+	uint8_t n;
+
+	if (track >= NUM_TRACKS)
+		return 0u;
+	primask = __get_PRIMASK();
+	__disable_irq();
+	n = seq_liveArpFired[track];
+	seq_liveArpFired[track] = 0u;
+	__set_PRIMASK(primask);
+	return n;
+}
+
+/*
  * Live overlay engine API (S084 P2). Contracts in sequencer.h.
  *
  * What: the foreground arms, re-rates, stops and drains the per-track live
@@ -7739,6 +8155,8 @@ static void seq_processSchedulerTick(void)
 	 * seq_tick() (external sync, stopped).
 	 */
 	seq_processLiveTicks();
+	/* S106 P9: the live arp on the same tick, running or stopped (N2). */
+	seq_processLiveArpTicks();
 
 	if (!seq_running)
 		return;
@@ -8022,6 +8440,7 @@ void seq_tick()
 			seq_processSchedulerTick();
 		} else if (!seq_running) {
 			seq_processLiveTicks();
+			seq_processLiveArpTicks();   /* S106 P9 (N2) */
 		} else if (seq_extTicksOwed != 0u) {
 			seq_extTicksOwed--;
 			seq_processSchedulerTick();
