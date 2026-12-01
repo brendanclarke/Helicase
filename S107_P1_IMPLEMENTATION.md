@@ -1,11 +1,61 @@
-# S107 P2 — Implementation schedule: sample install fix, host-metadata filtering, install trace, result hold
+# S107 P1 — Implementation schedule: sample install fix, host-metadata filtering, install trace, result hold
 
-**Date:** 2026-12-01. **Branch:** `dev-ph8-generators`. **Base:** HEAD `a5cef9ee`, clean
-tree. **Plan:** `S107_P1_SAMPLE_FS_FIX.md` (R3). **Status:** schedule only. Not yet
-implemented. **Gate:** device test (P1 §8).
+**Date:** 2026-12-01 (review R1 the same day). **Branch:** `dev-ph8-generators`.
+**Base:** `a5cef9ee` code; HEAD is `eef542ba`, which adds only the two S107 documents, so
+every line number below still holds. **Plan:** `S107_P1_SAMPLE_FS_FIX.md` (R4); "P1 §n" and
+"P1 Dn" below refer to that plan. **Status:** schedule only. Not yet implemented.
+**Gate:** device test (P1 §8).
+**Decisions (user, 2026-12-01):** R1-F accepted, so the S7 flash target is now ≤ 1,000 B
+(DEV image). A1–A12 are adopted as recommended.
+
+### Review R1 (2026-12-01, on the machine with the toolchain)
+
+Checked against the tree line by line, then compiled (§10a). Defects found and fixed in
+this file:
+
+1. **§3.1 would have deleted the iterator's opening brace.** It said to replace "the four
+   signature lines" (2922–2925), but line 2925 is the `{` and the replacement text has
+   none. Now: replace the three lines 2922–2924; the `{` stays.
+2. **The per-item sync didn't make the log durable.** AsyncFATFS keeps an open file's
+   partly written sector locked in the cache (`writeLockedCacheIndex`,
+   `afatfs_fileLockCursorSectorForWrite()`), and `afatfs_flush()` skips locked sectors
+   (`asyncfatfs.c:1253`). Each sync would have left the newest records, up to 511 B,
+   only in RAM. Now `filesystem_installLogSync()` re-seeks the log to its own cursor
+   (`filesystem_blockTell()` + `filesystem_blockSeek()`; `afatfs_fseek(SEEK_SET)`
+   releases the lock), then flushes (A10).
+3. **"Stop at the first all-zero header" didn't find the end of a cut-short log.** A sector
+   that is written from its start is not read and not zero-filled
+   (`asyncfatfs.c:2448`, no `AFATFS_CACHE_READ`; `afatfs_cacheSectorInit()` clears no
+   memory). An open file's directory entry holds a cluster-rounded size. On the card, the
+   bytes after the last record are therefore stale: an old cache slot's contents, or,
+   because `"w"` frees the old chain and the allocator can hand it back, the previous
+   install's log. That old log can include an `E` record. Now every sync writes a `Y`
+   record (sequence number, plus a per-install nonce taken from `timebase_tim2Now()` at
+   open). The decoder trusts the log only up to the last `Y` with that nonce and the next
+   sequence number (A10).
+4. **A leaked file handle would let the log change the install.** The walker needs four
+   slots and the log takes the fifth. Handle exhaustion is the leading C3-3 hypothesis,
+   so a leaked slot is a live possibility. If one is held, the DEV install would fail its
+   deepest open where the release install succeeds, which breaks D15. Now the log is kept
+   only when `afatfs_countOpenHandles()` is 0 at open. Otherwise the file is truncated
+   and closed at once, so an empty `smpload.bin` records "no trace this time" and an old
+   log is never left to be mistaken for this one (A11).
+5. **Title:** the file was renamed from `S107_P2_IMPLEMENTATION.md`; the title now matches.
+6. **Flash targets: S8 and S7 were both over (measured, §10).** S8 as first drafted cost
+   136 B against ≤ 64 B. It now reuses the stale-warning hold: 32 B, 0 B RAM (A12, §7).
+   **S7 costs about 936–960 B (LTO varies) against ≤ 512 B, and the trims listed in §1
+   cannot close that gap.**
+   Dropping the per-file `T` records saves 72 B (measured). Dropping `H` saves
+   about 16 B. The bytes are in the four helpers (408 B), the open/close/`H` inlined into
+   the install entry (+196 B), the `T` call sites (+180 B), the pick record (+74 B) and
+   the dump/sync call sites. Reaching 512 B would mean dropping the raw directory dump or
+   the per-file parse reasons, which are the evidence the trace exists for. **R1-F
+   (user, 2026-12-01): accepted, S7 target raised to ≤ 1,000 B** (DEV image only;
+   headroom 20,308 B with A12, above the 16,384 B warning). Nothing is trimmed.
 
 **RAM approved (user, 2026-12-01):** 3 B SRAM1 `.bss` (up to 4 B with padding) in
-`menu.c` for the result hold. Everything else adds 0 new bytes (P1 D16).
+`menu.c` for the result hold. Everything else adds 0 new bytes (P1 D16). **R1:** with A12
+(§7) the hold reuses the stale-warning variables, and the 3 B are not used.
 
 **Line numbers** are for `a5cef9ee` before any change. Within one file, apply the changes
 bottom-up (highest line first), or locate each one by its quoted **anchor** text, which is
@@ -14,7 +64,7 @@ Comment blocks name functions and sessions, never schedule entry IDs.
 
 ---
 
-## 0. Decisions applied in this schedule (veto any of them)
+## 0. Decisions applied in this schedule (adopted, user 2026-12-01)
 
 Found in the code deep dive. Each one keeps the plan's intent; none adds RAM.
 
@@ -22,13 +72,16 @@ Found in the code deep dive. Each one keeps the plan's intent; none adds RAM.
 |---|---|---|---|
 | A1 | D1: hide `com.*` / `.com.*` names in reverse-DNS form (≥ 2 more dot parts) | Hide the prefixes `com.apple.` and `.com.apple.` only | The front-panel name editor steps raw characters (`menu.c:18019`, `preset_currentName[ci] + inc`), and saves keep `.` (`fat_lfnCharAllowed()`, `fat_standard.c:93`). A user can therefore save `com.ab` as `com.ab.drm`, which the D1 rule would hide. Stems are at most 8 characters, so no product name can reach the 10-character `com.apple.`. It covers every reverse-DNS name in the plan's evidence (`com.apple.quarantine`, `.com.apple.timemachine.donotpresent`). |
 | A2 | `.Trash-*` prefix (D2) | Kept | A front-panel stem such as `.Trash-1` would also be hidden. That is the same class as `._` names, which have been hidden since S060. Recorded in the predicate's comment block. |
-| A3 | S7: four log functions | Six small static functions: `…LogWrite`, `…LogRec`, `…LogSync`, `…LogDump`, `…LogOpen`, `…LogClose` | One shared write loop. Open and close have different call points. The flash target (≤ 512 B) is unchanged and measured. |
-| A4 | Log state 32 B with `best_pos[FS_INSTALL_DEPTH]` | One `best_pos` and one `best_flags` (the pick record is written at the end of the same `filesystem_installPick()` call that chose it) | Only the latest pick is ever needed. The state plus buffer is 528 B in the borrowed name-cache tail. |
+| A3 | S7: four log functions | Six small static functions: `…LogWrite`, `…LogRec`, `…LogSync`, `…LogDump`, `…LogOpen`, `…LogClose` | One shared write loop. Open and close have different call points. The flash target (≤ 1,000 B since R1-F) is measured. |
+| A4 | Log state 32 B with `best_pos[FS_INSTALL_DEPTH]` | One `best_pos` and one `best_flags` (the pick record is written at the end of the same `filesystem_installPick()` call that chose it) | Only the latest pick is ever needed. With the R1 nonce and sync counter (A10) the state plus buffer is 536 B (bytes 4,096..4,631) in the borrowed name-cache tail. |
 | A5 | `D` record `b` = 1 opened / 0 failed | `D` is written only when a folder is entered (`b` = 0) | A failed child open shows in the decoder as a directory `P` record with no `D` after it. This saves two call sites. |
 | A6 | `C`/`E` at the call site | Written by `filesystem_installLogClose(ok)` | One call site. |
 | A7 | Plan: open the log after `filesystem_blockChdir(NULL)` | No extra `chdir`; the log opens in the current directory | `filesystem_installUserContentBlocking()` already opens `"samples"` relative to the current directory, which is the root whenever the facade is idle (every operation ends with `afatfs_chdir(NULL)`, e.g. `filesystem.c:23557`). Adding a `chdir` only in the DEV build would make DEV and release differ (trace rule §0, D15). |
 | A8 | D5: `filesystem_parseWav()` returns a reason | Renamed `filesystem_parseWavReason()`; returns `uint8_t` with **0 = usable** | The sense flips (the old function returned 1 = usable). The rename makes any missed caller a compile error, not a silent inversion. |
 | A9 | D5 reason list | I/O is decided by `filesystem_blockFsOk()` at the moment of failure (plus a failed open). A short read, tell or seek while the filesystem is still ready is the file's own fault (truncated, or a chunk size past the end), so it is "not usable". | `filesystem_blockRead()` returns short at end of file as well as on failure (`filesystem.c:24556`). The filesystem state is the one signal that separates the two. |
+| A10 (R1) | D14: "flush after each item; the decoder stops at the first all-zero header" | Each sync appends a `Y` record (`a` = sequence from 1, `b` = nonce, `timebase_tim2Now()` at open), writes the buffer, re-seeks the log to its own cursor with `filesystem_blockTell()` + `filesystem_blockSeek()`, then loops `afatfs_flush()`. The decoder trusts records up to the last `Y` with that nonce and the next sequence number. | Without the re-seek the log's partial sector stays locked and is never flushed (Review R1 item 2). Without the nonce the stale bytes after a cut-short log can't be told from records, and they can be the previous install's log, `E` included (item 3). Only `SEEK_SET` is used: `AFATFS_SEEK_CUR` forwards an absolute offset to the relative `afatfs_fseekInternal()` (`asyncfatfs.c:2662`) and has no caller in the tree. |
+| A11 (R1) | D14: the log is the fifth of five file slots | The log is kept only when `afatfs_countOpenHandles()` is 0 before its open. Otherwise it is opened (truncated) and closed at once, and the install runs without a log. | A leaked handle (C3-3) would otherwise cost the walker its fourth slot in the DEV build only (Review R1 item 4). The empty file tells the reader that this install has no trace. |
+| A12 (R1) | S8: two new variables (3 B) and a second release branch | The modal starts the existing stale-settings hold (`menu_staleWarningActive/Start`); no new variable, no new branch, stale path unchanged | Measured 32 B and 0 B RAM, against 136 B and 3 B for the draft (target ≤ 64 B). Same 2,000 ms, same release (clear `menu_storageBusy`, `menu_repaintAll()`). The variables have no other users. This is P1 D16's 0 B alternative without its rename. |
 
 ---
 
@@ -49,14 +102,18 @@ S6 comes right after S1 so the predicate is proven before anything uses it on th
 device. The step order in P1 §5 (S1 → … → S9) still holds for review.
 
 **Flash measurement:** before S1, record `arm-none-eabi-size build/lxr02.elf` and
-`link_budget.py`. After each step, record the delta in §5. Targets (P1 §7, R3):
-- S7 ≤ 512 B (DEV image);
-- S8 ≤ 64 B;
-- D5 reason codes: tens of bytes;
-- S1–S6: a few hundred bytes (the name table).
+`link_budget.py`. After each step, record the delta in §10. Targets (P1 §7, R3), with
+the R1 compile of the whole schedule beside them (§10):
+- S7 ≤ 1,000 B (DEV image; R1-F, was ≤ 512 B): **measured about 936–960 B**;
+- S8 ≤ 64 B: **measured 32 B** with A12 (136 B as first drafted);
+- D5 reason codes and the S3 restructure: about 170 B together;
+- S1–S6: a few hundred bytes (the name table): about 400 B.
 
-If a step is over its target, trim it before going on. For S7: drop the
-`FS_INSTALL_T_FRAME_WRITTEN` record first, then the `H` record.
+If a step is over its target, trim it before going on. For S7 the trims, in order,
+are: drop the per-file `T` records (`FS_INSTALL_T_PASS1_SKIP`, `_FRAME_WRITTEN`,
+`_FRAME_SKIPPED`, `_BEGIN_REFUSED`; −72 B measured), then `H` (about −16 B). With the
+measured 936–960 B neither should be needed; if the implemented S7 is over 1,000 B,
+apply them and report it.
 
 ---
 
@@ -158,11 +215,12 @@ uint8_t fat_isHostMetadataName(const char *name)
 
 ## 3. S2 + S5 — the iterator's hide policy, and delete sees everything
 
-### 3.1 `Core/Hardware/SD/asyncfatfs/asyncfatfs.c` — **modify** lines 2922–2925 (signature)
+### 3.1 `Core/Hardware/SD/asyncfatfs/asyncfatfs.c` — **modify** lines 2922–2924 (signature)
 
 Anchor: `afatfsOperationStatus_e afatfs_findNextObject(afatfsFilePtr_t directory,`
 
-Replace the four signature lines with:
+Replace the three signature lines (up to and including `afatfsObjectInfo_t *object)`)
+with the text below. The `{` on line 2925 stays (R1: the first draft replaced it too).
 
 ```c
 /*
@@ -612,11 +670,15 @@ install trace.
  *   'S' code FS_INSTALL_S_* step, b sample bytes free
  *   'T' code FS_INSTALL_T_* event, a count / frame / written, b frame_len /
  *       verdict / abort step
+ *   'Y' sync point: a sequence (1, 2, ...), b this install's nonce
  *   'C' code commit result, a samples, b wavetables
  *   'E' end of install (absent = the install never reached the end)
  * The device formats nothing; tools/smpload_decode.py names every value,
  * rebuilds the VFAT chains from the 'R' records and resolves each 'P' to its
- * entry's names by (sector, index).
+ * entry's names by (sector, index). A log cut short by a hang or power loss
+ * is trusted only up to its last 'Y' with this install's nonce and the next
+ * sequence number: the bytes after it on the card are stale (see
+ * filesystem_installLogSync()).
  * Why: the S107 wavetable failure could not be diagnosed from the card; the
  * raw directory entries plus every walker decision give the evidence whatever
  * the cause. User-approved exception to trace rule §0 (DEV_MODES.md), scoped
@@ -630,8 +692,10 @@ install trace.
  * clears the cache on entry and on return, so the log starts off (on = 0)
  * and leaves nothing behind.
  * File slots: the walker holds at most three directory handles plus one item
- * file, so the open log is the fifth of AFATFS_MAX_OPEN_FILES (5). Nothing
- * else can hold a slot during the modal install.
+ * file, so the open log is the fifth of AFATFS_MAX_OPEN_FILES (5). The log is
+ * kept only when no slot is in use at its open; a slot held by anything else
+ * (a leaked handle) would otherwise be taken from the walker in this build
+ * only (filesystem_installLogOpen()).
  * Affiliates: filesystem_installUserContentBlocking(), the walker functions
  * below, filesystem_blockPoll(), filesystem_blockFsOk(),
  * filesystem_blockOpenCb(), filesystem_writeBootLog_tick() (the same "w" open
@@ -647,7 +711,9 @@ install trace.
 typedef struct {
     afatfsFilePtr_t file;                /* the open smpload.bin, or NULL */
     afatfsDirEntryPointer_t best_pos;    /* the last pick's SFN position */
+    uint32_t nonce;                      /* TIM2 us at open: tags every 'Y' */
     uint16_t fill;                       /* bytes waiting in buf */
+    uint16_t seq;                        /* 'Y' records written so far */
     uint8_t on;                          /* 1 = records are accepted */
     uint8_t best_flags;                  /* the last pick's 'P' code */
     uint8_t buf[FS_INSTALL_LOG_BUF_BYTES];
@@ -745,31 +811,52 @@ static void filesystem_installLogRec(uint8_t kind, uint8_t code, uint16_t a,
 /*
  * Make the install trace durable up to now (S107).
  *
- * What: writes the buffer, then loops afatfs_flush() until every dirty cache
- * sector (the log's data, and the FAT/directory sectors that grew it) is on
- * the card.
+ * What: appends a 'Y' sync record (a = sequence from 1, b = this install's
+ * nonce), writes the buffer, re-seeks the log to its own cursor, then loops
+ * afatfs_flush() until every dirty cache sector (the log's data, and the
+ * FAT/directory sectors that grew it) is on the card.
  * Why: called at the end of each item (sample, table, directory dump), so a
  * hang or a power cut mid-install still leaves the log up to the last item.
- * The file is still open, so its directory entry holds a cluster-rounded size
- * and the decoder stops at the first all-zero header.
+ * Re-seek: afatfs keeps an open file's partly written sector locked in the
+ * cache (writeLockedCacheIndex) and afatfs_flush() never writes a locked
+ * sector; afatfs_fseek(SEEK_SET), through filesystem_blockSeek(), releases
+ * it, and the next record re-locks it from the cache. 'Y': while the file is
+ * open its directory entry holds a cluster-rounded size, and a sector written
+ * from its start is not zero-filled first, so the card bytes after the last
+ * record are stale (an old cache slot, or the previous install's log in
+ * reused clusters). The decoder trusts the log up to the last 'Y' with this
+ * nonce and the next sequence number.
  * Inputs: none. Outputs: card writes; on = 0 if the filesystem stops being
- * ready. A locked dirty sector (the walker's retained directory sector) is not
- * written and does not hold the loop: afatfs_flush() reports done once
- * nothing flushable is left.
+ * ready or the re-seek fails. Another file's locked dirty sector would not
+ * hold the loop (afatfs_flush() reports done once nothing flushable is left);
+ * none is held here, since every pick ends with afatfs_findLastObject().
  * Accessors: FS_INSTALL_LOG_SYNC(), filesystem_installLogDump().
- * Affiliates: filesystem_installLogWrite(), afatfs_flush().
+ * Affiliates: filesystem_installLogWrite(), filesystem_blockTell(),
+ * filesystem_blockSeek(), afatfs_flush(), tools/smpload_decode.py.
  */
 static void filesystem_installLogSync(void)
 {
     fs_install_log_t *log = FS_INSTALL_LOG_STATE;
+    uint32_t pos;
 
     if (!log->on)
         return;
+    log->seq++;
+    filesystem_installLogRec('Y', 0u, log->seq, log->nonce, NULL);
     filesystem_installLogWrite(log);
-    while (log->on && !afatfs_flush()) {
+    if (!log->on)
+        return;
+    if (!filesystem_blockTell(log->file, &pos) ||
+        !filesystem_blockSeek(log->file, pos)) {
+        log->on = 0u;
+        return;
+    }
+    while (!afatfs_flush()) {
         filesystem_blockPoll();
-        if (!filesystem_blockFsOk())
+        if (!filesystem_blockFsOk()) {
             log->on = 0u;
+            return;
+        }
     }
 }
 
@@ -830,23 +917,31 @@ static void filesystem_installLogDump(afatfsFilePtr_t dir)
  * What: creates or truncates the file with afatfs_fopen_lfn("w",
  * case-sensitive), the open filesystem_writeBootLog_tick() uses for
  * bootlog.bin, pumped with filesystem_blockPoll() and completed through the
- * shared filesystem_blockOpenCb(); on success sets log->file and turns the
- * log on.
+ * shared filesystem_blockOpenCb(); on success sets log->file and the nonce
+ * and turns the log on. When a file slot was already in use before the
+ * open, the truncated file is closed again at once and the log stays off.
  * Why: a separate helper, so the shared noinline filesystem_blockOpenMode()
  * (every install read) is not changed. The open happens before
  * sampleInstall_begin() so the erase and every walker step are inside the
- * log.
+ * log. Slot rule: the walker needs four of the five slots (three folders and
+ * one item file), so the log may keep the fifth only if nothing else holds
+ * one (a leaked handle, the C3-3 hypothesis); otherwise the DEV install could
+ * fail an open that the release install does not. The empty file left in
+ * that case tells the reader this install has no trace, instead of leaving
+ * an older log in place.
  * Inputs: the current directory, which is the root (the facade is idle, and
  * the install opens "samples" relative to it too). The name cache must be
  * borrowed and cleared.
- * Outputs: log->file / log->on; nothing if the open fails (the install runs
- * without a log).
+ * Outputs: log->file / log->nonce / log->on; nothing if the open fails (the
+ * install runs without a log).
  * Accessors: filesystem_installUserContentBlocking().
- * Affiliates: filesystem_installLogClose(), block_file / block_file_ready.
+ * Affiliates: filesystem_installLogClose(), afatfs_countOpenHandles(),
+ * timebase_tim2Now(), block_file / block_file_ready.
  */
 static void filesystem_installLogOpen(void)
 {
     fs_install_log_t *log = FS_INSTALL_LOG_STATE;
+    const uint8_t spare = (uint8_t)(afatfs_countOpenHandles() == 0u);
 
     block_file_ready = 0u;
     block_file = NULL;
@@ -864,7 +959,12 @@ static void filesystem_installLogOpen(void)
     }
     if (block_file == NULL)
         return;
+    if (!spare) {
+        (void)filesystem_blockClose(block_file);   /* empty file: no trace */
+        return;
+    }
     log->file = block_file;
+    log->nonce = timebase_tim2Now();
     log->on = 1u;
 }
 
@@ -1547,36 +1647,17 @@ Replace with:
 
 ## 7. S8 — 2 s hold on the existing result screen (`Core/Menu/menu.c`)
 
-Apply bottom-up: §7.3 → §7.1.
+**R1 change (A12, adopted).** The first draft added two
+variables and a release branch in `menu_pollPresetStatus()`. Compiled, that costs
+**136 B** of flash (the 8.8 KB `menu_pollPresetStatus()` alone grows by 112 B, mostly
+LTO register churn) against the ≤ 64 B target. The stale-settings warning already holds
+the screen in exactly this way: 2,000 ms, `menu_storageBusy` set, then clear it and
+`menu_repaintAll()` (`menu.c:19745–19753`). Its two variables have no other readers or
+writers (`menu.c:211–212`, `514–515`, `19745–19747`). Starting that hold from the sample
+modal costs **32 B** (measured) and **0 B RAM**. The stale-warning code and its variables
+are not changed, not even renamed. The 3 B RAM approval is then unused.
 
-### 7.1 **Add** after line 215
-
-Anchor: `#define MENU_STALE_WARNING_MS 2000u`
-
-```c
-/*
- * Load:[Samples] result hold (S107).
- *
- * What: 3 B of Menu runtime state (user-approved 2026-12-01, SRAM1 .bss,
- * owner menu.c, live for the 2 s after an install): a flag and the start tick
- * of the hold that keeps the existing "Sample upload / Sxxx Wyyy" (or
- * "Failed") screen on the LCD for MENU_SAMPLE_RESULT_MS.
- * Why: the result screen was painted over by the Load page's pending repaint
- * at once, so the user never saw it.
- * Inputs: set by menu_loadSamplesModal(); time_sysTick.
- * Outputs: menu_pollPresetStatus() returns early until the time is up, then
- * clears menu_storageBusy and repaints. No busy-wait: the main loop, LEDs,
- * audio and the filesystem facade keep running; menu_storageBusy holds input
- * off, as during the stale-settings warning.
- * Affiliates: menu_showStaleSettingsWarning() / menu_staleWarningActive (the
- * same pattern), menu_loadSamplesModal(), menu_pollPresetStatus().
- */
-static uint8_t menu_sampleResultActive = 0u;
-static uint16_t menu_sampleResultStart = 0u;
-#define MENU_SAMPLE_RESULT_MS 2000u
-```
-
-### 7.2 **Modify** lines 1206–1208 — end of `menu_loadSamplesModal()`
+### 7.1 **Modify** lines 1206–1208 — end of `menu_loadSamplesModal()`
 
 Anchor: `lcd_string(counts);` / `}` / `}` (the end of `menu_loadSamplesModal()`, directly
 before the `/* ----` "Parameter storage" banner).
@@ -1589,59 +1670,39 @@ Replace with:
     /*
      * Hold the result screen for 2 s (S107).
      *
-     * What: marks Menu storage-busy and starts the result hold;
-     * menu_pollPresetStatus() ends it after MENU_SAMPLE_RESULT_MS with a full
-     * repaint of the Load page.
+     * What: starts the stale-settings warning's timed hold over this screen:
+     * menu_storageBusy holds input off, and menu_pollPresetStatus() returns
+     * before its pending-repaint path until MENU_STALE_WARNING_MS (2,000 ms)
+     * has passed, then clears menu_storageBusy and repaints the Load page.
      * Why: menu_finishLoadSaveCommand() / menu_resetSaveParameters() above
-     * already queued the Load page repaint; without the hold it replaced this
-     * screen immediately. The screen text is unchanged (P1 D17).
+     * already repainted, or queued a repaint of, the Load page; without the
+     * hold it replaced this screen at once. The hold is shared rather than
+     * duplicated: same length, same release, no new RAM, and the stale path
+     * is unchanged (a second copy of the branch cost 136 B of flash). The
+     * screen text is unchanged. No busy-wait: the main loop, LEDs, audio and
+     * the filesystem facade keep running.
      * Inputs: time_sysTick. Outputs: menu_storageBusy = 1,
-     * menu_sampleResultActive = 1, menu_sampleResultStart.
-     * Affiliates: menu_pollPresetStatus() (the release branch),
-     * menu_showStaleSettingsWarning() (same pattern).
+     * menu_staleWarningActive = 1, menu_staleWarningStart.
+     * Affiliates: menu_pollPresetStatus() (the stale-warning release branch),
+     * menu_showStaleSettingsWarning() (the other starter of the same hold).
      */
     menu_storageBusy = 1u;
-    menu_sampleResultActive = 1u;
-    menu_sampleResultStart = time_sysTick;
+    menu_staleWarningActive = 1u;
+    menu_staleWarningStart = time_sysTick;
 }
 ```
 
-### 7.3 **Add** after line 19753 — the release branch in `menu_pollPresetStatus()`
+### 7.2 **Add** a comment above line 211 (no code change)
 
-Anchor: the end of the stale-warning branch:
-`if (menu_staleWarningActive) {` … `} else {` / `return;` / `}` / `}`, directly before
-`if (preset_getStatus() != PRESET_UPDATE_READY) {`.
+Anchor: `static uint8_t menu_staleWarningActive = 0;`
+
+Insert directly before it:
 
 ```c
-
-    /*
-     * End the Load:[Samples] result hold (S107).
-     *
-     * What: while the hold runs, return before the pending-repaint path below,
-     * so the result screen stays; once MENU_SAMPLE_RESULT_MS has passed, clear
-     * the hold and menu_storageBusy and repaint the Load page.
-     * Why: placed beside the stale-warning branch, which does the same for
-     * its overlay and is proven on the device; it must run before the
-     * menu_lcdRefreshPending repaint below, which is what painted over the
-     * result screen.
-     * Inputs: menu_sampleResultActive, menu_sampleResultStart, time_sysTick
-     * (uint16_t wrap-safe subtraction).
-     * Outputs: the hold ends at most one pass after 2 s; a mode button pressed
-     * during the hold is queued and served by menu_processPendingPageSwitch()
-     * after menu_storageBusy clears.
-     * Affiliates: menu_loadSamplesModal(), menu_staleWarningActive.
-     */
-    if (menu_sampleResultActive) {
-        if ((uint16_t)(time_sysTick - menu_sampleResultStart) <
-            MENU_SAMPLE_RESULT_MS)
-            return;
-        menu_sampleResultActive = 0u;
-        menu_storageBusy = 0u;
-        menu_repaintAll();
-    }
+/* Timed 2 s overlay hold: the stale-settings warning and, since S107, the
+ * Load:[Samples] result screen (menu_loadSamplesModal()) start it;
+ * menu_pollPresetStatus() releases it. */
 ```
-
----
 
 ## 8. S9 — the decoder (`tools/smpload_decode.py`, new file)
 
@@ -1668,9 +1729,15 @@ firmware, user R3); all naming lives here.
 Record format (filesystem.c, the comment above filesystem_installLogWrite()):
 8-byte header, little-endian: kind (u8), code (u8), a (u16), b (u32); kind
 'R' is followed by 32 raw directory-entry bytes. The file is truncated by each
-install. A log cut short by a hang or power loss ends in zero bytes (the open
-file's size is cluster-rounded), so decoding stops at the first all-zero
-header and reports the missing end record.
+install. A cleanly closed log has its exact size and ends with 'E'. A log cut
+short by a hang or power loss keeps the open file's cluster-rounded size, and
+the bytes after its last record are stale: an old cache sector, or the
+previous install's log, 'E' included. Every 'Y' (sync) record carries a
+sequence number and the install's nonce, so decoding stops at a 'Y' from
+another install or out of sequence, at an unknown kind, or at an all-zero
+header, and records after the last good 'Y' are flagged as unconfirmed.
+An empty file means the install ran without a trace (a file slot was
+already in use when it started).
 
 Inputs: argv[1] = path to smpload.bin (read only).
 Output: the decoded listing on stdout. Exit 0 when the 'E' end record is
@@ -1876,13 +1943,23 @@ def main(argv):
         return 2
     with open(argv[1], 'rb') as handle:
         data = handle.read()
+    if not data:
+        print('EMPTY LOG: this install ran without a trace '
+              '(a file slot was already in use when it started)')
+        return 1
     names = {}
     pending = None
     ended = False
+    nonce = None
+    syncs = 0
     offset = 0
     while offset + HEADER.size <= len(data):
         kind, code, a, b = HEADER.unpack_from(data, offset)
         if kind == 0 and code == 0 and a == 0 and b == 0:
+            break
+        if chr(kind) not in 'HDRPWSTYCE':
+            print('?  unknown kind %02X at offset %d: stale bytes from here'
+                  % (kind, offset))
             break
         offset += HEADER.size
         tag = chr(kind)
@@ -1918,6 +1995,15 @@ def main(argv):
             print('S  sample %s (flash free %d B)' % (SAMPLE_STEPS.get(code, code), b))
         elif tag == 'T':
             print('T  ' + decode_table(code, a, b))
+        elif tag == 'Y':
+            if nonce is None and a == 1:
+                nonce = b
+            if b != nonce or a != syncs + 1:
+                print('Y  sync record %d from another install or out of order: '
+                      'stale bytes from here' % a)
+                break
+            syncs = a
+            print('Y  sync point %d (on the card up to here)' % a)
         elif tag == 'C':
             print('C  commit %s: %d samples, %d wavetables' % (
                 'ok' if code else 'FAILED', a, b))
@@ -1925,12 +2011,12 @@ def main(argv):
             print('E  end of install')
             ended = True
             break
-        else:
-            print('?  kind=%02X code=%02X a=%d b=%d' % (kind, code, a, b))
     if pending is not None:
         print_dir(pending, names)
     if not ended:
-        print('NO END RECORD: the install did not finish, or the log stopped')
+        print('NO END RECORD: the install did not finish, or the log stopped. '
+              'Lines after sync point %d are unconfirmed and may be stale.'
+              % syncs)
     return 0 if ended else 1
 
 
@@ -1950,7 +2036,7 @@ if __name__ == '__main__':
 - `afatfsObjectFinder_t`, `afatfsObjectInfo_t`, `fs_list_cache_name`, `sample_io_buf`:
   no size or layout change.
 - The result screen text (`menu.c:1184–1205`), `menu_finishLoadSaveCommand()`, and the
-  stale-warning branch: unchanged.
+  stale-warning branch and its variables: unchanged (A12 only starts the same hold).
 - `SampleInstall.c` / `SampleMemory.c`: unchanged.
 - The release build (`DEV_MODE_LOGGING 0`): it has the S1–S5 filter, S3 + D5 and the S8
   hold. It has no trace state, file, handle or code; the `step` locals are set but
@@ -1958,53 +2044,75 @@ if __name__ == '__main__':
 
 ---
 
-## 10. Measurements and checks (fill in while implementing)
+## 10. Measurements and checks
 
-| Step | `text` before | `text` after | Delta | Target | `.bss` delta | Host / break results |
-|---|---|---|---|---|---|---|
-| baseline (`a5cef9ee`) | | | — | — | — | known: `voice_control` 14, `alkaline` AL-OD0 |
-| S1 | | | | name table + predicate | 0 | — |
-| S2 + S5 | | | | small | 0 | — |
-| S4 | | | | small | 0 | — |
-| S6 | — | — | — | — | — | `host_metadata` pass; break1 caught; break2 caught |
-| S3 + D5 | | | | tens of bytes over S3's restructure | 0 | — |
-| S7 (DEV) | | | | ≤ 512 B | 0 | — |
-| S7, `DEV_MODE_LOGGING 0` build | | | | 0 from S7 | 0 | builds clean |
-| S8 | | | | ≤ 64 B | +3 (≤ 4 with padding) | — |
-| S9 | — | — | — | — | — | usage line prints |
+R1 compiled the whole schedule (first-draft S8, then A12) in a scratch copy of the tree:
+`arm-none-eabi-gcc` 14.2.rel1, `make -j all`, the same Makefile. Flash is
+`link_budget.py`'s figure. Step groups were measured by building partial copies, so a
+few tens of bytes of LTO noise sit in each row. The implementation still records its own
+row per step.
 
-Also record: `link_budget.py` headroom after S8 (warning below 16,384 B); ITCM unchanged
-(15,424 B); hot-body and loop gates unchanged (no DSP, TIM3 or mixer source touched).
+| Build | Flash (B) | Delta | Target | `.bss` | Notes |
+|---|---|---|---|---|---|
+| baseline `a5cef9ee`, DEV | 731,780 | — | — | — | headroom 21,884; matches MEMORY.md |
+| S1 + S2/S5 + S4 (S6 is host only) | 732,196 | +416 | a few hundred | 0 | predicate 108 B + name strings; `afatfs_findNextObjectPolicy()` 660 B + 38 B wrapper (was 686 B) |
+| + S3 + D5 (release build, no S8) | — | about +168 | tens of bytes plus S3 | 0 | release `filesystem_parseWavReason()` 508 B (was 436), `filesystem_installTableFile()` 84 B |
+| + S7, DEV (no S8) | 733,324 | about +960 for S7 | ≤ 1,000 (R1-F) | 0 | within |
+| + S8 first draft | 733,460 | +136 | ≤ 64 | +3 B variables (link: −4 net, padding) | over; replaced by A12 |
+| + S8 A12 (schedule as now written) | **733,356** | +32 | ≤ 64 | 0 (link −8 net, padding) | **headroom 20,308 B**; re-applied from this file to a fresh copy and rebuilt: same figure |
+| A12, S7 without per-file `T` records | about 733,284 | −72 | — | 0 | trim option, not needed after R1-F |
+| release (`DEV_MODE_LOGGING 0`), first-draft S8 | 715,892 | +744 over release baseline 715,148 | S7 = 0 | 0 | builds clean, no S7 code |
+
+Other R1 results:
+- No new compiler or linker warnings: the warning set of the patched build equals the
+  baseline's (20 pre-existing lines). ITCM unchanged at 15,424 B.
+- `make -C tools/dsp_test host_metadata`: HM-1..HM-4 pass; break 1 caught (29 HM-1
+  failures); break 2 caught (7 HM-3 failures). The break-2 build prints one harmless
+  `-Wunused-variable` warning for `nprefix`, which the `sed` makes unused.
+- `make -C tools/dsp_test -k all`: no failure beyond the two known ones (§10a).
+
+Still to record during implementation: a row per step, `link_budget.py` after each
+step; hot-body and loop gates unchanged (no DSP, TIM3 or mixer source touched).
 
 Device test: P1 §8, tests 1–10.
 
 ---
 
-## 10a. Checks done before hand-over (2026-12-01)
+## 10a. Checks done before hand-over
 
-The machine this schedule was written on (Windows, Git Bash) has no C compiler or
-`make`, so **no C in this schedule has been compiled.** The first `make all` after S1,
-S2/S5, S3 + D5, S7 and S8, and the first `make -C tools/dsp_test host_metadata`
-(macOS), are the compile checks. Run in the scratchpad:
+**First draft (Windows, no compiler):** the break `sed` scripts were checked against the
+predicate text; a Python port of §2.2 passed HM-1..HM-4; the decoder ran on a synthetic
+log.
 
-- **Break `sed` scripts (§5.3):** both apply to the exact predicate text of §2.2.
-  Break 1 removes every `return 1u;`. Break 2 turns the condition into
-  `if (*want == '\0' && (1))`. The first draft of break 2 spelled `'\0'` with backslash
-  escapes and did **not** apply. It was replaced with the backslash-free `[^)]*` form
-  now in §5.3.
-- **Predicate laws:** a line-for-line Python port of §2.2, run over the exact case lists
-  of §5.4, passes HM-1 to HM-4.
-- **Decoder (§8):** run on a synthetic `smpload.bin`. A well-formed `._choir_00.wav`
-  chain resolves to its long name and is marked hidden. A bad-checksum chain is reported
-  MALFORMED and shows its alias `_CHOIR~2.WAV` (the P1 §2.4 route). Lower-case 8.3 names
-  with case bits show as `choir_00.wav`. `P` records resolve by (sector, index). All
-  `W`/`T`/`S`/`C`/`E` codes are named. A copy cut short and zero-padded stops at the zero
-  header and reports "NO END RECORD". Usage errors exit 2.
+**R1 (macOS, full toolchain, 2026-12-01).** Every code block in this file was applied to
+a `git archive HEAD` copy in the scratchpad by its anchor text (each anchor matched
+exactly once), and compiled. The repository was not touched.
+- Firmware: DEV and release builds link with no errors and no new warnings (§10).
+- Host test and both breaks: as §10.
+- Host suite (`make -C tools/dsp_test -k all`): only the two known failures,
+  `voice_control` (14 FAIL lines) and `alkaline` AL-OD0 (golden file missing).
+  `host_metadata` runs inside `all` and passes with both breaks caught.
+- Decoder (§8, as amended): run on five synthetic logs. Clean log: VFAT chains, the
+  hidden well-formed `._choir_00.wav`, the malformed chain shown as `_CHOIR~2.WAV`, case
+  bits, and `P` joins all decode; it ends at `E` with exit 0. Cut short with zero bytes:
+  stops at the zero header and reports "unconfirmed after sync point 2" (exit 1). Cut
+  short with an older install's `Y`, `C` and `E` behind it: stops at the foreign `Y`
+  and does not report the old `E` (exit 1). Cut short with junk: stops at the unknown
+  kind. Empty file: "EMPTY LOG". No argument: usage, exit 2.
+- Not checkable here (device only): the re-seek releasing the log's sector on the card
+  (test 10), and the open-handle guard.
 
 ## 11. Statements this makes out of date (for the user)
 
 As P1 §9, plus:
 - `FILESYSTEM_SPEC.md` `Load:[Samples]` section: the reason codes, the shared table-file
   verdicts, and the `smpload.bin` record table in §6.1 of this schedule;
-- `DEV_MODES.md`: the six install-log functions and the §0 exception;
-- P1 D1 as amended by A1 (the `com.apple.` prefixes).
+- `DEV_MODES.md`: the six install-log functions, the §0 exception, the `Y` sync record
+  and the rule that an empty `smpload.bin` means "no trace this time";
+- P1 D1 as amended by A1 (the `com.apple.` prefixes);
+- `MENU_UI_SPEC.md`: the Load:[Samples] result screen uses the stale-settings warning's
+  2 s hold (A12);
+- `ASYNCFATFS_REFERENCE.md` (optional): an open file's partly written sector stays locked
+  and is not flushed by `afatfs_flush()` until the cursor leaves it, a seek, or close; a
+  sector written from its start is not zero-filled; `AFATFS_SEEK_CUR` forward passes an
+  absolute offset to `afatfs_fseekInternal()` (no caller today).

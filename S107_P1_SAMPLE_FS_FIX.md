@@ -1,10 +1,42 @@
 # S107 P1 — Sample install fix, host-metadata filtering, install trace and result screen: plan
 
-**Date:** 2026-12-01 (R3; R1/R2 the same day; first written 2026-11-29). **Branch:**
-`dev-ph8-generators`. **Base:** HEAD `a5cef9ee`, clean tree. Line numbers are for that
-tree; each entry also gives a text anchor. **Status:** plan. No source is changed by this
-document. D1–D11 adopted as recommended (user, 2026-12-01). D12 and the flash budget were
-set by the user in R3; D13–D17 stand as revised in R3. **Gate:** device test (§8).
+**Date:** 2026-12-01 (R4; R1–R3 the same day; first written 2026-11-29). **Branch:**
+`dev-ph8-generators`. **Base:** `a5cef9ee` code (HEAD `eef542ba` adds only the S107
+documents). Line numbers are for that tree; each entry also gives a text anchor.
+**Status:** plan. No source is changed by this document. D1–D11 adopted as recommended
+(user, 2026-12-01). D12 and the flash budget were set by the user in R3; D13–D17 stand
+as revised in R3 and R4. R4's corrections (schedule A10–A12) and the S7 flash target of
+≤ 1,000 B (R1-F) were adopted by the user on 2026-12-01. **Schedule:**
+`S107_P1_IMPLEMENTATION.md` (review R1).
+**Gate:** device test (§8).
+
+### R4 — review on the toolchain machine (2026-12-01)
+
+The schedule was checked against the tree and compiled in a scratch copy (schedule §10,
+§10a). Corrections to this plan:
+
+1. **D14's durability mechanism did not work, and its end rule was unsafe.** AsyncFATFS
+   keeps an open file's partly written sector locked in the cache, and `afatfs_flush()`
+   skips locked sectors, so "flush after each item" left the newest records in RAM. A
+   sector written from its start is not zero-filled, and an open file's size is
+   cluster-rounded, so the card bytes after the last record are stale, possibly the
+   previous install's log, `E` included. Revised D14: each sync writes a `Y` record
+   (sequence, per-install nonce) and re-seeks the log to release its sector before
+   flushing; the decoder trusts the log up to the last good `Y` (schedule A10).
+2. **D14/D15: a leaked file handle would let the log change the install.** The log is
+   kept only when no file slot is in use at its open. Otherwise an empty `smpload.bin` is
+   left (schedule A11).
+3. **S8 over its flash target.** As planned (two variables plus a second release branch)
+   it measured 136 B against ≤ 64 B. Revised D16/D17: the modal starts the existing
+   stale-settings hold (32 B, 0 B RAM; schedule A12).
+4. **S7 over its flash target: R1-F.** Measured about 936–960 B against ≤ 512 B. The
+   listed trims save under 100 B; the rest is the raw dump, the per-file parse reasons
+   and the helpers. **User, 2026-12-01: accepted, the S7 target is now ≤ 1,000 B.** See
+   §7.
+5. **Smaller:** D16's log-state row and S7's state bullet follow the schedule's A4 (one
+   pick position, plus the R4 nonce and counter: 536 B at bytes 4,096..4,631). S7's
+   rule that a log failure "closes the handle" is replaced: the handle stays open, unused,
+   until the normal close.
 
 ### R3 — user corrections (2026-12-01)
 
@@ -366,17 +398,27 @@ names, so a new root file disturbs nothing (§6). It is read with
 Size on this card: 40 B per directory entry and 8 B per decision, roughly 15–25 KB, a
 fraction of a second to about a second of SD writing.
 
-**D14 — durability and the open-file budget.** Recommended: open the log once at the root
-before the walk and keep it open. Records go into a 512 B buffer (in the borrowed name
-cache) that is written with `afatfs_fwrite()` when full. After each item (sample, table,
-directory dump) call `afatfs_flush()` until clean, so a hang or reset still leaves the log
-up to the last item. AsyncFATFS keeps a cluster-rounded size on an open file, so the
-decoder stops at the first all-zero header. Close (and sync) at the end. Cost: the walker's
+**D14 — durability and the open-file budget (revised R4).** Recommended: open the log once
+at the root before the walk and keep it open. Records go into a 512 B buffer (in the
+borrowed name cache) that is written with `afatfs_fwrite()` when full. After each item
+(sample, table, directory dump) the log is synced, so a hang or reset still leaves the log
+up to the last item. A sync appends a `Y` record (sequence number, plus a nonce taken
+from `timebase_tim2Now()` at open), writes the buffer, re-seeks the log to its own cursor
+and loops `afatfs_flush()`. The re-seek is needed because asyncfatfs keeps the file's
+partly written sector locked, and `afatfs_flush()` never writes a locked sector
+(`asyncfatfs.c:1253`). While the file is open its size is cluster-rounded, and a sector
+written from its start is not zero-filled, so after a cut-short install the bytes past the
+last record are stale; they can be the previous install's log. The decoder therefore
+trusts records only up to the last `Y` with this install's nonce and the next sequence
+number. Close (and sync) at the end; the close writes the exact size. Cost: the walker's
 worst case is three directory handles plus one item file, so the log makes **5 of
-`AFATFS_MAX_OPEN_FILES` 5**. Nothing else can hold a handle during the modal (the facade
-is idle-checked and then held `BUSY`). If the open or any write fails, logging stops and
-the install carries on unchanged. Alternative: write once at the end (no fifth handle, but
-a hang loses everything, and 4.9 KB can't hold the dump).
+`AFATFS_MAX_OPEN_FILES` 5**. The facade is idle-checked and then held `BUSY`, but a
+handle leaked by an earlier operation (the C3-3 hypothesis) could still hold a slot, so
+the log is kept only when `afatfs_countOpenHandles()` is 0 at its open. Otherwise the
+truncated file is closed at once, and the empty `smpload.bin` says "no trace this time".
+If the open or any write fails, logging stops and the install carries on unchanged.
+Alternative: write once at the end (no fifth handle, but a hang loses everything, and
+4.9 KB can't hold the dump).
 
 **D15 — exception to trace rule §0 (`DEV_MODES.md`).** §0 says diagnostics never delay
 core work. Logging lengthens the modal install, which is core work. Recommended: record a
@@ -388,23 +430,24 @@ user-approved exception scoped to the modal `Load:[Samples]` only, with these li
 - the release build (`DEV_MODE_LOGGING` 0) compiles every log call to nothing: no
   buffer, no file, no handle.
 
-**D16 — RAM (sign-off needed).**
+**D16 — RAM (sign-off given for 3 B; R4: 0 B now used).**
 
 | Item | Bytes | Region | Owner | Lifetime | Builds |
 |---|---|---|---|---|---|
-| `menu_sampleResultActive` (`uint8_t`) | 1 | SRAM1 `.bss` | `menu.c` | the 2 s hold | all |
-| `menu_sampleResultStart` (`uint16_t`) | 2 | SRAM1 `.bss` | `menu.c` | the 2 s hold | all |
-| log state (32 B, incl. `best_pos[3]`) + record buffer (512 B) | 0 new | tail of the borrowed `fs_list_cache_name` (bytes 4,096..4,639 of 9,000; the frame buffer uses at most 0..4,095) | install, under the existing loan | the install | DEV only |
+| result hold: the existing `menu_staleWarningActive` / `menu_staleWarningStart` (R4) | 0 new | SRAM1 `.bss` (existing) | `menu.c` | the 2 s hold | all |
+| log state (24 B: handle, one pick position, nonce, fill, sync count, flags) + record buffer (512 B) | 0 new | tail of the borrowed `fs_list_cache_name` (bytes 4,096..4,631 of 9,000; the frame buffer uses at most 0..4,095) | install, under the existing loan | the install | DEV only |
 | log file handle | 0 new | one of the 5 existing asyncfatfs file slots (D14) | install | the install | DEV only |
 
-3 B, up to 4 B with padding (reported after the link). Alternative (0 B): share the
-stale-settings hold variables (`menu_staleWarningActive/Start`, `menu.c:211–212`) by
-renaming them into one timed-overlay hold. That touches the stale-warning path; say if
-you prefer it.
+The user approved 3 B for two new hold variables (`menu_sampleResultActive/Start`). R4
+measured that design at 136 B of flash against S8's ≤ 64 B, so the schedule (A12) uses
+the 0 B alternative without the rename this entry first described. The modal starts the
+stale-settings hold (`menu.c:211–212`), whose release branch (`menu.c:19745–19753`)
+already does exactly this: 2,000 ms, then clear `menu_storageBusy` and repaint. The
+stale-warning code is not changed. Measured 32 B. Adopted (user, 2026-12-01).
 
-**D17 — result screen (R3).** No text change: the existing `Sample upload` / `Sxxx Wyyy`
-or `Failed` screen (`menu.c:1184–1207`) is kept and held for 2 s. Skips are recorded in
-`smpload.bin` only.
+**D17 — result screen (R3; hold mechanism R4).** No text change: the existing
+`Sample upload` / `Sxxx Wyyy` or `Failed` screen (`menu.c:1184–1207`) is kept and held for
+2 s by the stale-settings hold (D16). Skips are recorded in `smpload.bin` only.
 
 **D18 — the decoder (new file, named here for approval):** `tools/smpload_decode.py`,
 standard library only, read-only. It takes `smpload.bin` and prints one line per record:
@@ -415,8 +458,10 @@ standard library only, read-only. It takes `smpload.bin` and prints one line per
 - each pick resolved to its entry's long and short names;
 - per-table and per-sample summaries.
 
-It stops at the end record, or at the first all-zero header (a truncated file). It is the
-"read-only `/tools/` script" kind that `MEMORY.md` lists as deferred tooling.
+It stops at the end record. For a cut-short file (R4) it stops at an all-zero header, an
+unknown kind, or a `Y` that is not this install's next sync, and reports the last
+confirmed sync point; an empty file means the install ran without a trace (D14). It is
+the "read-only `/tools/` script" kind that `MEMORY.md` lists as deferred tooling.
 
 ## 5. Changes
 
@@ -495,9 +540,12 @@ without an SD shim. Its proof is the device test (§8), which is the gate.
 
 **S7 — install trace, DEV only (D12–D15, R3).** All in `filesystem.c`, all under
 `#if DEV_MODE_LOGGING`. Each call site is a macro that compiles to nothing when logging
-is off. **Flash target: ≤ 512 B for S7** (DEV image), measured after `make all`. If it is
+is off. **Flash target: ≤ 1,000 B for S7** (DEV image; R1-F, was ≤ 512 B), measured after
+`make all`. If it is
 over, trim in this order: drop the per-frame "written" records (keep skips and aborts),
-then fold `H` into `C`.
+then fold `H` into `C`. **R4: measured about 936–960 B, within the R1-F target.** The
+schedule's §0 (A3–A12) refines the
+items below; where they differ, the schedule is the text to implement.
 
 - **Record format.** Every record starts with an 8-byte header, little-endian, the same
   geometry as `pattrace.bin`: byte 0 kind, byte 1 code, bytes 2–3 `a` (`uint16_t`),
@@ -507,21 +555,23 @@ then fold `H` into `C`.
   | Kind | code | a | b | Written at |
   |---|---|---|---|---|
   | `H` header | log format version (1) | `SAMPLE_CATALOGUE_VERSION` | `sampleInstall_bytesFree()` | after `sampleInstall_begin()` |
-  | `D` directory | tree `'s'`/`'w'` | depth | 1 opened / 0 failed | each folder open in the walker |
+  | `D` directory | tree `'s'`/`'w'` | depth | 0 (schedule A5: written only when a folder is entered) | each folder the walker enters |
   | `R` raw entry (+32 B) | 0 | `entryIndex` | `sectorNumberPhysical` | dump pass, one per entry up to and including the terminator |
   | `P` pick | bit0 `hasLongName`, bit1 `lfnMalformed`, bit2 directory | `entryIndex` | `sectorNumberPhysical` | each object the walker takes |
   | `W` parse | D5 reason | `bits` \| `channels << 8` | `data_bytes` | each `filesystem_parseWav()` call in the walker |
   | `S` sample | step (0 installed, 1 parse, 2 no frames, 3 begin, 4 open, 5 stream, 6 finish) | 0 | `sampleInstall_bytesFree()` | end of `filesystem_installSampleFile()` |
   | `T` table | event (1 pass-1 skip, 2 pass-1 refused, 3 pass-1 done, 4 begin refused, 5 frame written, 6 frame skipped, 7 abort, 8 finish) | count / frame index / written | `frame_len` / abort step / result | the two passes of `filesystem_installWavetableHere()` |
+  | `Y` sync (R4) | 0 | sequence (1, 2, …) | install nonce (`timebase_tim2Now()` at open) | each item end (D14) |
   | `C` commit | result | samples installed | wavetables installed | after `sampleInstall_commit()` |
   | `E` end | 0 | 0 | 0 | last record before close |
 
   A pick carries only the object's directory position (`afatfsObjectInfo_t.id.sfnEntry`,
   an `afatfsDirEntryPointer_t`, `asyncfatfs.h:87`). The decoder joins it to the `R`
   record at the same sector and index for the long and short names.
-- **State** (DEV only, 0 new bytes): one `fs_install_log_t` (log handle, buffer fill
-  `uint16_t`, enable `uint8_t`, and `afatfsDirEntryPointer_t best_pos[FS_INSTALL_DEPTH]`
-  for the pick records, 24 B; 32 B in all), followed by the 512 B record buffer. Both live
+- **State** (DEV only, 0 new bytes): one `fs_install_log_t` (log handle, one
+  `afatfsDirEntryPointer_t best_pos` and `best_flags` for the pick record (schedule A4),
+  nonce `uint32_t`, buffer fill and sync count `uint16_t`, enable `uint8_t`; 24 B),
+  followed by the 512 B record buffer, 536 B in all (bytes 4,096..4,631). Both live
   in the tail of the borrowed name cache at `((uint8_t *)fs_list_cache_name) + 4096`
   (4-byte aligned; the array is `aligned(4)`, `filesystem.c:1086`). Three
   `_Static_assert`s: `WAVETABLE_FRAME_MAX * 2u <= 4096u` (the frame assembled by
@@ -530,43 +580,50 @@ then fold `H` into `C`.
   `_Alignof(fs_install_log_t) <= 4u`. The loan clears the cache on entry and returns it
   cleared (`filesystem_returnNameCacheScratch()`), so logging starts off and leaves
   nothing behind. `filesystem_installPick()` copies the selected object's `sfnEntry`
-  into `best_pos[depth]` beside the name it already copies (DEV only).
+  into `best_pos` beside the name it already copies (DEV only).
 - **Functions** (four, static, DEV only):
   - `filesystem_installLogRec(kind, code, a, b, raw32)`: copy 8 (+32) bytes into the
     buffer; when they won't fit, write the buffer first.
-  - `filesystem_installLogSync()`: write the buffer (`afatfs_fwrite()` +
+  - `filesystem_installLogSync()`: append `Y`, write the buffer (`afatfs_fwrite()` +
     `filesystem_blockPoll()`, stop on `afatfs_isFull()` or `!filesystem_blockFsOk()`),
-    then loop `afatfs_flush()`. Called at each item end (D14).
+    re-seek the log to its own cursor (`filesystem_blockTell()` +
+    `filesystem_blockSeek()`, which releases its locked sector), then loop
+    `afatfs_flush()`. Called at each item end (D14, R4).
   - `filesystem_installLogDump(dir)`: `afatfs_findFirst()` / `afatfs_findNext()`
     (pumped with `filesystem_blockPoll()` while in progress) / `afatfs_findLast()` on the
     walker's handle, with a local `afatfsFinder_t`. One `R` record per entry up to the
     terminator. It runs when a folder is entered, before its first
     `filesystem_installPick()`, which starts its own scan with `afatfs_findFirstObject()`,
     so the walker sees the same thing.
-  - `filesystem_installLogOpenClose(open)`: open from the root with
+  - `filesystem_installLogOpenClose(open)` (split into `…LogOpen()` / `…LogClose(ok)`
+    by schedule A3): open from the root with
     `afatfs_fopen_lfn("smpload.bin", "w", AFATFS_MATCH_CASE_SENSITIVE, NULL, cb)`, the
     call `filesystem_writeBootLog_tick()` uses for `bootlog.bin` (line 5995), pumped
-    with `filesystem_blockPoll()`; or sync, then `filesystem_blockClose()`. The shared
+    with `filesystem_blockPoll()`, and kept only when `afatfs_countOpenHandles()` was 0
+    (R4, D14); or sync, then `filesystem_blockClose()`. The shared
     `filesystem_blockOpenMode()` (noinline, every install read) is not changed.
 - **Open and close points:** in `filesystem_installUserContentBlocking()` (line 25887),
-  open after the loan and `filesystem_blockChdir(NULL)`, before `sampleInstall_begin()`.
-  Close after the `C`/`E` records, before `filesystem_returnNameCacheScratch()`.
+  open after the loan, before `sampleInstall_begin()`, in the current directory, which is
+  the root (schedule A7: no extra `chdir`, so DEV and release don't differ). Close after
+  the `C`/`E` records, before `filesystem_returnNameCacheScratch()`.
 - **Rules (D15):** no record changes what the walker reads or decides. The dump pass ends
-  with `afatfs_findLast()` before any pick. A log failure clears the enable flag and closes
-  the handle, and the install continues. Nothing is shown on screen.
+  with `afatfs_findLast()` before any pick. A log failure clears the enable flag; the
+  handle stays open, unused, until the normal close (R4), and the install continues. The
+  log never takes a file slot the walker could need (D14). Nothing is shown on screen.
 
-**S8 — 2 s hold on the existing result screen (D16, D17, R3).** `menu.c` only. **Flash
-target: ≤ 64 B.**
+**S8 — 2 s hold on the existing result screen (D16, D17, R3; R4).** `menu.c` only.
+**Flash target: ≤ 64 B** (R4: 32 B measured).
 - `menu_loadSamplesModal()` (line 1131): no change to the order or to the screen text
   (lines 1184–1207). After the screen is drawn, set `menu_storageBusy = 1`,
-  `menu_sampleResultActive = 1` and `menu_sampleResultStart = time_sysTick`.
-- Display tick: one branch beside the stale-warning branch (line 19745, before the
-  pending-repaint path). While active and under `MENU_SAMPLE_RESULT_MS` (2,000 u, new
-  define) return; on expiry clear the flag, set `menu_storageBusy = 0` and
-  `menu_repaintAll()`. This is the pattern `menu_showStaleSettingsWarning()` already uses
-  on the device (lines 494–516, 19745–19753). Nothing busy-waits: the main loop, LEDs and
-  the facade keep running, and audio was resumed before the screen is drawn. Inputs are
-  held off by `menu_storageBusy`, as during the stale warning.
+  `menu_staleWarningActive = 1` and `menu_staleWarningStart = time_sysTick`, which
+  starts the stale-settings hold (R4, schedule A12).
+- The existing release branch in the display tick (`menu_pollPresetStatus()`, lines
+  19745–19753, before the pending-repaint path) ends it: under `MENU_STALE_WARNING_MS`
+  (2,000 ms) it returns, then clears the flag and `menu_storageBusy` and calls
+  `menu_repaintAll()`. That branch is not changed. Nothing busy-waits: the main loop,
+  LEDs and the facade keep running, and audio was resumed before the screen is drawn.
+  Inputs are held off by `menu_storageBusy`, as during the stale warning. (The R3 form,
+  two new variables and a second branch, measured 136 B.)
 
 **S9 — decoder (D18).** New `tools/smpload_decode.py`: standard library, read-only,
 `python tools/smpload_decode.py <smpload.bin>`. It decodes the S7 table: kind, code, `a`
@@ -574,8 +631,10 @@ and `b`, plus the 32 raw bytes for `R`. It names the reasons, steps and events f
 same enum values S7 uses (the schedule lists them once, and both sides copy them). It
 rebuilds VFAT chains per dumped directory and checks them by the
 `afatfs_objectScanAppendLfn()` rules. It joins `P` records to `R` entries by
-(sector, index). It stops at `E` or at the first all-zero header. It is checked against
-the first device log (§8 tests 1, 7 and 10).
+(sector, index). It stops at `E`, at an all-zero header, at an unknown kind, or at a `Y`
+with another install's nonce or out of sequence; without `E` it reports which sync point
+the log is confirmed up to (R4). An empty file is reported as "no trace". It is checked
+against the first device log (§8 tests 1, 7 and 10).
 
 ## 6. Audit — every directory read on the card
 
@@ -619,15 +678,18 @@ and adds no row.
 
 - **RAM:** S1–S6: 0 B (S5 passes a flag as an argument, not in the finder; D5 adds a
   return value only). S7: 0 new bytes (name-cache tail plus one existing file slot).
-  S8: 3 B SRAM1 `.bss`, up to 4 B with padding, in all builds (D16, sign-off needed).
-- **Flash (R3 targets; measured after `make all`, reported per step):**
-  - S7 log: ≤ 512 B, DEV image only (four small functions plus call sites; no
-    formatting);
-  - S8 hold: ≤ 64 B;
+  S8: 0 B (R4: reuses the stale-settings hold; the approved 3 B are not used, D16).
+- **Flash (R3 targets; R4 measured on a compiled copy of the schedule, schedule §10):**
+  - S7 log: ≤ 1,000 B (R1-F, was ≤ 512 B), DEV image only (six small functions plus
+    call sites; no formatting). **Measured about 936–960 B;**
+  - S8 hold: ≤ 64 B. Measured 32 B (136 B in the R3 form);
   - D5 reason codes: tens of bytes (one constant per existing failure exit, plus the
-    class helper);
+    class helper). Measured about 170 B together with S3's restructure;
   - S1–S6: the D2 name table (~200 B of strings) plus the predicate and the call-site
-    changes, a few hundred bytes. The schedule measures it on its own.
+    changes, a few hundred bytes. Measured 416 B.
+
+  DEV image with everything (S7 as written, S8 in the R4 form): 733,356 B, headroom
+  20,308 B.
 
   `filesystem.c` and `fat_standard.c` are `-Os` (`OS_SRCS`); `filesystem.c` is
   `COLD_LAST`. Headroom is 21,884 B; `link_budget.py` warns below 16,384 B. The DEV image
@@ -680,8 +742,11 @@ rebuilds AutoSave (v3 → fresh v4 baseline). Power-cycle once before judging bo
    install. Same screen and counts as test 1, and no `smpload.bin` is written. Restore
    `DEV_MODE_LOGGING 1`.
 10. Truncated log: pull the card out of the device mid-install (DEV build; reinstall
-    afterwards). The decoder reads what is there, stops at the first all-zero header,
-    and reports "no end record".
+    afterwards). The decoder reads what is there and stops at the stale bytes (an
+    all-zero header, an unknown kind, or a `Y` from the earlier install). It reports "no
+    end record" and the last confirmed sync point, which should be the last item that
+    finished before the card was pulled (R4). Before this test, run one complete install,
+    so the earlier log is on the card and the foreign-`Y` stop is exercised.
 
 ## 9. Statements this makes out of date (for the user to update)
 
@@ -702,10 +767,11 @@ files (`FILESYSTEM_SPEC.md`, `MODULE_INTERCHANGE_SPEC.md`, `STORAGE_SRAM_MANIFES
 - `DEV_MODES.md`: the trace rule §0 exception for the modal install (D15), and the new
   `smpload.bin` log next to `bootlog.bin` / `asavetrc.bin` / `pattrace.bin`, and its
   decoder `tools/smpload_decode.py`.
-- `MENU_UI_SPEC.md`: the 2 s non-blocking hold on the `Load:[Samples]` result screen.
-- `STORAGE_SRAM_MANIFEST.md`: the S8 SRAM1 rows (D16), and the DEV-only use of the
-  name-cache tail (bytes 4,096..4,639: 32 B log state plus 512 B buffer) during the
-  install loan.
+- `MENU_UI_SPEC.md`: the 2 s non-blocking hold on the `Load:[Samples]` result screen,
+  shared with the stale-settings warning (R4).
+- `STORAGE_SRAM_MANIFEST.md`: the DEV-only use of the name-cache tail (bytes
+  4,096..4,631: 24 B log state plus 512 B buffer) during the install loan. No S8 SRAM1
+  rows (R4).
 - `MEMORY.md` has no statement on host-file filtering. One Binding Rule line under
   Storage / Filesystem may be wanted once D1–D5 are settled, plus a line for the D15
   exception.
