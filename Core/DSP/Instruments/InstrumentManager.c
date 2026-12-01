@@ -110,26 +110,48 @@ static const instrument_registry_entry_t instrument_registry[] = {
       tetrakt_menu_pages, TETRAKT_MENU_PAGE_COUNT,
       (uint8_t)(TETRAKT_PARAM_LAYER_ON_INDEX + 1u) },
     /*
-     * S099 P1: the Advanced Colloid. Token/extension "clx"/".clx"; directory
-     * /Instrument/ColAdv (6 characters; SD_CARD/Instrument/ColAdv in the
-     * card image with init.clx; filesystem.c creates the folder on a first
-     * boot that lacks it). Advanced: at most two per Scene. Its rows are the
-     * Colloid's table with the five chorus rows (64); the pages are the
-     * Colloid's with the chorus on MIX's second screen.
+     * S099 P1: the Advanced Colloid. S107 P2: one file type with the Colloid.
+     *
+     * What:       token "clx" (the slot's type: kitset.kcg type=, HCNAMES,
+     *             AutoSave, MIDI Learn), Load/Save label "ColAdv", Advanced
+     *             (at most two Advanced types per Scene). Its rows are the
+     *             Colloid's table up to COLLOID_ADV_PARAM_DESCRIPTOR_COUNT
+     *             (63: the Colloid's 59, then fx_type fx_rate fx_depth
+     *             fx_mix); its pages are colloid_adv_menu_pages.
+     * Why:        S107 P2 (user, 2026-11-24): Basic and Advanced Colloid are
+     *             one file family (instrument_file_family_of[], clx -> col),
+     *             so this row names the Colloid's extension ".col" and folder
+     *             "Colloid". A ColAdv save writes the same file a Colloid
+     *             save does, and either class loads it. ".clx" files and
+     *             /Instrument/ColAdv are no longer read or created (no
+     *             backward compatibility).
+     * Affiliates: instrumentManager_typeFileFamily(),
+     *             storage_instrumentTypeExtension() (the family's token is
+     *             the extension of every built filename),
+     *             instrumentManager_filenameMatchesType() (reads ".col"
+     *             here), filesystem.c's per-folder Instrument name cache.
      */
     [INSTRUMENT_TYPE_CLX] =
-    { INSTRUMENT_TYPE_CLX, "clx", colloid_adv_instrument_display_label, ".clx", "ColAdv",
+    { INSTRUMENT_TYPE_CLX, "clx", colloid_adv_instrument_display_label, ".col", "Colloid",
       COLLOID_ADV_INSTRUMENT_TYPE_FLAGS,
       colloid_param_descriptors, COLLOID_ADV_PARAM_DESCRIPTOR_COUNT,
       colloid_adv_menu_pages, COLLOID_MENU_PAGE_COUNT },
     /*
-     * S099 P1 (P-E): the Advanced Alkaline. Token/extension "alx"/".alx";
-     * directory /Instrument/AlkAdv (6 characters; SD_CARD/Instrument/AlkAdv
-     * with init.alx). Advanced. Its rows are the Alkaline's table with the
-     * seven chorus rows (38); the pages put the chorus on MIX.
+     * S099 P1 (P-E): the Advanced Alkaline. S107 P2: one file type with the
+     * Alkaline.
+     *
+     * What:       token "alx", Load/Save label "AlkAdv", Advanced. Its rows
+     *             are the Alkaline's table up to
+     *             ALKALINE_ADV_PARAM_DESCRIPTOR_COUNT (35: the Alkaline's 31,
+     *             then fx_type fx_rate fx_depth fx_mix); its pages are
+     *             alkaline_adv_menu_pages.
+     * Why:        as the clx row above: one family (alx -> alk), so the
+     *             Alkaline's extension ".alk" and folder "Alkaline". ".alx"
+     *             files and /Instrument/AlkAdv are no longer read or created.
+     * Affiliates: as the clx row.
      */
     [INSTRUMENT_TYPE_ALX] =
-    { INSTRUMENT_TYPE_ALX, "alx", alkaline_adv_instrument_display_label, ".alx", "AlkAdv",
+    { INSTRUMENT_TYPE_ALX, "alx", alkaline_adv_instrument_display_label, ".alk", "Alkaline",
       ALKALINE_ADV_INSTRUMENT_TYPE_FLAGS,
       alkaline_param_descriptors, ALKALINE_ADV_PARAM_DESCRIPTOR_COUNT,
       alkaline_adv_menu_pages, ALKALINE_MENU_PAGE_COUNT },
@@ -185,6 +207,93 @@ instrument_type_t instrumentManager_typeEngine(const instrument_type_t type)
 {
     return (type <= INSTRUMENT_TYPE_UNKNOWN)
         ? (instrument_type_t)instrument_engine_of[type] : INSTRUMENT_TYPE_UNKNOWN;
+}
+
+/*
+ * The file family of each type (S107 P2). Contract: InstrumentManager.h.
+ *
+ * What:       instrument_file_family_of[type] = the type whose folder,
+ *             extension and file-header token the type's Instrument files
+ *             use: its family root. Every row is its own family except the
+ *             Advanced types (clx -> col, alx -> alk). UNKNOWN maps to
+ *             UNKNOWN.
+ * Why:        Basic and Advanced Colloid (Alkaline) save and load one file
+ *             type (S107 P2, user 2026-11-24). This is a separate table from
+ *             instrument_engine_of[]: "runs the same engine" and "uses the
+ *             same file" are different promises, and a later type may share
+ *             one without the other.
+ * Invariants: a root is its own family, and its registry row precedes its
+ *             members' rows (asserted below), so a scan that meets a family
+ *             folder first meets its root. Every member shares the root's
+ *             descriptor array, the root's rows being a prefix of the
+ *             member's (host law SF-FAM, storage_family.c).
+ * Accessors:  instrumentManager_typeFileFamily(),
+ *             instrumentManager_storageRowCount().
+ * Affiliates: instrument_registry[] (a member's extension and folder are the
+ *             root's), storageTypes.c (filename extension, file header),
+ *             filesystem.c (per-folder name cache, registry-wide loops).
+ */
+static const uint8_t instrument_file_family_of[INSTRUMENT_TYPE_UNKNOWN + 1u] = {
+    [INSTRUMENT_TYPE_DRM] = INSTRUMENT_TYPE_DRM,
+    [INSTRUMENT_TYPE_SNR] = INSTRUMENT_TYPE_SNR,
+    [INSTRUMENT_TYPE_CYM] = INSTRUMENT_TYPE_CYM,
+    [INSTRUMENT_TYPE_HAT] = INSTRUMENT_TYPE_HAT,
+    [INSTRUMENT_TYPE_ALK] = INSTRUMENT_TYPE_ALK,
+    [INSTRUMENT_TYPE_COL] = INSTRUMENT_TYPE_COL,
+    [INSTRUMENT_TYPE_TKT] = INSTRUMENT_TYPE_TKT,
+    [INSTRUMENT_TYPE_CLX] = INSTRUMENT_TYPE_COL,
+    [INSTRUMENT_TYPE_ALX] = INSTRUMENT_TYPE_ALK,
+    [INSTRUMENT_TYPE_KAT] = INSTRUMENT_TYPE_KAT,
+    [INSTRUMENT_TYPE_UNKNOWN] = INSTRUMENT_TYPE_UNKNOWN,
+};
+
+/* S107 P2: each family root's row precedes its members' (registry rows are
+ * designated by type, so row order is enum order), and a member's table is
+ * the root's with rows appended. */
+_Static_assert(INSTRUMENT_TYPE_COL < INSTRUMENT_TYPE_CLX &&
+               INSTRUMENT_TYPE_ALK < INSTRUMENT_TYPE_ALX,
+               "a file family root must precede its members in the registry");
+_Static_assert(COLLOID_PARAM_DESCRIPTOR_COUNT <= COLLOID_ADV_PARAM_DESCRIPTOR_COUNT &&
+               ALKALINE_PARAM_DESCRIPTOR_COUNT <= ALKALINE_ADV_PARAM_DESCRIPTOR_COUNT,
+               "a file family member's rows must extend the root's");
+
+instrument_type_t instrumentManager_typeFileFamily(const instrument_type_t type)
+{
+    return (type <= INSTRUMENT_TYPE_UNKNOWN)
+        ? (instrument_type_t)instrument_file_family_of[type]
+        : INSTRUMENT_TYPE_UNKNOWN;
+}
+
+uint8_t instrumentManager_storageRowCount(const instrument_type_t type)
+{
+    /*
+     * The rows a type's storage carries (S107 P2). Contract:
+     * InstrumentManager.h.
+     *
+     * What: the largest descriptor_count among the registry rows of the
+     * type's file family: 63 for col and clx, 35 for alk and alx, and every
+     * other type's own count. The rows from descriptor_count up to this
+     * value are a Basic member's held rows.
+     * Why: a Basic slot loads, keeps and writes back the effect rows of an
+     * Advanced file without using them (R-HOLD). Members share one
+     * descriptor array, so those rows have descriptors on the Basic type
+     * too. Computed from the registry, so a later member needs no edit here.
+     * Inputs: any type value. Output: the row count, 0 for UNKNOWN.
+     * Cost: one pass over the registry (ten rows); called per AutoSave byte
+     * and per Instrument file line, never on the audio path.
+     */
+    const instrument_type_t family = instrumentManager_typeFileFamily(type);
+    uint8_t rows = 0u;
+    uint8_t i;
+
+    if (family >= INSTRUMENT_TYPE_UNKNOWN)
+        return 0u;
+    for (i = 0u; i < INSTRUMENT_REGISTRY_COUNT; i++) {
+        if (instrument_file_family_of[instrument_registry[i].type] == family &&
+            instrument_registry[i].descriptor_count > rows)
+            rows = instrument_registry[i].descriptor_count;
+    }
+    return rows;
 }
 
 /*
@@ -975,6 +1084,45 @@ const ParamDescriptor *instrumentManager_descriptorIndexByKey(
     return 0;
 }
 
+const ParamDescriptor *instrumentManager_storageDescriptorIndexByKey(
+    instrument_type_t type, const char *file_key, uint8_t *index_out)
+{
+    /*
+     * Storage-scope key lookup (S107 P2). Contract: InstrumentManager.h.
+     *
+     * What: instrumentManager_descriptorIndexByKey() over the type's storage
+     * rows (0 .. instrumentManager_storageRowCount() - 1) instead of its own
+     * descriptor_count. A Basic Colloid finds fx_type .. fx_mix (59..62), a
+     * Basic Alkaline (31..34).
+     * Why: the Instrument file parser stores a Basic slot's held effect rows
+     * from an Advanced file (R-HOLD). Every use path (Menu, MIDI, automation,
+     * runtime writes) keeps the descriptor_count-bounded lookups, so a held
+     * row is found only by storage.
+     * Inputs: type, file key, optional index output (0xff on failure).
+     * Output: the descriptor of the shared table, or NULL.
+     * Accessors: storage_instrumentParseLine().
+     * Affiliates: instrumentManager_descriptorIndexByKey() (the use-scope
+     * twin), instrumentManager_storageRowCount().
+     */
+    const instrument_registry_entry_t *entry =
+        instrumentManager_registryEntry(type);
+    const uint8_t rows = instrumentManager_storageRowCount(type);
+    uint8_t i;
+
+    if (index_out)
+        *index_out = 0xffu;
+    if (!entry || !file_key)
+        return 0;
+    for (i = 0u; i < rows; i++) {
+        if (strcmp(entry->descriptors[i].file_key, file_key) == 0) {
+            if (index_out)
+                *index_out = i;
+            return &entry->descriptors[i];
+        }
+    }
+    return 0;
+}
+
 const ParamDescriptor *instrumentManager_menuDescriptor(instrument_type_t type,
                                                          uint8_t page,
                                                          uint8_t position)
@@ -1143,6 +1291,55 @@ const ParamDescriptor *instrumentManager_descriptorIndexForBinding(
     return 0;
 }
 
+/*
+ * Seed a family's effect rows on reset (S107 P2, D4 with Q6).
+ *
+ * What:       writes the family's seed into the rows a family member has
+ *             beyond its root's descriptor_count (Colloid 59..62, Alkaline
+ *             31..34: fx_type 0 off, fx_rate 40, fx_depth 0, fx_mix 64), in
+ *             the Normal, Morph and interpolation images. Types outside the
+ *             two families are untouched.
+ * Why:        every family member's reset (user, Q6): an Advanced slot can
+ *             load a Basic file that has no fx_* rows (every pre-S107 .col /
+ *             .alk), and a Basic slot holds what it was seeded with until a
+ *             file supplies the rows. With zeros, switching the effect on
+ *             later would play at fx_mix 0 (silent). The effect still starts
+ *             off.
+ * Inputs:     the slot (already cleared by the caller) and its type.
+ * Outputs:    the seeded cells; nothing else changes.
+ * Accessors:  instrumentManager_resetSlot().
+ * Affiliates: colloid_fx_seed[], alkaline_fx_seed[] (beside @advanced-rows);
+ *             instrumentManager_typeFileFamily().
+ */
+static void instrumentManager_seedFamilyRows(kit_instrument_slot_t *slot,
+                                             instrument_type_t type)
+{
+    const instrument_param_value_t *seed;
+    uint8_t first;
+    uint8_t count;
+    uint8_t i;
+
+    switch (instrumentManager_typeFileFamily(type)) {
+    case INSTRUMENT_TYPE_COL:
+        seed = colloid_fx_seed;
+        first = COLLOID_PARAM_DESCRIPTOR_COUNT;
+        count = COLLOID_FX_ROW_COUNT;
+        break;
+    case INSTRUMENT_TYPE_ALK:
+        seed = alkaline_fx_seed;
+        first = ALKALINE_PARAM_DESCRIPTOR_COUNT;
+        count = ALKALINE_FX_ROW_COUNT;
+        break;
+    default:
+        return;
+    }
+    for (i = 0u; i < count; i++) {
+        slot->parameter_images.instrument_parameters[first + i] = seed[i];
+        slot->parameter_images.morph_instrument_parameters[first + i] = seed[i];
+        slot->parameter_images.morph_interpolation[first + i] = seed[i];
+    }
+}
+
 void instrumentManager_resetSlot(struct kit_instrument_slot *raw_slot,
                                  instrument_type_t type)
 {
@@ -1198,6 +1395,14 @@ void instrumentManager_resetSlot(struct kit_instrument_slot *raw_slot,
             break;
         }
     }
+    /*
+     * S107 P2: seed the family's effect rows (instrumentManager_seedFamilyRows()).
+     * The loop above stops at the type's own descriptor_count, so a Basic
+     * Colloid / Alkaline would otherwise keep the memset's zeros in the rows
+     * it holds for the file; an Advanced type gets the same seed, which a
+     * file with fx_* rows then overwrites.
+     */
+    instrumentManager_seedFamilyRows(slot, type);
 }
 
 /*

@@ -47,6 +47,21 @@ extern const uint8_t colloid_instrument_type_flags;
 /* S099 P1: the clx registry row's pages and label */
 extern const instrument_menu_page_t colloid_adv_menu_pages[];
 extern const char colloid_adv_instrument_display_label[];
+/*
+ * The effect rows' reset seed (S107 P2, D4 / Q6).
+ *
+ * What:       COLLOID_FX_ROW_COUNT values for the rows after the Colloid's own
+ *             (59..62: fx_type fx_rate fx_depth fx_mix): 0 (off), 40, 0, 64.
+ * Why:        instrumentManager_resetSlot() seeds them for both Colloid
+ *             types, so a Basic slot holds a sane effect until a file
+ *             supplies one and an Advanced slot loading a file without fx_*
+ *             rows gets mix 64, not 0.
+ * Accessors:  InstrumentManager.c instrumentManager_seedFamilyRows().
+ * Affiliates: the @advanced-rows rows and colloid_param_index_t
+ *             (ColloidParameters.c, asserted there).
+ */
+#define COLLOID_FX_ROW_COUNT 4u
+extern const instrument_param_value_t colloid_fx_seed[COLLOID_FX_ROW_COUNT];
 
 /* S096 P3: descriptor-local indices other modules need (finding D8),
  * asserted against colloid_param_index_t in ColloidParameters.c. */

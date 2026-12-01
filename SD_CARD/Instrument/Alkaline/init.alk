@@ -34,6 +34,10 @@ osc1_position=0
 osc1_type=0
 instrument_drive=0
 alk_tone=127
+fx_type=1
+fx_rate=40
+fx_depth=0
+fx_mix=64
 
 [morph]
 osc1_wave=0
@@ -61,4 +65,7 @@ alk_attack=0
 osc1_position=0
 instrument_drive=0
 alk_tone=127
+fx_rate=40
+fx_depth=0
+fx_mix=64
 

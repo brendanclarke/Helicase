@@ -79,7 +79,7 @@ GEN_HOST_INC := -I. -I$(GEN) -I$(ROOT) -I$(ROOT)/Core \
         tetrakt tetrakt_tables tetrakt_cpu_check katran katran_tables katran_cpu_check \
         distortion dist_makeup_table scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space \
         seq_scenemask im_typeguard scene_targets scene_gen scene_replaced gen_engine menu_genfield \
-        gen_arp host_metadata
+        gen_arp host_metadata storage_family
 all: oscillator modulation voice_control vc_strip sequencer seq_steplen seq_conditions seq_tempo seq_rollclass instrument_manager im_trigger samples \
      sampleoptimize run_modes special_tags stock_tables voicefold fold_tables pwm_tables \
      crumpbit crumpbit_tables alkaline alkaline_tables alk_post_tables lfo lfo_rate_table \
@@ -87,7 +87,7 @@ all: oscillator modulation voice_control vc_strip sequencer seq_steplen seq_cond
      katran katran_tables \
      buscomp scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space \
      seq_scenemask im_typeguard scene_targets scene_gen scene_replaced gen_engine menu_genfield \
-     gen_arp host_metadata
+     gen_arp host_metadata storage_family
 
 # S101 P3: the Spc chain's spatializer and the Cymbal/HiHat LP (voiceSpace.c),
 # laws SP-RING .. LP1-STAB (modules/voice_space.c), and two breaks that must
@@ -1257,6 +1257,126 @@ host_metadata: | $(GEN)
 	@if ./build/host_metadata_break2 >/dev/null 2>&1; then \
 	  echo "host_metadata_break2: FAILED (exact names matched as prefixes)"; exit 1; \
 	else echo "host_metadata_break2: caught (HM-3 fails as expected)"; fi
+
+# S107 P2: one file type for Basic and Advanced Colloid / Alkaline, laws
+# SF-* in modules/storage_family.c. The firmware text under test is
+# extracted whole: the registry object, the file family table and its
+# accessors, the reset seed, the Instrument file parser and writer, the
+# AutoSave stored-cell rule and record apply, and the per-folder name
+# cache. Breaks: the parser back to the use-scope key lookup (SF-HOLD-LOAD
+# must fail); the AutoSave rule back to descriptor_count (SF-HOLD-AS must
+# fail); the filename builder back to the slot token (SF-NAME must fail).
+SF_IM  := $(ROOT)/Core/DSP/Instruments/InstrumentManager
+SF_COL := $(ROOT)/Core/DSP/Instruments/Colloid/ColloidParameters
+SF_ALK := $(ROOT)/Core/DSP/Instruments/Alkaline/AlkalineParameters
+storage_family: | $(GEN)
+	$(EX) --src $(SF_IM).h \
+	  --macro INSTRUMENT_PARAM_COUNT --macro INSTRUMENT_SLOT_COUNT \
+	  --macro INSTRUMENT_TARGET_TOKEN_OFF --macro INSTRUMENT_TARGET_VOICE_FIRST \
+	  --macro INSTRUMENT_TARGET_VOICE_EFFECT \
+	  --macro INSTRUMENT_TARGET_VOICE_NAMESPACE_LAST \
+	  --macro INSTRUMENT_PARAM_FLAG_MORPHABLE --macro ADV_FX_OFF \
+	  --typedef instrument_type_t --typedef instrument_binding_kind_t \
+	  --out $(GEN)/sf_imh.h
+	$(EX) --src $(ROOT)/Core/Bank/Scene/SceneData.h \
+	  --typedef instrument_parameter_images_t --typedef kit_instrument_slot_t \
+	  --out $(GEN)/sf_scene.h
+	$(EX) --src $(SF_COL).h --macro COLLOID_PARAM_DESCRIPTOR_COUNT \
+	  --macro COLLOID_ADV_PARAM_DESCRIPTOR_COUNT --macro COLLOID_FX_ROW_COUNT \
+	  --out $(GEN)/sf_colh.h
+	$(EX) --src $(SF_ALK).h --macro ALKALINE_PARAM_DESCRIPTOR_COUNT \
+	  --macro ALKALINE_ADV_PARAM_DESCRIPTOR_COUNT --macro ALKALINE_FX_ROW_COUNT \
+	  --out $(GEN)/sf_alkh.h
+	$(EX) --src $(SF_COL).c --typedef colloid_param_index_t \
+	  --object colloid_fx_seed --out $(GEN)/sf_colc.c
+	$(EX) --src $(SF_ALK).c --typedef alkaline_param_index_t \
+	  --object alkaline_fx_seed --out $(GEN)/sf_alkc.c
+	$(EX) --src $(ROOT)/Core/Hardware/SD/storageTypes.h \
+	  --macro STORAGE_KIT_SLOT_COUNT --macro STORAGE_KIT_MEMBER_FILENAME_MAX \
+	  --macro STORAGE_KIT_DISPLAY_NAME_LEN --macro STORAGE_INSTRUMENT_HAT \
+	  --typedef storage_status_t --typedef storage_kitset_t \
+	  --typedef storage_instrument_state_t \
+	  --typedef storage_instrument_save_mode_t \
+	  --typedef storage_instrument_write_view_t --out $(GEN)/sf_sth.h
+	$(EX) --src $(ROOT)/Core/Bank/Scene/Autosave.h \
+	  --macro AUTOSAVE_SCENE_COUNT --macro AUTOSAVE_INSTRUMENTS_PER_KIT \
+	  --macro AUTOSAVE_INSTRUMENT_PARAMETER_BYTES \
+	  --macro AUTOSAVE_INSTRUMENT_TYPE_OFFSET --macro AUTOSAVE_INSTRUMENT_TYPE_BYTES \
+	  --macro AUTOSAVE_INSTRUMENT_NORMAL_OFFSET \
+	  --macro AUTOSAVE_INSTRUMENT_MORPH_OFFSET --out $(GEN)/sf_ash.h
+	$(EX) --src $(SF_IM).c \
+	  --macro INSTRUMENT_REGISTRY_COUNT \
+	  --object instrument_registry --object instrument_file_family_of \
+	  --func instrumentManager_lower --func instrumentManager_registryEntry \
+	  --func instrumentManager_registryCount --func instrumentManager_registryEntryAt \
+	  --func instrumentManager_typeFromText --func instrumentManager_filenameMatchesType \
+	  --func instrumentManager_storageDirectory --func instrumentManager_descriptor \
+	  --func instrumentManager_descriptorIndexByKey \
+	  --func instrumentManager_typeFileFamily --func instrumentManager_storageRowCount \
+	  --func instrumentManager_storageDescriptorIndexByKey \
+	  --func instrumentManager_seedFamilyRows --func instrumentManager_resetSlot \
+	  --func instrumentManager_descriptorInEntry --out $(GEN)/sf_im.c
+	$(EX) --src $(ROOT)/Core/Hardware/SD/storageTypes.c \
+	  --macro STORAGE_SECTION_TOP --macro STORAGE_SECTION_PARAMS \
+	  --macro STORAGE_SECTION_MORPH --macro STORAGE_INSTRUMENT_KEY_MAX \
+	  --func storage_formatLiteral --func storage_formatAssignmentText \
+	  --func storage_formatAssignmentU16 --func storage_formatAssignmentU8 \
+	  --func storage_streq --func storage_trimLeft --func storage_trimRight \
+	  --func storage_splitKeyValue --func storage_parseU8 \
+	  --func storage_canonicalInstrumentKey --func storage_instrumentTypeFromText \
+	  --func storage_instrumentFilenameMatchesType --func storage_instrumentTypeToText \
+	  --func storage_instrumentTypeExtension --func storage_filenameChar \
+	  --func storage_displayFilenameChar \
+	  --func storage_makeSavedInstrumentDisplayFilename \
+	  --func storage_interpolateMorphEndpoint \
+	  --func storage_descriptorWritableInSection \
+	  --func storage_valueForInstrumentSaveSection \
+	  --func storage_formatInstrumentLineView --func storage_kitsetFinalize \
+	  --func storage_instrumentStateInit --func storage_instrumentParseLine \
+	  --func storage_instrumentFinalize \
+	  --func storage_instrumentCopyMainToMorphFallback --out $(GEN)/sf_st.c
+	$(EX) --src $(ROOT)/Core/Bank/Scene/Autosave.c \
+	  --func autosave_instrumentCellStored --func autosave_applyInstrumentPayload \
+	  --out $(GEN)/sf_as.c
+	$(EX) --src $(ROOT)/Core/Hardware/SD/filesystem.c \
+	  --func filesystem_instrumentTypeFromFilename \
+	  --func filesystem_cachedInstrumentCount \
+	  --func filesystem_instrumentCacheStemMatches \
+	  --func filesystem_instrumentNameCacheLoaded --out $(GEN)/sf_fs.c
+	$(HOSTCC) $(HOSTFLAGS) -fshort-enums modules/storage_family.c \
+	  -o build/storage_family
+	./build/storage_family
+	mkdir -p build/break_sf_hold build/break_sf_as build/break_sf_ext
+	sed 's/instrumentManager_storageDescriptorIndexByKey(state->expected_type,/instrumentManager_descriptorIndexByKey(state->expected_type,/' \
+	  $(GEN)/sf_st.c > build/break_sf_hold/sf_st.c
+	@grep -q 'instrumentManager_descriptorIndexByKey(state->expected_type,' \
+	  build/break_sf_hold/sf_st.c || \
+	  { echo "storage_family_break_hold: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_sf_hold $(HOSTFLAGS) -fshort-enums \
+	  modules/storage_family.c -o build/storage_family_break_hold
+	@if ./build/storage_family_break_hold >/dev/null 2>&1; then \
+	  echo "storage_family_break_hold: FAILED (held rows dropped on load not caught)"; exit 1; \
+	else echo "storage_family_break_hold: caught (SF-HOLD-LOAD fails as expected)"; fi
+	sed 's/descriptor_index >= instrumentManager_storageRowCount(type))/descriptor_index >= entry->descriptor_count)/' \
+	  $(GEN)/sf_as.c > build/break_sf_as/sf_as.c
+	@grep -q 'descriptor_index >= entry->descriptor_count)' \
+	  build/break_sf_as/sf_as.c || \
+	  { echo "storage_family_break_as: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_sf_as $(HOSTFLAGS) -fshort-enums \
+	  modules/storage_family.c -o build/storage_family_break_as
+	@if ./build/storage_family_break_as >/dev/null 2>&1; then \
+	  echo "storage_family_break_as: FAILED (held rows dropped by AutoSave not caught)"; exit 1; \
+	else echo "storage_family_break_as: caught (SF-HOLD-AS fails as expected)"; fi
+	sed 's/storage_instrumentTypeToText(instrumentManager_typeFileFamily(type))/storage_instrumentTypeToText(type)/' \
+	  $(GEN)/sf_st.c > build/break_sf_ext/sf_st.c
+	@grep -q 'return storage_instrumentTypeToText(type);' \
+	  build/break_sf_ext/sf_st.c || \
+	  { echo "storage_family_break_ext: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_sf_ext $(HOSTFLAGS) -fshort-enums \
+	  modules/storage_family.c -o build/storage_family_break_ext
+	@if ./build/storage_family_break_ext >/dev/null 2>&1; then \
+	  echo "storage_family_break_ext: FAILED (token filenames not caught)"; exit 1; \
+	else echo "storage_family_break_ext: caught (SF-NAME fails as expected)"; fi
 
 sampleoptimize:
 	python3 modules/sampleoptimize.py

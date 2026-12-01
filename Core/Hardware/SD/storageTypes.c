@@ -444,10 +444,23 @@ const char *storage_instrumentTypeExtension(storage_instrument_type_t type)
     /*
      * Convert runtime instrument type to the 8.3 file extension.
      *
-     * The extension is kept beside the type text because save and load must
-     * agree on the same storage-level type vocabulary.
+     * What: the token of the type's file family root (S107 P2:
+     * instrumentManager_typeFileFamily(); clx -> "col", alx -> "alk", every
+     * other type its own token). Every Instrument filename the firmware
+     * builds takes its extension from here: Kit member leaves
+     * (storage_makeSavedInstrumentFilename(),
+     * storage_makeSavedInstrumentDisplayFilename()), the root Instrument
+     * Save name (filesystem_makeCanonicalInstrumentName()) and the reserved
+     * temporary names (filesystem.c).
+     * Why: Basic and Advanced Colloid (Alkaline) write one file type. The
+     * registry's ".col" extension for clx is what the Kit check and the
+     * browser match (instrumentManager_filenameMatchesType()); building
+     * names from the slot token would write ".clx" files that nothing reads.
+     * Inputs: type. Output: the family token, or NULL for an unregistered
+     * type. The slot's own token (Kit type=, HCNAMES, AutoSave, Learn) stays
+     * storage_instrumentTypeToText().
      */
-    return storage_instrumentTypeToText(type);
+    return storage_instrumentTypeToText(instrumentManager_typeFileFamily(type));
 }
 
 static char storage_filenameChar(char c)
@@ -1060,8 +1073,24 @@ static instrument_param_value_t storage_valueForInstrumentSaveSection(
     normal = instrument->parameter_images.instrument_parameters[descriptor_index];
     morph =
         instrument->parameter_images.morph_instrument_parameters[descriptor_index];
-    if (view->mode != STORAGE_INSTRUMENT_SAVE_MORPH) {
-        return morph_section ? morph : normal;
+    /*
+     * S107 P2: a held row (descriptor_index at or past the type's own
+     * descriptor_count, i.e. a Basic slot's effect rows) is written as stored,
+     * Normal in [params] and Morph in [morph], on a Morph Save too.
+     * Why: the Basic slot never uses those rows, so the current Morph amount
+     * says nothing about them; projecting them would change an Advanced
+     * sound's effect on a Basic load and re-save (R-HOLD: saved as loaded).
+     * Inputs: view->type's registry row. Affiliates:
+     * storage_formatInstrumentLineView() (walks the storage rows).
+     */
+    {
+        const instrument_registry_entry_t *own =
+            instrumentManager_registryEntry(view->type);
+
+        if (view->mode != STORAGE_INSTRUMENT_SAVE_MORPH ||
+            !own || descriptor_index >= own->descriptor_count) {
+            return morph_section ? morph : normal;
+        }
     }
     if (descriptor &&
         (descriptor->flags & INSTRUMENT_PARAM_FLAG_MORPHABLE)) {
@@ -1081,7 +1110,24 @@ uint8_t storage_formatInstrumentLineView(
         view ? instrumentManager_registryEntry(view->type) : NULL;
     uint16_t descriptor_ordinal;
     uint8_t i;
-    const char *type_text = view ? storage_instrumentTypeToText(view->type) : NULL;
+    /*
+     * S107 P2: the file family's token and storage rows.
+     *
+     * What: the header line carries the family root's token ("type=col" for a
+     * clx slot too, D2), and both row walks below run to the type's storage
+     * row count (instrumentManager_storageRowCount(): 63 for col / clx, 35 for
+     * alk / alx, descriptor_count for every other type).
+     * Why: one file type for Basic and Advanced; a Basic slot writes back the
+     * effect rows it holds, exactly as loaded (R-HOLD). The rows exist in the
+     * shared descriptor array, so entry->descriptors[i] is valid to rows - 1.
+     * Affiliates: storage_instrumentParseLine() (accepts only a family-root
+     * header), storage_valueForInstrumentSaveSection() (held rows bypass the
+     * Morph-Save projection).
+     */
+    const char *type_text = view
+        ? storage_instrumentTypeToText(instrumentManager_typeFileFamily(view->type))
+        : NULL;
+    const uint8_t rows = view ? instrumentManager_storageRowCount(view->type) : 0u;
 
     /*
      * Emit one complete Instrument file line from a selected save view.
@@ -1121,7 +1167,7 @@ uint8_t storage_formatInstrumentLineView(
         return storage_formatLiteral(dst, capacity, "[params]\n");
 
     descriptor_ordinal = (uint16_t)(line_index - 5u);
-    for (i = 0u; i < entry->descriptor_count; i++) {
+    for (i = 0u; i < rows; i++) {   /* S107 P2: storage rows (held rows too) */
         const ParamDescriptor *descriptor = &entry->descriptors[i];
         if (!storage_descriptorWritableInSection(descriptor, 0u))
             continue;
@@ -1155,7 +1201,7 @@ uint8_t storage_formatInstrumentLineView(
     if (descriptor_ordinal == 0u)
         return storage_formatLiteral(dst, capacity, "[morph]\n");
     descriptor_ordinal--;
-    for (i = 0u; i < entry->descriptor_count; i++) {
+    for (i = 0u; i < rows; i++) {   /* S107 P2: storage rows (held rows too) */
         const ParamDescriptor *descriptor = &entry->descriptors[i];
         if (!storage_descriptorWritableInSection(descriptor, 1u))
             continue;
@@ -2332,7 +2378,22 @@ storage_status_t storage_instrumentParseLine(storage_instrument_state_t *state,
                 return STORAGE_STATUS_UNSUPPORTED_VERSION;
             state->seen_version = 1u;
         } else if (storage_streq(key, "type")) {
-            if (storage_instrumentTypeFromText(value) != state->expected_type)
+            /*
+             * S107 P2 (D2): the header names a file family root, and it must
+             * be the expected type's family: "type=col" loads into a col or a
+             * clx slot; "type=clx" (an S099 .clx header) and another family
+             * are refused (no backward compatibility).
+             * Inputs: the header token, state->expected_type (the slot type
+             * the caller is loading as). Output: BAD_TYPE on any mismatch.
+             * Affiliates: storage_formatInstrumentLineView() (writes the
+             * root token), instrumentManager_typeFileFamily().
+             */
+            const storage_instrument_type_t header =
+                storage_instrumentTypeFromText(value);
+
+            if (header >= INSTRUMENT_TYPE_UNKNOWN ||
+                instrumentManager_typeFileFamily(header) != header ||
+                header != instrumentManager_typeFileFamily(state->expected_type))
                 return STORAGE_STATUS_BAD_TYPE;
             state->seen_type = 1u;
         }
@@ -2343,9 +2404,15 @@ storage_status_t storage_instrumentParseLine(storage_instrument_state_t *state,
         uint8_t index;
         const char *canonical_key =
             storage_canonicalInstrumentKey(state->expected_type, key);
+        /*
+         * S107 P2: the storage-scope lookup, so a Basic Colloid / Alkaline
+         * stores the effect rows of an Advanced file into the staging slot
+         * (held rows, R-HOLD). Nothing is applied here; the later apply walks
+         * the type's own descriptor_count, so held rows never reach the voice.
+         */
         const ParamDescriptor *descriptor =
-            instrumentManager_descriptorIndexByKey(state->expected_type,
-                                                   canonical_key, &index);
+            instrumentManager_storageDescriptorIndexByKey(state->expected_type,
+                                                          canonical_key, &index);
         if (!descriptor)
             return STORAGE_STATUS_OK;
         if (!slot || slot->type != state->expected_type)
@@ -2447,7 +2514,13 @@ void storage_instrumentCopyMainToMorphFallback(storage_instrument_type_t type,
     (void)slot;
     if (!entry || !instrument)
         return;
-    for (i = 0u; i < entry->descriptor_count; i++) {
+    /*
+     * S107 P2: the storage rows, so a Basic slot's held morphable effect rows
+     * (fx_rate fx_depth fx_mix) get the file's Normal value as their Morph
+     * endpoint too, as an Advanced slot's would, when the file has no
+     * [morph] section.
+     */
+    for (i = 0u; i < instrumentManager_storageRowCount(type); i++) {
         const ParamDescriptor *descriptor = &entry->descriptors[i];
         if (descriptor->flags & INSTRUMENT_PARAM_FLAG_MORPHABLE) {
             instrument->parameter_images.morph_instrument_parameters[i] =

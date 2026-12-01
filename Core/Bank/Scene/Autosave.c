@@ -1148,6 +1148,42 @@ static uint8_t autosave_getEffectParameter(const scene_t *scene,
     return 1u;
 }
 
+/*
+ * Which Instrument cells the AutoSave record carries (S107 P2).
+ *
+ * What:       1 when a type stores the Normal (morph 0) or Morph (morph 1)
+ *             endpoint of descriptor_index: index below
+ *             instrumentManager_storageRowCount(type) (and the 64-cell
+ *             image), and for Morph only a morphable descriptor; else 0.
+ * Why:        one rule for the live getter, the record apply and the dirty
+ *             markers, so a Basic Colloid / Alkaline's held effect rows
+ *             (59..62 / 31..34) are written, restored and marked like every
+ *             other stored cell (R-HOLD; before S107 the bound was the type's
+ *             own descriptor_count). An Advanced type and every other type
+ *             keep their previous cell set.
+ * Inputs:     the slot's type, descriptor index, endpoint flag.
+ * Outputs:    1 stored / 0 not stored. Pure.
+ * Accessors:  autosave_getLivePayloadByte(), autosave_applyInstrumentPayload(),
+ *             autosave_instrumentMarkerBase() and the whole-instrument loops.
+ * Affiliates: the Instrument text writer's [params] / [morph] rule
+ *             (storage_formatInstrumentLineView()), host law SF-HOLD-AS.
+ */
+static uint8_t autosave_instrumentCellStored(instrument_type_t type,
+                                             uint8_t descriptor_index,
+                                             uint8_t morph)
+{
+    const instrument_registry_entry_t *entry =
+        instrumentManager_registryEntry(type);
+
+    if (!entry || descriptor_index >= INSTRUMENT_PARAM_COUNT ||
+        descriptor_index >= instrumentManager_storageRowCount(type))
+        return 0u;
+    if (morph && (entry->descriptors[descriptor_index].flags &
+                  INSTRUMENT_PARAM_FLAG_MORPHABLE) == 0u)
+        return 0u;
+    return 1u;
+}
+
 uint8_t autosave_getLivePayloadByte(uint16_t payload_offset, uint8_t *value)
 {
     uint16_t relative;
@@ -1404,8 +1440,9 @@ uint8_t autosave_getLivePayloadByte(uint16_t payload_offset, uint8_t *value)
                            AUTOSAVE_INSTRUMENT_PARAMETER_BYTES) {
             descriptor_index = (uint8_t)(
                 field_offset - AUTOSAVE_INSTRUMENT_NORMAL_OFFSET);
-            if (descriptor_index >= entry->descriptor_count ||
-                descriptor_index >= INSTRUMENT_PARAM_COUNT) {
+            /* S107 P2: the storage rows (held rows included). */
+            if (!autosave_instrumentCellStored(instrument->type,
+                                               descriptor_index, 0u)) {
                 return 0u;
             }
             *value = instrument->parameter_images
@@ -1427,10 +1464,9 @@ uint8_t autosave_getLivePayloadByte(uint16_t payload_offset, uint8_t *value)
                            AUTOSAVE_INSTRUMENT_PARAMETER_BYTES) {
             descriptor_index = (uint8_t)(
                 field_offset - AUTOSAVE_INSTRUMENT_MORPH_OFFSET);
-            if (descriptor_index >= entry->descriptor_count ||
-                descriptor_index >= INSTRUMENT_PARAM_COUNT ||
-                (entry->descriptors[descriptor_index].flags &
-                 INSTRUMENT_PARAM_FLAG_MORPHABLE) == 0u) {
+            /* S107 P2: the storage rows (held rows included). */
+            if (!autosave_instrumentCellStored(instrument->type,
+                                               descriptor_index, 1u)) {
                 return 0u;
             }
             *value = instrument->parameter_images
@@ -1796,15 +1832,20 @@ uint8_t autosave_applyInstrumentPayload(uint8_t scene_index,
         return 0u;
     instrument = &scene->kit.instruments[instrument_slot];
     instrument->type = type;
+    /*
+     * S107 P2: restore every cell the record carries
+     * (autosave_instrumentCellStored()), held rows included. This apply does
+     * not reset the slot first, so a narrower bound would leave a Basic
+     * slot's held rows as the boot-time file load set them, not as the
+     * record (the live state at the last mark) has them.
+     */
     for (descriptor_index = 0u;
-         descriptor_index < entry->descriptor_count &&
-         descriptor_index < INSTRUMENT_PARAM_COUNT;
+         autosave_instrumentCellStored(type, descriptor_index, 0u);
          descriptor_index++) {
         instrument->parameter_images.instrument_parameters[descriptor_index] =
             (instrument_param_value_t)instrument_record[
                 AUTOSAVE_INSTRUMENT_NORMAL_OFFSET + descriptor_index];
-        if ((entry->descriptors[descriptor_index].flags &
-             INSTRUMENT_PARAM_FLAG_MORPHABLE) != 0u) {
+        if (autosave_instrumentCellStored(type, descriptor_index, 1u)) {
             instrument->parameter_images
                 .morph_instrument_parameters[descriptor_index] =
                 (instrument_param_value_t)instrument_record[
@@ -2022,8 +2063,9 @@ static const instrument_registry_entry_t *autosave_instrumentMarkerBase(
     if (!instrument)
         return NULL;
     entry = instrumentManager_registryEntry(instrument->type);
-    if (!entry || descriptor_index >= entry->descriptor_count ||
-        descriptor_index >= INSTRUMENT_PARAM_COUNT)
+    /* S107 P2: the storage rows (held rows included). */
+    if (!entry ||
+        !autosave_instrumentCellStored(instrument->type, descriptor_index, 0u))
         return NULL;
     *instrument_base = (uint16_t)(
         scene_base + AUTOSAVE_KIT_OFFSET +
@@ -2201,8 +2243,8 @@ void autosave_markInstrumentNormalDirty(uint8_t scene_index, uint8_t slot)
     entry = instrumentManager_registryEntry(instrument->type);
     if (!entry)
         return;
-    for (descriptor_index = 0u;
-         descriptor_index < entry->descriptor_count;
+    for (descriptor_index = 0u;   /* S107 P2: the storage rows */
+         descriptor_index < instrumentManager_storageRowCount(instrument->type);
          descriptor_index++) {
         autosave_markInstrumentNormalParameterDirty(
             scene_index, slot, descriptor_index);
@@ -2232,8 +2274,8 @@ void autosave_markInstrumentMorphDirty(uint8_t scene_index, uint8_t slot)
     entry = instrumentManager_registryEntry(instrument->type);
     if (!entry)
         return;
-    for (descriptor_index = 0u;
-         descriptor_index < entry->descriptor_count;
+    for (descriptor_index = 0u;   /* S107 P2: the storage rows */
+         descriptor_index < instrumentManager_storageRowCount(instrument->type);
          descriptor_index++) {
         autosave_markInstrumentMorphParameterDirty(
             scene_index, slot, descriptor_index);
@@ -2272,8 +2314,14 @@ void autosave_markWholeInstrumentDirty(uint8_t scene_index, uint8_t slot)
         trace_flags |= AUTOSAVE_TRACE_INSTRUMENT_MARK_FLAG_BASE_VALID;
         expected_count = (uint8_t)(AUTOSAVE_INSTRUMENT_TYPE_BYTES +
                                    AUTOSAVE_SOURCE_BYTES);
+        /*
+         * S107 P2: both loops run to the storage rows, so a whole-instrument
+         * replacement (an Instrument Load) marks a Basic slot's held effect
+         * cells with the rest; the trace's expected and published counts
+         * stay equal.
+         */
         for (descriptor_index = 0u;
-             descriptor_index < entry->descriptor_count;
+             descriptor_index < instrumentManager_storageRowCount(entry->type);
              descriptor_index++) {
             expected_count++;
             if ((entry->descriptors[descriptor_index].flags &
@@ -2293,8 +2341,8 @@ void autosave_markWholeInstrumentDirty(uint8_t scene_index, uint8_t slot)
                 autosave_markPayloadOffsetDirty((uint16_t)(instrument_base +
                     AUTOSAVE_INSTRUMENT_SOURCE_OFFSET + type_byte)));
         }
-        for (descriptor_index = 0u;
-             descriptor_index < entry->descriptor_count;
+        for (descriptor_index = 0u;   /* S107 P2: the storage rows */
+             descriptor_index < instrumentManager_storageRowCount(entry->type);
              descriptor_index++) {
             published_count = (uint8_t)(published_count +
                 autosave_markPayloadOffsetDirty((uint16_t)(instrument_base +

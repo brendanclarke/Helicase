@@ -14,6 +14,10 @@ What:       reads the descriptor rows of Core/DSP/Instruments/Alkaline/
             drive 0, Saw, slide off, vol 100, pan 63; LFO and velocity off:
             the LFO voices `self` (the writer's own-slot token), the target
             selectors 255 (INSTRUMENT_TARGET_TOKEN_OFF).
+            S107 P2: one file for both Alkaline types (one file family):
+            init.alk carries every row, the @advanced-rows effect rows too
+            (INIT_ADV: fx_type 1, fx_rate 40, fx_depth 0, fx_mix 64), under
+            the header type=alk. init.alx and the AlkAdv folder are gone.
 Why:        S093 P4 F1 (user): Instrument Load only lists files and a slot's
             type only changes by loading one, so the card image carries a
             first Alkaline. Every key is written: a missing key loads 0
@@ -37,7 +41,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 TABLE = os.path.join(ROOT, "Core", "DSP", "Instruments", "Alkaline", "AlkalineParameters.c")
 OUT = os.path.join(ROOT, "SD_CARD", "Instrument", "Alkaline", "init.alk")
-OUT_ADV = os.path.join(ROOT, "SD_CARD", "Instrument", "AlkAdv", "init.alx")
 # one descriptor row: macro name, then the quoted file key
 ROW = re.compile(r'^\s*(ROW[A-Z_]*)\("([^"]+)"')
 # rows whose macro sets INSTRUMENT_PARAM_FLAG_MORPHABLE (FLAGS_IMAGE).
@@ -68,7 +71,8 @@ INIT = {
 
 # S099 P1 (P-E): the alx rows (after the @advanced-rows marker); S099 P2: fx
 # chr, dpt 0 (I), rte 40 (for dpt 3..127), mix 64 (dry and wet at -3 dB); the
-# cbw cdv cwd rows are gone (tone fixed, drive and width derived)
+# cbw cdv cwd rows are gone (tone fixed, drive and width derived).
+# S107 P2: written into the one init.alk (both Alkaline types; D3).
 INIT_ADV = {
     "fx_type": "1", "fx_rate": "40", "fx_depth": "0",
     "fx_mix": "64",
@@ -106,7 +110,9 @@ def main():
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
     basic, adv = rows()
-    jobs = [(OUT, "alk", basic, INIT), (OUT_ADV, "alx", basic + adv, {**INIT, **INIT_ADV})]
+    # S107 P2: one file family, one file: every row (the effect rows held by
+    # a Basic slot), the family root's header token "alk".
+    jobs = [(OUT, "alk", basic + adv, {**INIT, **INIT_ADV})]
     for path, typ, r, init in jobs:
         keys = [k for _, k in r]
         missing = [k for k in keys if k not in init]

@@ -2386,6 +2386,12 @@ static uint8_t preset_copyInstrumentNormalToMorphIfSameType(
     entry = instrumentManager_registryEntry(destination->type);
     if (!entry)
         return 0u;
+    /*
+     * S107 P2: the type's own rows only, not instrumentManager_storageRowCount().
+     * A Basic Colloid / Alkaline's held effect rows are kept as loaded and
+     * never changed by a user action (R-HOLD); a Morph-endpoint import is one,
+     * so it leaves them as the slot's own file set them.
+     */
     for (index = 0u; index < entry->descriptor_count; index++) {
         const ParamDescriptor *descriptor = &entry->descriptors[index];
         if (!(descriptor->flags & INSTRUMENT_PARAM_FLAG_MORPHABLE))
@@ -2982,11 +2988,15 @@ uint8_t preset_restoreInstrumentSnapshot(uint8_t destination_scene,
     /*
      * Rebuild the slot exactly as the file loader staged it: reset to the
      * type's defaults, then lay in only the cells the file carried (see
-     * preset_snapshotCellRestored()). The loop bound is the type's own
-     * descriptor count, the same domain the loader and serializer walk.
+     * preset_snapshotCellRestored()). The loop bound is the type's storage
+     * row count, the same domain the loader and serializer walk.
+     * S107 P2: the storage rows (instrumentManager_storageRowCount()), so an
+     * Instrument-Load undo returns a Basic Colloid / Alkaline's held effect
+     * rows with the rest; the snapshot already holds all 64 cells.
      */
     instrumentManager_resetSlot(&staged, type);
-    for (i = 0u; i < entry->descriptor_count && i < INSTRUMENT_PARAM_COUNT; i++) {
+    for (i = 0u; i < instrumentManager_storageRowCount(type) &&
+                 i < INSTRUMENT_PARAM_COUNT; i++) {
         const ParamDescriptor *descriptor = &entry->descriptors[i];
 
         if (preset_snapshotCellRestored(descriptor, 0u))
@@ -3055,7 +3065,10 @@ uint8_t preset_restoreInstrumentMorphSnapshot(uint8_t destination_scene,
      * complete no-change, as the staged Morph-to-Morph commit was).
      */
     if (destination->type == type) {
-        for (i = 0u; i < entry->descriptor_count && i < INSTRUMENT_PARAM_COUNT; i++) {
+        /* S107 P2: the storage rows, held morphable effect rows included
+         * (as preset_restoreInstrumentSnapshot()). */
+        for (i = 0u; i < instrumentManager_storageRowCount(type) &&
+                     i < INSTRUMENT_PARAM_COUNT; i++) {
             if (!preset_snapshotCellRestored(&entry->descriptors[i], 1u))
                 continue;
             destination->parameter_images.morph_instrument_parameters[i] =
@@ -5363,6 +5376,8 @@ uint8_t preset_resetSlotMorphToNormal(uint8_t scene_index, uint8_t slot)
     if (!entry || !entry->descriptors)
         return 0u;
     images = &dst->parameter_images;
+    /* S107 P2: own rows only; a Basic slot's held effect rows are never
+     * changed by a user action (R-HOLD). */
     for (i = 0u; i < entry->descriptor_count; i++) {
         if (!(entry->descriptors[i].flags & INSTRUMENT_PARAM_FLAG_MORPHABLE))
             continue;
@@ -5421,6 +5436,8 @@ uint8_t preset_copySlotNormalToMorph(uint8_t src_scene, uint8_t src_slot,
     if (!entry || !entry->descriptors)
         return 0u;
     dst_images = &dst->parameter_images;
+    /* S107 P2: own rows only; a Basic slot's held effect rows are never
+     * changed by a user action (R-HOLD). */
     for (i = 0u; i < entry->descriptor_count; i++) {
         if (!(entry->descriptors[i].flags & INSTRUMENT_PARAM_FLAG_MORPHABLE))
             continue;

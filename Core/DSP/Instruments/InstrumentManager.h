@@ -561,6 +561,20 @@ const ParamDescriptor *instrumentManager_descriptorByKey(instrument_type_t type,
                                                           const char *file_key);
 const ParamDescriptor *instrumentManager_descriptorIndexByKey(
     instrument_type_t type, const char *file_key, uint8_t *index_out);
+/*
+ * Storage-scope key lookup (S107 P2).
+ *
+ * What:       as instrumentManager_descriptorIndexByKey(), but over the
+ *             type's storage rows (instrumentManager_storageRowCount()), so
+ *             a Basic Colloid / Alkaline finds the effect rows it holds.
+ * Why:        only the Instrument file parser may reach a held row; every
+ *             use path keeps the descriptor_count-bounded lookup (R-HOLD).
+ * Inputs:     type, file key, optional index output (0xff on failure).
+ * Outputs:    the shared-table descriptor or NULL.
+ * Accessors:  storageTypes.c storage_instrumentParseLine().
+ */
+const ParamDescriptor *instrumentManager_storageDescriptorIndexByKey(
+    instrument_type_t type, const char *file_key, uint8_t *index_out);
 const ParamDescriptor *instrumentManager_menuDescriptor(instrument_type_t type,
                                                          uint8_t page,
                                                          uint8_t position);
@@ -1234,6 +1248,39 @@ instrument_type_t instrumentManager_runtimeType(uint8_t slot);
  */
 instrument_type_t instrumentManager_typeEngine(instrument_type_t type);
 instrument_type_t instrumentManager_runtimeEngine(uint8_t slot);
+/*
+ * The file family of a type (S107 P2).
+ *
+ * What:       the type whose folder, extension and file-header token a
+ *             type's Instrument files use (its family root):
+ *             INSTRUMENT_TYPE_CLX -> COL, ALX -> ALK; every other type is
+ *             its own family; UNKNOWN and out-of-range values give UNKNOWN.
+ * Why:        Basic and Advanced Colloid (Alkaline) share one file type:
+ *             /Instrument/Colloid, .col, header "type=col". The slot's own
+ *             type (token "clx") still decides class, cap and engine.
+ * Accessors:  storageTypes.c (filename extension, header writer and check),
+ *             filesystem.c (per-folder name cache, registry-wide loops),
+ *             instrumentManager_storageRowCount(), the reset seed.
+ * Affiliates: instrumentManager_typeEngine() (the engine, a different
+ *             promise).
+ */
+instrument_type_t instrumentManager_typeFileFamily(instrument_type_t type);
+/*
+ * The rows a type's storage carries (S107 P2).
+ *
+ * What:       the largest descriptor_count in the type's file family: 63 for
+ *             col / clx, 35 for alk / alx, every other type's own count, 0
+ *             for UNKNOWN. Rows from descriptor_count up to this value are a
+ *             Basic member's held rows: loaded, kept and saved as loaded,
+ *             never shown, edited or applied (R-HOLD).
+ * Why:        two bounds per type: descriptor_count bounds what a user or the
+ *             DSP touches; this bounds what storage carries (the file parser
+ *             and writer, AutoSave, the Instrument-Load undo snapshot, the
+ *             load-time Morph fallback).
+ * Accessors:  storageTypes.c, Autosave.c, presetManager.c snapshot restores,
+ *             instrumentManager_storageDescriptorIndexByKey().
+ */
+uint8_t instrumentManager_storageRowCount(instrument_type_t type);
 /*
  * Visit the two modulation destinations owned by every live runtime LFO.
  *

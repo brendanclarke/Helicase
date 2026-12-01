@@ -2,7 +2,8 @@
 
 **Date:** 2026-12-01. **Branch:** `dev-ph8-generators`. **Base:** HEAD `137c4d0e` (S107 P1
 committed), clean tree. **Plan:** `S107_P2_COLLOID_ALKALINE_COMBI_FILE.md`; "plan §n" and
-"plan Dn" below refer to it. **Status:** schedule only. Not yet implemented. **Gate:** the
+"plan Dn" below refer to it. **Status:** implemented in this tree on 2026-12-01;
+per-step notes and this tree's figures are in §14. **Gate:** the
 host laws (§7), then the device (plan §9).
 
 **Decisions in force:** D1–D7 as in the plan. **Q6 accepted (user, 2026-12-01):** every
@@ -2669,3 +2670,188 @@ As plan §10, plus:
 - `STORAGE_SRAM_MANIFEST.md` / AutoSave notes: the record carries a Basic Colloid /
   Alkaline's effect cells (the stored-cell rule, AS-1).
 - Plan Q6 / Q7: accepted (user, 2026-12-01); the plan file still shows them as open.
+
+---
+
+## 14. Implementation log (this session)
+
+Working notes, appended as each step lands. Figures are this tree's own.
+
+### Step 1 — §3 InstrumentManager + Colloid / Alkaline parameters (C1, C2, C4, C5)
+
+Applied by anchor: IM-1, IM-2, IM-3, IM-4, IM-5, IMH-1, IMH-2, COLH-1, COLC-1,
+COLC-2, ALKH-1, ALKC-1, ALKC-2. Every anchor matched exactly once.
+
+- `InstrumentManager.c`: `clx`/`alx` rows now `.col`/`Colloid` and `.alk`/`Alkaline`;
+  `instrument_file_family_of[]` + two `_Static_assert`s;
+  `instrumentManager_typeFileFamily()`, `instrumentManager_storageRowCount()`;
+  `instrumentManager_storageDescriptorIndexByKey()`;
+  `instrumentManager_seedFamilyRows()` called at the end of
+  `instrumentManager_resetSlot()`.
+- `InstrumentManager.h`: the three new declarations with their comment blocks.
+- `ColloidParameters.c/.h`, `AlkalineParameters.c/.h`: `*_FX_ROW_COUNT`,
+  `*_fx_seed[]`, the seed `_Static_assert`s, and the `@advanced-rows` comments.
+
+Gate: `make all` — built with no error and no new warning. Flash `733,396 B`
+(baseline `137c4d0e` `733,356 B`, so +40 B so far), ITCM `15,424 B` unchanged,
+.bss `428,032 B`, headroom `20,268 B`.
+
+### Step 2 — §4 storageTypes, AutoSave, presetManager (C3, C4, C6, C7, C8)
+
+Applied by anchor: ST-1..ST-8, AS-1..AS-9, PM-1..PM-5. Every anchor matched
+exactly once.
+
+- `storageTypes.c`: the extension is the family token; the writer header is the
+  family token and both walks run to `storageRowCount()`; a held row is written
+  as stored on a Morph Save; the header check accepts only the expected family's
+  root; the parser uses the storage-scope lookup; the Morph fallback covers the
+  storage rows.
+- `Autosave.c`: `autosave_instrumentCellStored()` (one rule for getter Normal /
+  Morph, apply, marker base); the two whole-instrument loops run to the storage
+  rows.
+- `presetManager.c`: both snapshot restores run to the storage rows; three
+  comment-only edits (PM-3..PM-5) explain why the user copies stay at
+  `descriptor_count`.
+
+Gate: `make all` — no error, no new warning. Flash `733,868 B` (+472 B vs the
+baseline so far), ITCM `15,424 B` unchanged, headroom `19,796 B`.
+
+### Step 3 — §5 filesystem.c (C9, C10)
+
+Applied by anchor: FS-1..FS-11. Every anchor matched exactly once.
+
+- `fs_list_cache_type` documented as a file family (FS-1); the count, stem and
+  loaded compares map the asked type (FS-2, FS-4, FS-11); the classifier
+  returns the family root (FS-3); the post-save index refresh and
+  `filesystem_requestLoadInstrumentIndex()` store the root (FS-7, FS-10); the
+  boot-index, Instrument-scan and repair loops skip non-root rows (FS-5, FS-6,
+  FS-8, FS-9).
+
+Gate: `make all && make img` — no error, no new warning (the DEV build's
+`-Wunused-function` set is the baseline's). Flash `734,204 B` — exactly the
+plan's scratch figure — ITCM `15,424 B` unchanged, headroom `19,460 B`;
+`build/LXRV2_lxr02.img` written (`734,204 b`).
+
+### Step 4 — §6 Makefile and §7 the new host law file (C12, C13)
+
+Applied: MK-1..MK-3 (`storage_family` in `.PHONY`, in `all`, and its target after
+`host_metadata`); added `tools/dsp_test/modules/storage_family.c` exactly as §7.
+
+Gate: `make -C tools/dsp_test storage_family` —
+`storage_family: SF-FAM .. SF-CACHE pass`, no compiler warning; the three break
+builds caught their target laws:
+`storage_family_break_hold: caught (SF-HOLD-LOAD fails as expected)`,
+`storage_family_break_as: caught (SF-HOLD-AS fails as expected)`,
+`storage_family_break_ext: caught (SF-NAME fails as expected)`.
+
+### Step 5 — §6 generators and §8 card images (C11)
+
+Applied: GC-1..GC-4, GA-1..GA-4. Regenerated `init.col` / `init.alk`; removed
+`SD_CARD/Instrument/ColAdv/`, `AlkAdv/` and the `SD_CARD_WT/` copies (the tree's
+`.git` is read-only to the sandbox, so the files were deleted from the working
+tree rather than through `git rm`; git shows them as deletions and they stay
+recoverable from `HEAD`); copied the new `init.col` / `init.alk` into
+`SD_CARD_WT/Instrument/Colloid/` and `Alkaline/`.
+
+- `init.col`: 63 `[params]` rows under `type=col`, ending
+  `fx_type=1 fx_rate=40 fx_depth=0 fx_mix=64`; byte-identical to the removed
+  `init.clx` apart from the header, as the plan predicted.
+- `init.alk`: 35 rows under `type=alk`; identical to the removed `init.alx`
+  apart from the header.
+
+Gate: `make -C tools/dsp_test special_tags` — `special tags OK (489 rows, 0
+mismatches)`, `init.alk matches the table (35 rows)`, `init.col matches the
+table (63 rows)`, Tetrakt and Katran unchanged.
+
+### Step 6 — whole suite, release build, measurements
+
+- `make -k -C tools/dsp_test all`: the only failures are the two known ones —
+  `voice_control` (14 FAIL lines) and `alkaline` `AL-OD0` (golden file missing).
+  `storage_family` passes inside `all`, breaks caught.
+- Release build (`DEV_MODE_LOGGING 0`, restored to `1` after): flash
+  `716,592 B`, headroom `37,072 B`, ITCM `15,424 B` — exactly the plan's
+  scratch figures. Rebuilt DEV afterwards: `734,204 B`, headroom `19,460 B`,
+  ITCM `15,424 B`, DTCM statics `4,396 B`, FXBUF `126,656 B`.
+- `elf_s099_check`: `16 baseline loops, 16 exact, 0 renamed, 0 missing`.
+  `colloid_cpu_check`: `plain10-par 373.5`, `clx-pwm6-par 447.7`, etc. —
+  unchanged. `katran_cpu_check`: `379.9` — unchanged. No DSP source touched.
+
+### Final state of this tree
+
+- All edits C1–C13 are in. Source changes: `InstrumentManager.c/.h`,
+  `ColloidParameters.c/.h`, `AlkalineParameters.c/.h`, `storageTypes.c`,
+  `Autosave.c`, `presetManager.c`, `filesystem.c`, the two generators,
+  `tools/dsp_test/Makefile` and the new `storage_family.c`. No `.h` change is
+  without its comment block; every `.c` change carries one adjacent.
+- DEV flash `734,204 B` (+848 B against `137c4d0e`, matching the schedule's
+  scratch delta); release `716,592 B`. `.bss` unchanged by design (0 B RAM).
+- `build/LXRV2_lxr02.img` regenerated (`734,204 b`). Running the host suite
+  also refreshed the tracked extraction copies under `tools/dsp_test/build/`
+  (`break_replaced/...presetManager.c`, `...filesystem.c`); the new `sf_*`
+  extraction outputs and test binaries are untracked, as other targets'
+  outputs are before a commit. This session did not stage or commit anything.
+- `config.h` was returned to `DEV_MODE_LOGGING 1` after the release build.
+- Not done here (device, plan §7 and §9): the card preparation on the physical
+  card and the ColAdv ↔ Colloid / AlkAdv ↔ Alkaline checks, AutoSave across a
+  power cycle, the Instrument-Load undo, Morph Save, both browsers over one
+  folder, and a Kit with an Advanced slot.
+
+---
+
+## 15. Independent check of the implementation (2026-12-01)
+
+Done by a second session on the toolchain machine, against the working tree on
+`33baf61b` with the S107 P2 edits uncommitted. The tree was copied to the scratchpad,
+so no build or test output was written into the repository.
+
+**Code against the schedule.** Every changed file was diffed against the scratch tree
+that §11's figures came from, which was built from this schedule's own edit list:
+- **Identical:**
+  - `InstrumentManager.c/.h`, `ColloidParameters.c/.h`, `AlkalineParameters.c/.h`;
+  - `storageTypes.c`, `Autosave.c`, `presetManager.c`;
+  - both generators, `tools/dsp_test/Makefile` and `storage_family.c`;
+  - the four regenerated card files (`SD_CARD/` and `SD_CARD_WT/` `init.col` /
+    `init.alk`).
+- **`filesystem.c`:** one placement difference, no code difference. FS-3's comment
+  block sits inside the `if`, directly above the changed
+  `return instrumentManager_typeFileFamily(entry->type);`, instead of above the `if`.
+  That reads better next to the line it explains; the code is the same.
+- **Card folders:** `ColAdv/` and `AlkAdv/` are gone from both images, including the
+  two `SD_CARD_WT` `.hcindex` files the scratch run removed with them.
+  `SD_CARD_WT/Instrument/Colloid/` keeps `PsiDoom.col` and its `.hcindex`.
+- **`config.h`:** unchanged against `HEAD` (`DEV_MODE_LOGGING 1`).
+
+**Builds (independent rebuild of the copy).**
+
+| Build | Flash (B) | Headroom | ITCM | Warnings |
+|---|---|---|---|---|
+| DEV | 734,204 (+848 vs `137c4d0e`) | 19,460 | 15,424 | the baseline's set; none new |
+| Release (`DEV_MODE_LOGGING 0`) | 716,592 (+820) | 37,072 | 15,424 | none new |
+
+- `.bss` is 428,028 B: no new variable, as designed.
+- `make img` on the copy gives a `LXRV2_lxr02.img` byte-identical to
+  `build/LXRV2_lxr02.img` in the working tree. The image to be flashed matches this
+  source.
+- **Size correction to §14:** the image is 734,220 B (the 734,204 B payload plus the
+  16-byte header). §14's Step 3 gives the payload figure as the image size.
+
+**Host checks (independent run).**
+- `make -C tools/dsp_test special_tags`: passes.
+- `make -k -C tools/dsp_test all`: only the two known failures, `voice_control` (14) and
+  `alkaline` AL-OD0.
+- `storage_family`: `SF-FAM .. SF-CACHE pass`, and the three break builds are caught
+  (`_hold`, `_as`, `_ext`).
+- `host_metadata`: passes.
+
+**To note before the commit:**
+- `tools/dsp_test/build/break_replaced/Core/Hardware/SD/filesystem.c` and `.../Preset/presetManager.c`
+  are tracked and were regenerated by the host suite. They are copies, not source edits.
+- The new `tools/dsp_test/build/` outputs (`gen/sf_*`, `break_sf_*/`, the
+  `storage_family*` binaries) are untracked; `make` regenerates them.
+- Committing either is your choice; under the S093 rule nothing in `build/` is needed.
+
+**Assessment.** The implementation is the schedule as verified, with no defect found.
+Still open: card preparation (plan §7, step 5 per Q7) and the device checks (plan §9,
+with §12 of this file). Two of those checks are covered on the device only (A5):
+- the Instrument-Load undo carrying a Basic slot's held effect rows;
+- the user copies leaving them unchanged.

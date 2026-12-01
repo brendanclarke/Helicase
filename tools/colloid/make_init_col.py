@@ -24,6 +24,13 @@ What:       reads the descriptor rows of Core/DSP/Instruments/Colloid/
             (INSTRUMENT_TARGET_TOKEN_OFF). S095 P3: the rows in page order.
             S096 P3: pitch envelope 0/40/0/40 with pam 63 (none); noise 0,
             tone 63, width 127, pan 63.
+            S107 P2: one file for both Colloid types (one file family):
+            init.col carries every row of the table, the @advanced-rows
+            effect rows too (INIT_ADV: fx_type 1, the Juno I chorus on,
+            fx_rate 40, fx_depth 0, fx_mix 64), under the header type=col.
+            A Basic slot holds those rows unused; a ColAdv slot loading
+            init.col plays the effect. init.clx and the ColAdv folder are
+            gone.
 Why:        Instrument Load only lists files, and a slot's type only changes
             by loading one (S093 P4 F1), so the card image carries a first
             Colloid. Every key is written: a missing key loads 0
@@ -48,7 +55,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 TABLE = os.path.join(ROOT, "Core", "DSP", "Instruments", "Colloid", "ColloidParameters.c")
 OUT = os.path.join(ROOT, "SD_CARD", "Instrument", "Colloid", "init.col")
-OUT_ADV = os.path.join(ROOT, "SD_CARD", "Instrument", "ColAdv", "init.clx")
 # one descriptor row: macro name, then the quoted file key
 ROW = re.compile(r'^\s*(ROW[A-Z_]*)\("([^"]+)"')
 # rows whose macro sets INSTRUMENT_PARAM_FLAG_MORPHABLE (FLAGS_IMAGE)
@@ -84,7 +90,8 @@ INIT = {
 # S099 P1: the clx type's rows (after the @advanced-rows marker); S099 P2:
 # the effect's rows: fx chr, dpt 0 (I, the Juno-60's mode I, the S099 P1
 # init's sound), rte 40 (for dpt 3..127), mix 64 (dry and wet at -3 dB each);
-# no csr (S099 P2: the source follows the route); by ear in the D-G6 listening
+# no csr (S099 P2: the source follows the route); by ear in the D-G6 listening.
+# S107 P2: written into the one init.col (both Colloid types; D3).
 INIT_ADV = {
     "fx_type": "1", "fx_rate": "40", "fx_depth": "0",
     "fx_mix": "64",
@@ -121,7 +128,9 @@ def main():
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
     basic, adv = rows()
-    jobs = [(OUT, "col", basic, INIT), (OUT_ADV, "clx", basic + adv, {**INIT, **INIT_ADV})]
+    # S107 P2: one file family, one file: every row (the effect rows held by
+    # a Basic slot), the family root's header token "col".
+    jobs = [(OUT, "col", basic + adv, {**INIT, **INIT_ADV})]
     for path, typ, r, init in jobs:
         keys = [k for _, k in r]
         missing = [k for k in keys if k not in init]

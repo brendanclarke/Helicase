@@ -311,8 +311,10 @@ const ParamDescriptor alkaline_param_descriptors[] = {
     ROW("alk_tone", CAT_VOICE, LONG_TONE, SHORT_TON, DTYPE_0B127, MOD_0_127, tone, TYPE_UINT8),
     /*
      * @advanced-rows: the rows below are the alx type's only (S099 P1 P-E;
-     * chorus draft §5.2, §7.2, Q-12). tools/alkaline/make_init_alk.py writes
-     * init.alk up to this marker and init.alx with every row.
+     * chorus draft §5.2, §7.2, Q-12). S107 P2: a Basic Alkaline still stores
+     * them (held rows; instrumentManager_storageRowCount()), and
+     * tools/alkaline/make_init_alk.py writes the one init.alk with every
+     * row. Their reset seed is alkaline_fx_seed[] (below the table).
      * fx dpt rte mix (S099 P2: the effect's rows, keys fx_*; were cho cdp
      *   crt cmx): as the Colloid's (the Alkaline is mono, the mid form
      *   always). S099 P2 (user, 2026-11-19): the cbw, cdv and cwd rows are
@@ -336,6 +338,24 @@ const uint8_t alkaline_param_descriptor_count =
 _Static_assert(sizeof(alkaline_param_descriptors) / sizeof(alkaline_param_descriptors[0]) ==
                    ALK_PARAM_ADV_COUNT,
                "alkaline_param_descriptors must have one row per index (31 alk + 7 alx)");
+
+/*
+ * The effect rows' reset seed (S107 P2, D4 / Q6). Contract:
+ * AlkalineParameters.h.
+ *
+ * What: fx_type ADV_FX_OFF, fx_rate 40, fx_depth 0, fx_mix 64, indexed from
+ * fx_type: init.alk's values apart from fx_type (1 there).
+ * Accessors: InstrumentManager.c instrumentManager_seedFamilyRows().
+ */
+const instrument_param_value_t alkaline_fx_seed[ALKALINE_FX_ROW_COUNT] = {
+    [ALK_PARAM_FX_TYPE - ALK_PARAM_FX_TYPE] = ADV_FX_OFF,
+    [ALK_PARAM_FX_RATE - ALK_PARAM_FX_TYPE] = 40u,
+    [ALK_PARAM_FX_DEPTH - ALK_PARAM_FX_TYPE] = 0u,
+    [ALK_PARAM_FX_MIX - ALK_PARAM_FX_TYPE] = 64u,
+};
+_Static_assert(ALK_PARAM_FX_TYPE == ALKALINE_PARAM_DESCRIPTOR_COUNT &&
+               ALK_PARAM_ADV_COUNT - ALK_PARAM_FX_TYPE == ALKALINE_FX_ROW_COUNT,
+               "alkaline_fx_seed must cover exactly the rows after the Alkaline's own");
 
 /* An empty 16-cell page (page 3 only after S093 P6: FM; Snare ships an
  * all-empty page 3 the same way). */

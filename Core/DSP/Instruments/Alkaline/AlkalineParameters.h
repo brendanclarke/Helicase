@@ -41,6 +41,19 @@ extern const char alkaline_instrument_display_label[];
 extern const uint8_t alkaline_instrument_type_flags;
 extern const instrument_menu_page_t alkaline_adv_menu_pages[];
 extern const char alkaline_adv_instrument_display_label[];
+/*
+ * The effect rows' reset seed (S107 P2, D4 / Q6).
+ *
+ * What:       ALKALINE_FX_ROW_COUNT values for the rows after the Alkaline's
+ *             own (31..34: fx_type fx_rate fx_depth fx_mix): 0 (off), 40, 0,
+ *             64.
+ * Why:        as colloid_fx_seed[]: both Alkaline types' resets seed them.
+ * Accessors:  InstrumentManager.c instrumentManager_seedFamilyRows().
+ * Affiliates: the @advanced-rows rows and alkaline_param_index_t
+ *             (AlkalineParameters.c, asserted there).
+ */
+#define ALKALINE_FX_ROW_COUNT 4u
+extern const instrument_param_value_t alkaline_fx_seed[ALKALINE_FX_ROW_COUNT];
 
 /*
  * Whether an Advanced Alkaline cell has no effect now (S099 P1 P-E).

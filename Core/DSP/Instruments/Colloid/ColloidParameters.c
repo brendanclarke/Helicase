@@ -393,8 +393,11 @@ const ParamDescriptor colloid_param_descriptors[] = {
     ROW("col_noise_pan", CAT_NOISE, LONG_PAN_WORD, SHORT_NPN, DTYPE_PM63, MOD_PM63, nPan, TYPE_UINT8),
     /*
      * @advanced-rows: the rows below are the clx type's only (S099 P1;
-     * DRAFT_ADVANCED_BBD_CHORUS.md §7.2). tools/colloid/make_init_col.py
-     * writes init.col up to this marker and init.clx with every row.
+     * DRAFT_ADVANCED_BBD_CHORUS.md §7.2). S107 P2: a Basic Colloid still
+     * stores them (held rows: loaded, kept, saved as loaded, never shown,
+     * edited or applied; instrumentManager_storageRowCount()), and
+     * tools/colloid/make_init_col.py writes the one init.col with every row.
+     * Their reset seed is colloid_fx_seed[] (below the table).
      *
      * S099 P2 (user, 2026-11-19): the effect's four rows, "Effect" (keys
      * fx_*; were chorus_type / _rate / _depth / _mix, cho crt cdp cmx):
@@ -428,6 +431,26 @@ const uint8_t colloid_param_descriptor_count =
 _Static_assert(sizeof(colloid_param_descriptors) / sizeof(colloid_param_descriptors[0]) ==
                    COL_PARAM_ADV_COUNT,
                "colloid_param_descriptors must have one row per index (59 col + 5 clx)");
+
+/*
+ * The effect rows' reset seed (S107 P2, D4 / Q6). Contract:
+ * ColloidParameters.h.
+ *
+ * What: fx_type ADV_FX_OFF, fx_rate 40, fx_depth 0 (Juno mode I when
+ * switched on), fx_mix 64 (dry and wet at -3 dB), indexed from fx_type.
+ * Why: the values init.col carries apart from fx_type (which init.col sets
+ * to 1, the effect on), so a reset slot's effect is off but sane.
+ * Accessors: InstrumentManager.c instrumentManager_seedFamilyRows().
+ */
+const instrument_param_value_t colloid_fx_seed[COLLOID_FX_ROW_COUNT] = {
+    [COL_PARAM_FX_TYPE - COL_PARAM_FX_TYPE] = ADV_FX_OFF,
+    [COL_PARAM_FX_RATE - COL_PARAM_FX_TYPE] = 40u,
+    [COL_PARAM_FX_DEPTH - COL_PARAM_FX_TYPE] = 0u,
+    [COL_PARAM_FX_MIX - COL_PARAM_FX_TYPE] = 64u,
+};
+_Static_assert(COL_PARAM_FX_TYPE == COLLOID_PARAM_DESCRIPTOR_COUNT &&
+               COL_PARAM_ADV_COUNT - COL_PARAM_FX_TYPE == COLLOID_FX_ROW_COUNT,
+               "colloid_fx_seed must cover exactly the rows after the Colloid's own");
 
 /* One empty cell of a 16-cell page. */
 #define COL_E INSTRUMENT_MENU_EMPTY

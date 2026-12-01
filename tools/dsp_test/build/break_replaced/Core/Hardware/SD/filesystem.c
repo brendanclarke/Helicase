@@ -1949,6 +1949,26 @@ _Static_assert(sizeof(((fs_copy_clear_scratch_t *)0)->names) ==
 static uint8_t fs_cc_suspended_prev;
 static uint8_t fs_cc_refusal_reported;
 #endif
+/*
+ * The Instrument name cache's tag (S107 P2: a file family).
+ *
+ * What: while fs_list_cache_kind is FS_NAME_CACHE_INSTRUMENT, the family root
+ * (instrumentManager_typeFileFamily()) whose folder the cached names list:
+ * col for both Colloid types, alk for both Alkaline types, every other type
+ * itself. The cache is per folder, not per type.
+ * Why: Basic and Advanced Colloid (Alkaline) share one folder and one file
+ * type. A per-type tag would make the ColAdv browser count 0 rows of a cache
+ * filled from Colloid/, and every scan or save from the other class would
+ * clear and refill the cache.
+ * Rule: every write stores a family root; every compare maps the asked type
+ * through instrumentManager_typeFileFamily(). Writers:
+ * filesystem_requestLoadInstrumentIndex(), the rebuild scan start,
+ * filesystem_recordInstrumentFile() / filesystem_updateInstrumentCacheAfterSave()
+ * (classifier result, a root), the Instrument scan and the boot index loop
+ * (root rows only). Compares: filesystem_cachedInstrumentCount(),
+ * filesystem_instrumentCacheStemMatches(),
+ * filesystem_instrumentNameCacheLoaded().
+ */
 static instrument_type_t fs_list_cache_type = INSTRUMENT_TYPE_UNKNOWN;
 static uint16_t fs_list_cache_count;
 static uint8_t op_instrument_load_destination_slot = 0u;
@@ -4886,6 +4906,24 @@ static void filesystem_createBootIndex_tick(void)
             op_instrument_scan_registry_index);
         if (!entry || !entry->storage_directory) {
             filesystem_finish(FS_STATUS_ERROR);
+            return;
+        }
+        /*
+         * S107 P2: one folder per file family. In the all-types mode
+         * (op_instrument_index_type UNKNOWN) a family member's row (clx,
+         * alx) names its root's folder, which the root's own pass handles:
+         * skip it, exactly as phase 12 advances, so the folder is neither
+         * written twice nor created under the member's old name. The
+         * single-type mode always arrives here on a root row
+         * (op_instrument_index_type is stored as a family root).
+         */
+        if (op_instrument_index_type == INSTRUMENT_TYPE_UNKNOWN &&
+            instrumentManager_typeFileFamily(entry->type) != entry->type) {
+            if ((uint8_t)(op_instrument_scan_registry_index + 1u) >=
+                    instrumentManager_registryCount())
+                op_phase = 14u;
+            else
+                op_instrument_scan_registry_index++;
             return;
         }
         op_file_ready = false;
@@ -11724,8 +11762,11 @@ static int8_t filesystem_compareInstrumentDisplayName(const char *a,
  */
 static uint16_t filesystem_cachedInstrumentCount(instrument_type_t type)
 {
+    /* S107 P2: the cache is per folder; a clx (alx) request reads the
+     * Colloid (Alkaline) cache. */
     if (fs_list_cache_kind != FS_NAME_CACHE_INSTRUMENT ||
-        type >= INSTRUMENT_TYPE_UNKNOWN || type != fs_list_cache_type)
+        type >= INSTRUMENT_TYPE_UNKNOWN ||
+        instrumentManager_typeFileFamily(type) != fs_list_cache_type)
         return 0u;
     return (fs_list_cache_count > FS_LIBRARY_NAME_CACHE_MAX)
         ? FS_LIBRARY_NAME_CACHE_MAX
@@ -11765,7 +11806,15 @@ static instrument_type_t filesystem_instrumentTypeFromFilename(
             instrumentManager_registryEntryAt(i);
         if (entry &&
             instrumentManager_filenameMatchesType(filename, entry->type)) {
-            return entry->type;
+            /*
+             * S107 P2: return the file family root. A ".col" file is a Colloid
+             * file for both Colloid types (the clx row matches ".col" too); the
+             * root's row comes first, and the mapping keeps the result a root
+             * whatever the registry order. Callers tag and compare the per-folder
+             * name cache with it, and the name repair compares it with its
+             * root-only pass type.
+             */
+            return instrumentManager_typeFileFamily(entry->type);
         }
     }
     return INSTRUMENT_TYPE_UNKNOWN;
@@ -12050,10 +12099,12 @@ static uint8_t filesystem_instrumentCacheStemMatches(
      * stem. Instrument type is part of identity because `.drm` and `.snr`
      * files with the same stem are different products.
      */
+    /* S107 P2: identity is per file family (one folder), so a clx stem and a
+     * col stem with the same name are the same file. */
     return (uint8_t)(
         fs_list_cache_kind == FS_NAME_CACHE_INSTRUMENT &&
         type < INSTRUMENT_TYPE_UNKNOWN &&
-        type == fs_list_cache_type &&
+        instrumentManager_typeFileFamily(type) == fs_list_cache_type &&
         index < fs_list_cache_count &&
         fat_compareDisplayName(fs_list_cache_name[index],
                                display_stem,
@@ -18342,7 +18393,10 @@ static void filesystem_saveInstrument_tick(void)
          * the saved display stem, so the refresh works identically for Drum,
          * Snare, Cymbal, and HiHat and leaves other type indexes untouched.
          */
-        op_instrument_index_type = op_instrument_save_type;
+        /* S107 P2: the family root, so a ColAdv save refreshes
+         * Colloid/.hcindex on the Colloid row (one folder per family). */
+        op_instrument_index_type =
+            instrumentManager_typeFileFamily(op_instrument_save_type);
         /*
          * Arm the new owner because this save-to-index handoff does not call
          * filesystem_start(). Input is the completed Instrument save cache;
@@ -23788,6 +23842,18 @@ static void filesystem_scanInstruments_tick(void)
             op_phase = 12; // all types scanned
             return;
         }
+        /*
+         * S107 P2: one folder per file family. In the all-types mode a family
+         * member's row names its root's folder, already scanned on the root's
+         * row: skip it and stay in this phase for the next row. A one-type
+         * scan always starts on a root row (filesystem_requestLoadInstrumentIndex()
+         * and the boot loop store roots).
+         */
+        if (!op_instrument_scan_one_type &&
+            instrumentManager_typeFileFamily(entry->type) != entry->type) {
+            op_instrument_scan_registry_index++;
+            return;
+        }
         if (fs_list_cache_kind != FS_NAME_CACHE_INSTRUMENT ||
             fs_list_cache_type != entry->type) {
             filesystem_clearNameCacheStorage();
@@ -26403,7 +26469,7 @@ static void filesystem_installSampleFolder(afatfsFilePtr_t dir, uint8_t depth)
 
     if (!filesystem_blockChdir(dir))
         return;
-+    /* S107 DEV trace: the folder was entered; dump its raw entries before the
+    /* S107 DEV trace: the folder was entered; dump its raw entries before the
      * first pick (filesystem_installLogDump()). */
     FS_INSTALL_LOG('D', 's', depth, 0u);
     FS_INSTALL_LOG_DUMP(dir);
@@ -26414,8 +26480,6 @@ static void filesystem_installSampleFolder(afatfsFilePtr_t dir, uint8_t depth)
             !found)
             break;
         (void)filesystem_installSampleFile(fs_install_best_short[depth],
-                                           fs_install_best[depth]);
-+        (void)filesystem_installSampleFile(fs_install_best_short[depth],
                                            fs_install_best[depth]);
         FS_INSTALL_LOG_SYNC();   /* S107: the item's records reach the card */
         filesystem_installCopyName(fs_install_last[depth],
@@ -26467,13 +26531,12 @@ static void filesystem_installWavetableFolder(afatfsFilePtr_t dir,
 
     if (!filesystem_blockChdir(dir))
         return;
-+    /* S107 DEV trace: the folder was entered; dump its raw entries before the
+    /* S107 DEV trace: the folder was entered; dump its raw entries before the
      * table's first pick (filesystem_installLogDump()). */
     FS_INSTALL_LOG('D', 'w', depth, 0u);
     FS_INSTALL_LOG_DUMP(dir);
     filesystem_installCopyName(name, sizeof(name), display_name);
     (void)filesystem_installWavetableHere(dir, name, depth);
-+    (void)filesystem_installWavetableHere(dir, name, depth);
     FS_INSTALL_LOG_SYNC();   /* S107: the table's records reach the card */
     if ((uint8_t)(depth + 1u) >= FS_INSTALL_DEPTH)  /* S087 P1: children must index < FS_INSTALL_DEPTH */
         return;
@@ -26512,12 +26575,12 @@ static void filesystem_installWavetableFolder(afatfsFilePtr_t dir,
  *             retired (every sample can loop, A6).
  * Inputs:     the card; the 512 B sample_io_buf.
  * Outputs:    catalogue v3; counts for the result screen; 1 on success.
-+ *             S107 DEV: root smpload.bin, the install trace (opened before
+ *             S107 DEV: root smpload.bin, the install trace (opened before
  *             sampleInstall_begin(), closed before the name cache is
  *             returned; record table above filesystem_installLogWrite()).
  * Accessors:  menu_loadSamplesModal().
  * Affiliates: SampleInstall.h, storage_naturalCompare(),
- *             filesystem_parseWav(), filesystem_blockOpenDirLfn(),
+ *             filesystem_parseWavReason(), filesystem_blockOpenDirLfn(),
  *             FILESYSTEM_SPEC.md.
  * RAM:        per depth level (3): last/best names, best short alias, one
  *             object finder: part of R-C3.
@@ -26559,8 +26622,6 @@ uint8_t filesystem_installUserContentBlocking(void)
 #endif
     status = FS_STATUS_BUSY;
     current_op = FS_INTERNAL_OP_NONE;
-
-+    current_op = FS_INTERNAL_OP_NONE;
 
 #if DEV_MODE_LOGGING
     /*
@@ -30639,6 +30700,14 @@ uint8_t filesystem_createBootIndexBlocking(void)
             filesystem_clearInstrumentCacheStorage();
             return 0u;
         }
+        /*
+         * S107 P2: one folder per file family. A member's row (clx, alx)
+         * names its root's folder, which the root's pass scans and indexes;
+         * skipping it saves a second scan and a second identical .hcindex
+         * write at boot, and never recreates /Instrument/ColAdv or AlkAdv.
+         */
+        if (instrumentManager_typeFileFamily(entry->type) != entry->type)
+            continue;
 
         op_instrument_scan_registry_index = i;
         op_instrument_index_type = entry->type;
@@ -31590,8 +31659,17 @@ uint8_t filesystem_repairInstrumentNamesBlocking(void)
     for (i = 0u; i < instrumentManager_registryCount(); i++) {
         const instrument_registry_entry_t *entry =
             instrumentManager_registryEntryAt(i);
-        if (!entry ||
-            !filesystem_startRepairInstrumentNames(entry->type, NULL))
+        if (!entry)
+            return 0u;
+        /*
+         * S107 P2: one folder per file family; the root's pass repairs the
+         * shared folder (the classifier returns the root, which the repair
+         * compares with its pass type), so a member's pass would only
+         * repeat the walk.
+         */
+        if (instrumentManager_typeFileFamily(entry->type) != entry->type)
+            continue;
+        if (!filesystem_startRepairInstrumentNames(entry->type, NULL))
             return 0u;
         while (status == FS_STATUS_BUSY)
             filesystem_tick();
@@ -35874,6 +35952,13 @@ bool filesystem_requestLoadInstrumentIndex(instrument_type_t type,
         !instrumentManager_storageDirectory(type) ||
         status == FS_STATUS_BUSY)
         return false;
+    /*
+     * S107 P2: the cache and the index work are per file family. A ColAdv
+     * (AlkAdv) request reads Colloid/.hcindex (Alkaline/) into a cache tagged
+     * with the root, which filesystem_cachedInstrumentCount() then serves to
+     * either class; the rebuild scan and index write start on the root row.
+     */
+    type = instrumentManager_typeFileFamily(type);
     filesystem_clearInstrumentCacheStorage();
     fs_list_cache_kind = FS_NAME_CACHE_INSTRUMENT;
     fs_list_cache_type = type;
@@ -35996,9 +36081,10 @@ bool filesystem_libraryNameCacheLoaded(fs_library_index_kind_t kind)
  */
 uint8_t filesystem_instrumentNameCacheLoaded(instrument_type_t type)
 {
+    /* S107 P2: per file family (one folder); see fs_list_cache_type. */
     return (uint8_t)(type < INSTRUMENT_TYPE_UNKNOWN &&
                      fs_list_cache_kind == FS_NAME_CACHE_INSTRUMENT &&
-                     fs_list_cache_type == type &&
+                     fs_list_cache_type == instrumentManager_typeFileFamily(type) &&
                      status != FS_STATUS_BUSY);
 }
 
