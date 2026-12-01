@@ -23535,7 +23535,26 @@ static void filesystem_scanScenes_tick(void)
             fat_applyFilenameCaseFlags(short_name, entry->ntReserved);
 
             display_name = op_lfn_valid ? op_lfn_name : short_name;
-            filesystem_recordSceneDirectory(display_name, short_name);
+            /*
+             * Hide host-OS metadata folders from the Scene list (S107).
+             *
+             * What: a directory whose display name fat_isHostMetadataName()
+             * reports (`.Spotlight-V100`, `.fseventsd`, `__MACOSX`, `._*`,
+             * ...) is not offered to the Scene recorder.
+             * Why: this is the one product scan that reads raw entries with
+             * afatfs_findNext() instead of afatfs_findNextObject(), so the
+             * iterator's filter does not reach it. Today
+             * filesystem_recordSceneDirectory() refuses such names anyway
+             * (it takes only `NNN Name` or a `NNN...` alias); the test makes
+             * the rule hold here independently of that parser.
+             * Inputs: display_name (verified LFN or case-flagged SFN).
+             * Output: the entry is skipped; the LFN state is reset below as
+             * for every entry.
+             * Affiliates: fat_isHostMetadataName(), afatfs_findNextObject(),
+             * filesystem_recordSceneDirectory().
+             */
+            if (!fat_isHostMetadataName(display_name))
+                filesystem_recordSceneDirectory(display_name, short_name);
         }
         filesystem_dirLfnReset();
         return;
@@ -25349,6 +25368,447 @@ static __attribute__((unused)) void filesystem_lfnAppendEntry(const fatDirectory
         lfn[pos] = (ch < 0x80u) ? (char)ch : '_';
     }
 }
+/*
+ * WAV parse reasons (S107).
+ *
+ * What: filesystem_parseWavReason() returns one of these. FS_WAV_OK (0) is a
+ * usable file. Values 1..0x0F are I/O failures: the open failed, or the
+ * filesystem stopped being ready during the parse. Values from 0x10 say which
+ * check the file's own bytes failed.
+ * Why: the wavetable writing pass must skip a file that is merely not a frame
+ * (an AppleDouble companion is a .wav-named non-RIFF file) but abort on I/O,
+ * so a table never installs with a frame missing or shifted. The DEV trace
+ * stores the reason so a refused file is explained.
+ * Inputs/outputs: return values only (uint8_t by value; no RAM).
+ * Accessors: filesystem_parseWavReason(), filesystem_installSampleFile(),
+ * filesystem_installTableFile().
+ * Affiliates: tools/smpload_decode.py (WAV_REASONS mirrors these values; keep
+ * both in step).
+ */
+#define FS_WAV_OK               0x00u
+#define FS_WAV_IO_OPEN          0x01u   /* blockOpen failed */
+#define FS_WAV_IO_FS            0x02u   /* filesystem not ready at the failure */
+#define FS_WAV_UNUSABLE_FIRST   0x10u
+#define FS_WAV_SHORT_HEADER     0x10u   /* under 12 bytes */
+#define FS_WAV_NOT_RIFF         0x11u   /* no RIFF/WAVE signature */
+#define FS_WAV_CHUNK_RANGE      0x12u   /* chunk size overflows or passes EOF */
+#define FS_WAV_FMT_SHORT        0x13u   /* fmt chunk under 16 bytes */
+#define FS_WAV_FMT_TRUNCATED    0x14u   /* fmt chunk body cut off */
+#define FS_WAV_FMT_REJECTED     0x15u   /* sampleInstall_acceptFormat() refused */
+#define FS_WAV_NO_FMT           0x16u   /* end reached without fmt */
+#define FS_WAV_NO_DATA          0x17u   /* end reached without (non-empty) data */
+#define FS_WAV_IS_IO(r) \
+    ((uint8_t)(r) != FS_WAV_OK && (uint8_t)(r) < FS_WAV_UNUSABLE_FIRST)
+
+/*
+ * Sample-install outcome codes (S107).
+ *
+ * What: the S (sample) step, the T (table) event and the table abort step
+ * that the walker records, plus the per-file table verdict. They exist in
+ * every build because the walker keeps the step in a local; in a build
+ * without DEV_MODE_LOGGING nothing reads it and the compiler removes it.
+ * Affiliates: filesystem_installSampleFile(), filesystem_installTableFile(),
+ * filesystem_installWavetableHere(), tools/smpload_decode.py (SAMPLE_STEPS,
+ * TABLE_EVENTS, ABORT_STEPS, TABLE_VERDICTS mirror these; keep in step).
+ */
+#define FS_INSTALL_S_INSTALLED      0u
+#define FS_INSTALL_S_PARSE          1u
+#define FS_INSTALL_S_NO_FRAMES      2u
+#define FS_INSTALL_S_BEGIN          3u
+#define FS_INSTALL_S_OPEN           4u
+#define FS_INSTALL_S_STREAM         5u
+#define FS_INSTALL_S_FINISH         6u
+
+#define FS_INSTALL_T_PASS1_SKIP     1u
+#define FS_INSTALL_T_PASS1_REFUSED  2u
+#define FS_INSTALL_T_PASS1_DONE     3u
+#define FS_INSTALL_T_BEGIN_REFUSED  4u
+#define FS_INSTALL_T_FRAME_WRITTEN  5u
+#define FS_INSTALL_T_FRAME_SKIPPED  6u
+#define FS_INSTALL_T_ABORT          7u
+#define FS_INSTALL_T_INSTALLED      8u
+
+#define FS_INSTALL_STEP_PICK        1u
+#define FS_INSTALL_STEP_PARSE_IO    2u
+#define FS_INSTALL_STEP_CHANGED     3u   /* usable in pass 1, mismatched now */
+#define FS_INSTALL_STEP_OPEN        4u
+#define FS_INSTALL_STEP_STREAM      5u
+#define FS_INSTALL_STEP_FINISH      6u
+
+#define FS_TABLE_FILE_TAKE          0u   /* a usable frame of this table */
+#define FS_TABLE_FILE_SKIP          1u   /* not a usable WAV: skipped */
+#define FS_TABLE_FILE_IO            2u   /* I/O failure: refuse / abort */
+#define FS_TABLE_FILE_MISMATCH      3u   /* usable, wrong length/format/range */
+
+#if DEV_MODE_LOGGING
+/*
+ * DEV sample-install trace: root `smpload.bin` (S107).
+ *
+ * DEV_MODE_LOGGING writes operation codes to file for use in debugging. It
+ * must never print anything to the screen or otherwise delay operations
+ * unnecessarily since logging may be used to assess timing failures in other
+ * modules that might otherwise be obscured by screen write delays.
+ *
+ * What: while Load:[Samples] runs, the walker appends fixed binary records to
+ * root `smpload.bin` (truncated by each install). Every record starts with an
+ * 8-byte little-endian header: byte 0 kind, byte 1 code, bytes 2..3 a
+ * (uint16_t), bytes 4..7 b (uint32_t), the pattrace.bin geometry. Kind 'R' is
+ * followed by the 32 directory-entry bytes verbatim. Kinds:
+ *   'H' code log version, a SAMPLE_CATALOGUE_VERSION, b sample bytes free
+ *   'D' code 's'/'w' tree, a depth (a folder was entered)
+ *   'R' a entryIndex, b sectorNumberPhysical, + 32 raw bytes
+ *   'P' code bit0 hasLongName, bit1 lfnMalformed, bit2 directory;
+ *       a entryIndex, b sectorNumberPhysical of the picked object
+ *   'W' code FS_WAV_* reason, a bits | channels << 8, b data bytes
+ *   'S' code FS_INSTALL_S_* step, b sample bytes free
+ *   'T' code FS_INSTALL_T_* event, a count / frame / written, b frame_len /
+ *       verdict / abort step
+ *   'Y' sync point: a sequence (1, 2, ...), b this install's nonce
+ *   'C' code commit result, a samples, b wavetables
+ *   'E' end of install (absent = the install never reached the end)
+ * The device formats nothing; tools/smpload_decode.py names every value,
+ * rebuilds the VFAT chains from the 'R' records and resolves each 'P' to its
+ * entry's names by (sector, index). A log cut short by a hang or power loss
+ * is trusted only up to its last 'Y' with this install's nonce and the next
+ * sequence number: the bytes after it on the card are stale (see
+ * filesystem_installLogSync()).
+ * Why: the S107 wavetable failure could not be diagnosed from the card; the
+ * raw directory entries plus every walker decision give the evidence whatever
+ * the cause. User-approved exception to trace rule §0 (DEV_MODES.md), scoped
+ * to this modal install: the log never changes what the install reads,
+ * decides or writes to flash; a log failure only turns the log off; nothing
+ * is shown on screen; without DEV_MODE_LOGGING none of this is compiled.
+ * State (0 new bytes): fs_install_log_t lives in the tail of the name cache
+ * that filesystem_installUserContentBlocking() already borrows for the whole
+ * install, at byte FS_INSTALL_LOG_OFFSET. The wavetable frame assembled by
+ * sampleInstall_writeFrame() uses at most bytes 0..4,095 (asserted). The loan
+ * clears the cache on entry and on return, so the log starts off (on = 0)
+ * and leaves nothing behind.
+ * File slots: the walker holds at most three directory handles plus one item
+ * file, so the open log is the fifth of AFATFS_MAX_OPEN_FILES (5). The log is
+ * kept only when no slot is in use at its open; a slot held by anything else
+ * (a leaked handle) would otherwise be taken from the walker in this build
+ * only (filesystem_installLogOpen()).
+ * Affiliates: filesystem_installUserContentBlocking(), the walker functions
+ * below, filesystem_blockPoll(), filesystem_blockFsOk(),
+ * filesystem_blockOpenCb(), filesystem_writeBootLog_tick() (the same "w" open
+ * for bootlog.bin), tools/smpload_decode.py.
+ */
+#define FS_INSTALL_LOG_FILENAME   "smpload.bin"
+#define FS_INSTALL_LOG_VERSION    1u
+#define FS_INSTALL_LOG_OFFSET     4096u
+#define FS_INSTALL_LOG_BUF_BYTES  512u
+#define FS_INSTALL_LOG_HDR_BYTES  8u
+#define FS_INSTALL_LOG_RAW_BYTES  32u
+
+typedef struct {
+    afatfsFilePtr_t file;                /* the open smpload.bin, or NULL */
+    afatfsDirEntryPointer_t best_pos;    /* the last pick's SFN position */
+    uint32_t nonce;                      /* TIM2 us at open: tags every 'Y' */
+    uint16_t fill;                       /* bytes waiting in buf */
+    uint16_t seq;                        /* 'Y' records written so far */
+    uint8_t on;                          /* 1 = records are accepted */
+    uint8_t best_flags;                  /* the last pick's 'P' code */
+    uint8_t buf[FS_INSTALL_LOG_BUF_BYTES];
+} fs_install_log_t;
+
+_Static_assert(WAVETABLE_FRAME_MAX * sizeof(int16_t) <= FS_INSTALL_LOG_OFFSET,
+               "the install log must sit above the wavetable frame buffer");
+_Static_assert(FS_INSTALL_LOG_OFFSET + sizeof(fs_install_log_t) <=
+                   sizeof(fs_list_cache_name),
+               "the install log must fit the borrowed name cache");
+_Static_assert(_Alignof(fs_install_log_t) <= 4u,
+               "the name cache is only 4-byte aligned");
+_Static_assert(FS_INSTALL_LOG_BUF_BYTES >=
+                   FS_INSTALL_LOG_HDR_BYTES + FS_INSTALL_LOG_RAW_BYTES,
+               "one R record must fit the log buffer");
+
+#define FS_INSTALL_LOG_STATE \
+    ((fs_install_log_t *)(void *)((uint8_t *)fs_list_cache_name + \
+                                  FS_INSTALL_LOG_OFFSET))
+
+/*
+ * Write the buffered records to smpload.bin (S107 install trace).
+ *
+ * What: hands log->buf[0..fill) to afatfs_fwrite(), pumping the card with
+ * filesystem_blockPoll() while it accepts nothing, then empties the buffer.
+ * Why: the one write loop for the log, used when the buffer fills, at each
+ * item end and at close.
+ * Inputs: log (FS_INSTALL_LOG_STATE). Outputs: bytes in the file's cache;
+ * fill = 0; on = 0 if the card is full or the filesystem stops being ready
+ * (the rest of the install continues without a log).
+ * Affiliates: filesystem_installLogRec(), filesystem_installLogSync(),
+ * filesystem_installLogClose(), afatfs_isFull().
+ */
+static void filesystem_installLogWrite(fs_install_log_t *log)
+{
+    uint16_t done = 0u;
+
+    while (log->file != NULL && done < log->fill) {
+        uint32_t n = afatfs_fwrite(log->file, log->buf + done,
+                                   (uint32_t)(log->fill - done));
+
+        if (n != 0u) {
+            done = (uint16_t)(done + n);
+            continue;
+        }
+        if (afatfs_isFull() || !filesystem_blockFsOk()) {
+            log->on = 0u;
+            break;
+        }
+        filesystem_blockPoll();
+    }
+    log->fill = 0u;
+}
+
+/*
+ * Append one record to the install trace (S107).
+ *
+ * What: copies the 8-byte header (kind, code, a, b; little-endian, the
+ * Cortex-M7 byte order) and, for kind 'R', the 32 raw entry bytes into the
+ * buffer, writing the buffer out first when they would not fit.
+ * Why: every trace record goes through here; nothing is formatted.
+ * Inputs: kind, code, a, b as in the record table above; raw NULL or 32
+ * bytes owned by the caller (copied before any write, so it may point at a
+ * cache sector only for the duration of this call).
+ * Outputs: the record in the buffer; nothing when the log is off.
+ * Accessors: FS_INSTALL_LOG(), filesystem_installLogDump(),
+ * filesystem_installLogClose().
+ * Affiliates: filesystem_installLogWrite().
+ */
+static void filesystem_installLogRec(uint8_t kind, uint8_t code, uint16_t a,
+                                     uint32_t b, const uint8_t *raw)
+{
+    fs_install_log_t *log = FS_INSTALL_LOG_STATE;
+    const uint16_t need = (uint16_t)(FS_INSTALL_LOG_HDR_BYTES +
+                                     (raw ? FS_INSTALL_LOG_RAW_BYTES : 0u));
+    uint8_t *p;
+
+    if (!log->on)
+        return;
+    if ((uint32_t)log->fill + need > FS_INSTALL_LOG_BUF_BYTES) {
+        filesystem_installLogWrite(log);
+        if (!log->on)
+            return;
+    }
+    p = log->buf + log->fill;
+    p[0] = kind;
+    p[1] = code;
+    memcpy(p + 2, &a, sizeof(a));
+    memcpy(p + 4, &b, sizeof(b));
+    if (raw)
+        memcpy(p + FS_INSTALL_LOG_HDR_BYTES, raw, FS_INSTALL_LOG_RAW_BYTES);
+    log->fill = (uint16_t)(log->fill + need);
+}
+
+/*
+ * Make the install trace durable up to now (S107).
+ *
+ * What: appends a 'Y' sync record (a = sequence from 1, b = this install's
+ * nonce), writes the buffer, re-seeks the log to its own cursor, then loops
+ * afatfs_flush() until every dirty cache sector (the log's data, and the
+ * FAT/directory sectors that grew it) is on the card.
+ * Why: called at the end of each item (sample, table, directory dump), so a
+ * hang or a power cut mid-install still leaves the log up to the last item.
+ * Re-seek: afatfs keeps an open file's partly written sector locked in the
+ * cache (writeLockedCacheIndex) and afatfs_flush() never writes a locked
+ * sector; afatfs_fseek(SEEK_SET), through filesystem_blockSeek(), releases
+ * it, and the next record re-locks it from the cache. 'Y': while the file is
+ * open its directory entry holds a cluster-rounded size, and a sector written
+ * from its start is not zero-filled first, so the card bytes after the last
+ * record are stale (an old cache slot, or the previous install's log in
+ * reused clusters). The decoder trusts the log up to the last 'Y' with this
+ * nonce and the next sequence number.
+ * Inputs: none. Outputs: card writes; on = 0 if the filesystem stops being
+ * ready or the re-seek fails. Another file's locked dirty sector would not
+ * hold the loop (afatfs_flush() reports done once nothing flushable is left);
+ * none is held here, since every pick ends with afatfs_findLastObject().
+ * Accessors: FS_INSTALL_LOG_SYNC(), filesystem_installLogDump().
+ * Affiliates: filesystem_installLogWrite(), filesystem_blockTell(),
+ * filesystem_blockSeek(), afatfs_flush(), tools/smpload_decode.py.
+ */
+static void filesystem_installLogSync(void)
+{
+    fs_install_log_t *log = FS_INSTALL_LOG_STATE;
+    uint32_t pos;
+
+    if (!log->on)
+        return;
+    log->seq++;
+    filesystem_installLogRec('Y', 0u, log->seq, log->nonce, NULL);
+    filesystem_installLogWrite(log);
+    if (!log->on)
+        return;
+    if (!filesystem_blockTell(log->file, &pos) ||
+        !filesystem_blockSeek(log->file, pos)) {
+        log->on = 0u;
+        return;
+    }
+    while (!afatfs_flush()) {
+        filesystem_blockPoll();
+        if (!filesystem_blockFsOk()) {
+            log->on = 0u;
+            return;
+        }
+    }
+}
+
+/*
+ * Dump one folder's raw directory entries to the install trace (S107).
+ *
+ * What: walks dir with the raw finder (afatfs_findFirst() / afatfs_findNext()
+ * / afatfs_findLast()), one 'R' record per 32-byte entry (LFN fragments, SFN
+ * entries, deleted entries, and the terminator, which ends the walk), then
+ * makes the log durable.
+ * Why: the raw entries are the evidence the object iterator hides: whether a
+ * host companion such as `._choir_00.wav` exists, and whether its VFAT chain
+ * is well formed (P1 §2.4). The decoder rebuilds the chains with the
+ * afatfs_objectScanAppendLfn() rules.
+ * Inputs: dir, the walker's open handle for the folder just entered. The
+ * entry is copied to a local before the record call, so no cache pointer is
+ * held across a log write.
+ * Outputs: records only. The walk does not change what the walker sees:
+ * afatfs_findLast() releases the retained sector, and the walker's next
+ * filesystem_installPick() rewinds with afatfs_findFirstObject().
+ * Accessors: FS_INSTALL_LOG_DUMP() in filesystem_installSampleFolder() and
+ * filesystem_installWavetableFolder().
+ * Affiliates: filesystem_scanScenes_tick() (the same raw finder pattern).
+ */
+static void filesystem_installLogDump(afatfsFilePtr_t dir)
+{
+    afatfsFinder_t finder;
+    uint8_t raw[FS_INSTALL_LOG_RAW_BYTES];
+
+    if (!FS_INSTALL_LOG_STATE->on)
+        return;
+    afatfs_findFirst(dir, &finder);
+    for (;;) {
+        fatDirectoryEntry_t *entry = NULL;
+        afatfsOperationStatus_e st = afatfs_findNext(dir, &finder, &entry);
+
+        if (st == AFATFS_OPERATION_IN_PROGRESS) {
+            filesystem_blockPoll();
+            if (!filesystem_blockFsOk())
+                break;
+            continue;
+        }
+        if (st != AFATFS_OPERATION_SUCCESS || entry == NULL)
+            break;
+        memcpy(raw, entry, sizeof(raw));
+        filesystem_installLogRec('R', 0u, (uint16_t)finder.entryIndex,
+                                 finder.sectorNumberPhysical, raw);
+        if (raw[0] == 0x00u)   /* terminator: recorded, nothing follows */
+            break;
+    }
+    afatfs_findLast(dir);
+    filesystem_installLogSync();
+}
+
+/*
+ * Open root `smpload.bin` for the install trace (S107).
+ *
+ * What: creates or truncates the file with afatfs_fopen_lfn("w",
+ * case-sensitive), the open filesystem_writeBootLog_tick() uses for
+ * bootlog.bin, pumped with filesystem_blockPoll() and completed through the
+ * shared filesystem_blockOpenCb(); on success sets log->file and the nonce
+ * and turns the log on. When a file slot was already in use before the
+ * open, the truncated file is closed again at once and the log stays off.
+ * Why: a separate helper, so the shared noinline filesystem_blockOpenMode()
+ * (every install read) is not changed. The open happens before
+ * sampleInstall_begin() so the erase and every walker step are inside the
+ * log. Slot rule: the walker needs four of the five slots (three folders and
+ * one item file), so the log may keep the fifth only if nothing else holds
+ * one (a leaked handle, the C3-3 hypothesis); otherwise the DEV install could
+ * fail an open that the release install does not. The empty file left in
+ * that case tells the reader this install has no trace, instead of leaving
+ * an older log in place.
+ * Inputs: the current directory, which is the root (the facade is idle, and
+ * the install opens "samples" relative to it too). The name cache must be
+ * borrowed and cleared.
+ * Outputs: log->file / log->nonce / log->on; nothing if the open fails (the
+ * install runs without a log).
+ * Accessors: filesystem_installUserContentBlocking().
+ * Affiliates: filesystem_installLogClose(), afatfs_countOpenHandles(),
+ * timebase_tim2Now(), block_file / block_file_ready.
+ */
+static void filesystem_installLogOpen(void)
+{
+    fs_install_log_t *log = FS_INSTALL_LOG_STATE;
+    const uint8_t spare = (uint8_t)(afatfs_countOpenHandles() == 0u);
+
+    block_file_ready = 0u;
+    block_file = NULL;
+    while (!afatfs_fopen_lfn(FS_INSTALL_LOG_FILENAME, "w",
+                             AFATFS_MATCH_CASE_SENSITIVE, NULL,
+                             filesystem_blockOpenCb)) {
+        filesystem_blockPoll();
+        if (!filesystem_blockFsOk())
+            return;
+    }
+    while (!block_file_ready) {
+        filesystem_blockPoll();
+        if (!filesystem_blockFsOk())
+            return;
+    }
+    if (block_file == NULL)
+        return;
+    if (!spare) {
+        (void)filesystem_blockClose(block_file);   /* empty file: no trace */
+        return;
+    }
+    log->file = block_file;
+    log->nonce = timebase_tim2Now();
+    log->on = 1u;
+}
+
+/*
+ * Close the install trace (S107).
+ *
+ * What: appends 'C' (commit result, sample and wavetable counts) and 'E',
+ * writes the buffer, closes the file (which writes its exact size) and drains
+ * the cache to the card.
+ * Why: the end record tells the decoder the install finished; the close and
+ * drain make the file complete before audio resumes and the name cache is
+ * returned (and cleared, which also clears this state).
+ * Inputs: ok, the install result. Outputs: the closed file; log->file NULL,
+ * log->on 0. No-op when the log never opened.
+ * Accessors: filesystem_installUserContentBlocking().
+ * Affiliates: filesystem_installLogWrite(), filesystem_blockClose(),
+ * sampleMemory_getNumSamples(), sampleMemory_getNumWavetables().
+ */
+static void filesystem_installLogClose(uint8_t ok)
+{
+    fs_install_log_t *log = FS_INSTALL_LOG_STATE;
+
+    if (log->file == NULL)
+        return;
+    filesystem_installLogRec('C', ok, (uint16_t)sampleMemory_getNumSamples(),
+                             sampleMemory_getNumWavetables(), NULL);
+    filesystem_installLogRec('E', 0u, 0u, 0u, NULL);
+    filesystem_installLogWrite(log);
+    (void)filesystem_blockClose(log->file);
+    log->file = NULL;
+    log->on = 0u;
+    while (!afatfs_flush()) {
+        filesystem_blockPoll();
+        if (!filesystem_blockFsOk())
+            break;
+    }
+}
+
+#define FS_INSTALL_LOG(kind, code, a, b) \
+    filesystem_installLogRec((uint8_t)(kind), (uint8_t)(code), \
+                             (uint16_t)(a), (uint32_t)(b), NULL)
+#define FS_INSTALL_LOG_SYNC()     filesystem_installLogSync()
+#define FS_INSTALL_LOG_DUMP(dir)  filesystem_installLogDump(dir)
+#else
+/* Without DEV_MODE_LOGGING the trace compiles to nothing: no state, no file,
+ * no slot; the arguments are discarded unevaluated. */
+#define FS_INSTALL_LOG(kind, code, a, b) ((void)0)
+#define FS_INSTALL_LOG_SYNC()     ((void)0)
+#define FS_INSTALL_LOG_DUMP(dir)  ((void)0)
+#endif
+
 
 /*
  * WAV chunk walker for the installer (S087 stage C).
@@ -25358,7 +25818,7 @@ static __attribute__((unused)) void filesystem_lfnAppendEntry(const fatDirectory
  * Why:        S087 P0 §5.2, Q7: loop points must be read even when the smpl
  *             chunk follows data, so every chunk is walked to the end.
  * Inputs:     one file.  Outputs: this record.
- * Accessors:  filesystem_parseWav().
+ * Accessors:  filesystem_parseWavReason().
  * Affiliates: SampleInstall.h sample_install_fmt_t.
  */
 typedef struct {
@@ -25371,39 +25831,55 @@ typedef struct {
 } fs_install_wav_t;
 
 /*
- * Parse one WAV file for the installer (S087 stage C).
+ * Parse one WAV file for the installer (S087 stage C; S107 reasons).
  *
  * What:       walks every RIFF chunk: fmt is accepted through
  *             sampleInstall_acceptFormat(), data records offset and bytes, and
  *             smpl's first loop records start and inclusive end (loop_end =
  *             dwEnd + 1). The chunk list is followed to the end of the file.
+ *             S107: returns why a file is refused as an FS_WAV_* reason
+ *             instead of 0/1, and FS_WAV_OK (0) for a usable file (the sense
+ *             is inverted from the former filesystem_parseWav(), hence the new
+ *             name). A failed open, or any failure while the filesystem is no
+ *             longer ready, is I/O (FS_WAV_IS_IO()). A short read, tell or
+ *             seek while it is still ready is the file's own fault (truncated,
+ *             or a chunk size past the end).
  * Why:        S087 P0 §5.2/A15: PCM 8/16/24-bit mono/stereo installs without
  *             the host tool; many editors write smpl after data, so stopping at
- *             fmt+data lost the loop.
- * Inputs:     filename (short alias), kind, out.
- * Outputs:    1 on a usable file, 0 otherwise (the caller skips that item).
- * Accessors:  filesystem_installSampleFile(),
- *             filesystem_installWavetableHere().
- * Affiliates: sampleInstall_acceptFormat(), filesystem_le16/le32().
+ *             fmt+data lost the loop. S107: the wavetable writing pass skips a
+ *             file that is merely not a frame but aborts on I/O; the old 0
+ *             could not tell the two apart.
+ * Inputs:     filename (short alias; cwd = its folder), kind, out.
+ * Outputs:    out (zeroed first, so its fields read 0 after a refusal); the
+ *             FS_WAV_* reason. DEV: one 'W' record (reason, bits | channels
+ *             << 8, data bytes).
+ * Accessors:  filesystem_installSampleFile(), filesystem_installTableFile().
+ * Affiliates: sampleInstall_acceptFormat(), filesystem_le16/le32(),
+ *             filesystem_blockFsOk(), tools/smpload_decode.py.
  */
-static uint8_t filesystem_parseWav(const char *filename,
-                                   sample_install_kind_t kind,
-                                   fs_install_wav_t *out)
+static uint8_t filesystem_parseWavReason(const char *filename,
+                                         sample_install_kind_t kind,
+                                         fs_install_wav_t *out)
 {
     afatfsFilePtr_t file;
     uint8_t hdr[16];
     uint8_t chunk[64];
     uint8_t fmt_ok = 0u;
     uint8_t data_ok = 0u;
+    uint8_t reason;
 
     if (!out)
-        return 0u;
+        return FS_WAV_IO_OPEN;
     memset(out, 0, sizeof(*out));
     file = filesystem_blockOpen(filename);
-    if (file == NULL)
-        return 0u;
+    if (file == NULL) {
+        reason = FS_WAV_IO_OPEN;
+        goto logged;
+    }
+    reason = FS_WAV_SHORT_HEADER;
     if (filesystem_blockRead(file, hdr, 12u) != 12u)
         goto fail;
+    reason = FS_WAV_NOT_RIFF;
     if (!filesystem_chunkIdEquals(hdr, "RIFF") ||
         !filesystem_chunkIdEquals(hdr + 8u, "WAVE"))
         goto fail;
@@ -25418,19 +25894,24 @@ static uint8_t filesystem_parseWav(const char *filename,
         if (filesystem_blockRead(file, hdr, 8u) != 8u)
             break;
         chunk_size = filesystem_le32(hdr + 4u);
+        reason = FS_WAV_IO_FS;
         if (!filesystem_blockTell(file, &chunk_data_pos))
             goto fail;
         next_chunk_pos = chunk_data_pos + chunk_size + (chunk_size & 1u);
+        reason = FS_WAV_CHUNK_RANGE;
         if (next_chunk_pos < chunk_data_pos)
             goto fail;
 
         if (filesystem_chunkIdEquals(hdr, "fmt ")) {
             uint32_t to_read = chunk_size < 40u ? chunk_size : 40u;
 
+            reason = FS_WAV_FMT_SHORT;
             if (chunk_size < 16u || to_read > sizeof(chunk))
                 goto fail;
+            reason = FS_WAV_FMT_TRUNCATED;
             if (filesystem_blockRead(file, chunk, to_read) != to_read)
                 goto fail;
+            reason = FS_WAV_FMT_REJECTED;
             if (!sampleInstall_acceptFormat(chunk, chunk_size, kind,
                                             &out->fmt))
                 goto fail;
@@ -25455,16 +25936,22 @@ static uint8_t filesystem_parseWav(const char *filename,
                 }
             }
         }
+        reason = FS_WAV_CHUNK_RANGE;
         if (!filesystem_blockSeek(file, next_chunk_pos))
             goto fail;
     }
-
-    (void)filesystem_blockClose(file);
-    return (uint8_t)(fmt_ok && data_ok);
+    reason = !fmt_ok ? FS_WAV_NO_FMT
+                     : (!data_ok ? FS_WAV_NO_DATA : FS_WAV_OK);
 
 fail:
     (void)filesystem_blockClose(file);
-    return 0u;
+    /* the same failure with the card gone is I/O, not the file's fault */
+    if (reason != FS_WAV_OK && !filesystem_blockFsOk())
+        reason = FS_WAV_IO_FS;
+logged:
+    FS_INSTALL_LOG('W', reason,
+                   out->fmt.bits | (out->fmt.channels << 8), out->data_bytes);
+    return reason;
 }
 
 static void filesystem_installCopyName(char *dst, uint32_t capacity,
@@ -25497,6 +25984,8 @@ static void filesystem_installCopyName(char *dst, uint32_t capacity,
  *             selected), 0 on a filesystem failure.
  * Accessors:  the sample and wavetable walkers.
  * Affiliates: storage_naturalCompare(), afatfs_findNextObject().
+ * S107:       DEV: one 'P' record per selected object (position and LFN
+ *             flags only; the decoder resolves the name).
  */
 static uint8_t filesystem_installPick(afatfsFilePtr_t dir,
                                       afatfsObjectKind_t want,
@@ -25540,10 +26029,34 @@ static uint8_t filesystem_installPick(afatfsFilePtr_t dir,
                                        object.id.displayName);
             filesystem_installCopyName(best_short, FS_INSTALL_SHORT_MAX,
                                        object.id.shortName);
+#if DEV_MODE_LOGGING
+            /*
+             * Keep the chosen object's position for its 'P' record (S107).
+             *
+             * What: the SFN entry position and the LFN flags of the current
+             * best object, overwritten whenever a better one is found.
+             * Why: the trace names a pick only by position; the decoder joins
+             * it to the dumped 'R' entry for the long and short names, so no
+             * name text is written by the device.
+             * Inputs: object from afatfs_findNextObject(). Outputs:
+             * FS_INSTALL_LOG_STATE->best_pos / best_flags (borrowed name-cache
+             * tail; harmless when the log is off).
+             * Affiliates: filesystem_installLogRec(), tools/smpload_decode.py.
+             */
+            FS_INSTALL_LOG_STATE->best_pos = object.id.sfnEntry;
+            FS_INSTALL_LOG_STATE->best_flags = (uint8_t)(
+                (object.hasLongName ? 1u : 0u) |
+                (object.lfnMalformed ? 2u : 0u) |
+                (want == AFATFS_OBJECT_DIRECTORY ? 4u : 0u));
+#endif
             found = 1u;
         }
     }
     afatfs_findLastObject(dir, &fs_install_finder);
+    if (found)
+        FS_INSTALL_LOG('P', FS_INSTALL_LOG_STATE->best_flags,
+                       (uint16_t)FS_INSTALL_LOG_STATE->best_pos.entryIndex,
+                       FS_INSTALL_LOG_STATE->best_pos.sectorNumberPhysical);
     *found_out = found;
     return 1u;
 }
@@ -25591,16 +26104,21 @@ static uint8_t filesystem_installFrames(afatfsFilePtr_t file,
 }
 
 /*
- * Install one sample file (S087 stage C).
+ * Install one sample file (S087 stage C; S107 outcome record).
  *
  * What:       parse, begin, stream, finish; a failure aborts only this item.
+ *             S107: one exit per outcome so the DEV trace records which step
+ *             stopped the item (FS_INSTALL_S_*), with the sample flash left.
  * Why:        S087 P0 §5.2: one unreadable file skips that item, not the
  *             install. The zero pad and gain code are written by
- *             SampleInstall.c.
+ *             SampleInstall.c. Any parse refusal, I/O included, still skips
+ *             only this item (unlike a table frame, nothing else depends on
+ *             it).
  * Inputs:     short alias (cwd is the containing folder), display name.
- * Outputs:    1 installed, 0 skipped.
+ * Outputs:    1 installed, 0 skipped. DEV: one 'S' record.
  * Accessors:  filesystem_installSampleFolder().
- * Affiliates: filesystem_parseWav(), SampleInstall.h.
+ * Affiliates: filesystem_parseWavReason(), SampleInstall.h,
+ *             sampleInstall_bytesFree().
  */
 static uint8_t filesystem_installSampleFile(const char *short_name,
                                             const char *display_name)
@@ -25609,20 +26127,27 @@ static uint8_t filesystem_installSampleFile(const char *short_name,
     afatfsFilePtr_t file;
     char name[SAMPLE_DISPLAY_NAME_LEN];
     uint32_t frames;
+    uint8_t step __attribute__((unused));   /* read by the DEV trace only */
 
-    if (!filesystem_parseWav(short_name, SAMPLE_INSTALL_KIND_SAMPLE, &wav))
-        return 0u;
+    step = FS_INSTALL_S_PARSE;
+    if (filesystem_parseWavReason(short_name, SAMPLE_INSTALL_KIND_SAMPLE,
+                                  &wav) != FS_WAV_OK)
+        goto skipped;
+    step = FS_INSTALL_S_NO_FRAMES;
     if (wav.fmt.block_align == 0u)
-        return 0u;
+        goto skipped;
     frames = wav.data_bytes / wav.fmt.block_align;
     if (frames == 0u)
-        return 0u;
+        goto skipped;
     storage_displayNameFromLfn(name, display_name, 1u);
+    step = FS_INSTALL_S_BEGIN;
     if (!sampleInstall_beginSample(name, frames, &wav.fmt))
-        return 0u;
+        goto skipped;
+    step = FS_INSTALL_S_OPEN;
     file = filesystem_blockOpen(short_name);
     if (file == NULL)
         goto fail;
+    step = FS_INSTALL_S_STREAM;
     if (!filesystem_installFrames(file, wav.data_offset, frames,
                                   wav.fmt.block_align,
                                   SAMPLE_INSTALL_KIND_SAMPLE)) {
@@ -25630,31 +26155,101 @@ static uint8_t filesystem_installSampleFile(const char *short_name,
         goto fail;
     }
     (void)filesystem_blockClose(file);
+    step = FS_INSTALL_S_FINISH;
     if (!sampleInstall_finishSample(wav.loop_start, wav.loop_end,
                                     wav.has_loop))
         goto fail;
+    FS_INSTALL_LOG('S', FS_INSTALL_S_INSTALLED, 0u, sampleInstall_bytesFree());
     return 1u;
 
 fail:
     sampleInstall_abortItem();
+skipped:
+    FS_INSTALL_LOG('S', step, 0u, sampleInstall_bytesFree());
     return 0u;
 }
 
 /*
- * Install one wavetable folder (S087 stage C).
+ * Classify one file of a wavetable folder (S107).
  *
- * What:       pass 1 counts the folder's .wav files and fixes the frame length
- *             and source format (S093 P8: 16- or 24-bit; an 8-bit file fails
- *             filesystem_parseWav() and is not counted, so an 8-bit folder
- *             installs nothing and a mixed one fails pass 2); pass 2 streams
- *             the frames in natural order. A folder with no frames, mixed
- *             lengths or mixed formats installs nothing.
+ * What:       parses the file and returns its table verdict:
+ *             FS_TABLE_FILE_TAKE      a usable frame: frames in
+ *                                     WAVETABLE_FRAME_MIN..MAX and, once the
+ *                                     table's first frame is known
+ *                                     (frame_len != 0), the same frame length,
+ *                                     bits and channels as that frame;
+ *             FS_TABLE_FILE_SKIP      not a usable WAV (any non-I/O parse
+ *                                     reason, or block_align 0);
+ *             FS_TABLE_FILE_IO        the parse hit I/O (FS_WAV_IS_IO());
+ *             FS_TABLE_FILE_MISMATCH  usable, but its length is out of range
+ *                                     or differs from the table's.
+ * Why:        the counting pass and the writing pass must apply the same test.
+ *             Before S107 the writing pass ended the table on any parse
+ *             refusal, so a .wav-named file that the counting pass had
+ *             skipped (an AppleDouble companion, `._choir_00.wav`, shown by
+ *             its 8.3 alias when its VFAT chain is damaged) dropped the whole
+ *             table whenever it sorted before the last frame.
+ * Inputs:     short_name (cwd = the folder); first, the table's first frame
+ *             (ignored while frame_len is 0); frame_len, 0 before the first
+ *             frame is known; wav, the parse output.
+ * Outputs:    the verdict; wav filled by the parse.
+ * Accessors:  filesystem_installWavetableHere() (both passes).
+ * Affiliates: filesystem_parseWavReason(), WAVETABLE_FRAME_MIN/MAX.
+ */
+static uint8_t filesystem_installTableFile(const char *short_name,
+                                           const fs_install_wav_t *first,
+                                           uint16_t frame_len,
+                                           fs_install_wav_t *wav)
+{
+    const uint8_t reason = filesystem_parseWavReason(
+        short_name, SAMPLE_INSTALL_KIND_WAVETABLE, wav);
+    uint32_t frames;
+
+    if (FS_WAV_IS_IO(reason))
+        return FS_TABLE_FILE_IO;
+    if (reason != FS_WAV_OK || wav->fmt.block_align == 0u)
+        return FS_TABLE_FILE_SKIP;
+    frames = wav->data_bytes / wav->fmt.block_align;
+    if (frames < WAVETABLE_FRAME_MIN || frames > WAVETABLE_FRAME_MAX)
+        return FS_TABLE_FILE_MISMATCH;
+    if (frame_len != 0u &&
+        ((uint16_t)frames != frame_len ||
+         wav->fmt.bits != first->fmt.bits ||
+         wav->fmt.channels != first->fmt.channels))
+        return FS_TABLE_FILE_MISMATCH;
+    return FS_TABLE_FILE_TAKE;
+}
+
+/*
+ * Install one wavetable folder (S087 stage C; S107 shared skip rule).
+ *
+ * What:       pass 1 counts the folder's usable .wav files and fixes the frame
+ *             length and source format (S093 P8: 16- or 24-bit; an 8-bit file
+ *             is refused by sampleInstall_acceptFormat() and skipped); pass 2
+ *             streams the frames in natural order. Both passes classify each
+ *             file with filesystem_installTableFile():
+ *               TAKE      pass 1 counts it, pass 2 writes it;
+ *               SKIP      both passes step over it (S107: pass 2 used to end
+ *                         the table here);
+ *               IO        pass 1 refuses the table, pass 2 aborts it;
+ *               MISMATCH  pass 1 refuses the table (mixed lengths or formats,
+ *                         S087 A16, unchanged); in pass 2 it can only mean the
+ *                         file changed since pass 1, so the table aborts.
+ *             A folder with no usable frame installs nothing.
  * Why:        S087 P0 §5.2, A16, A24: one folder = one table, one frame length
- *             per table, first frame = the modulator list entry.
- * Inputs:     open folder handle (cwd = that folder), folder display name.
- * Outputs:    1 installed, 0 nothing installed.
+ *             per table, first frame = the modulator list entry. S107: the
+ *             SD_CARD_WT tables `ac_choir`/`ac_strings` were dropped because a
+ *             file pass 1 skipped ended pass 2 (written != count ->
+ *             sampleInstall_abortItem()).
+ * Inputs:     open folder handle (cwd = that folder), folder display name,
+ *             depth (index into the per-level name arrays).
+ * Outputs:    1 installed, 0 nothing installed. DEV: 'T' records for each
+ *             pass-1 skip or refusal, the pass-1 total, a begin refusal, each
+ *             pass-2 frame written or skipped, an abort (with its step) and
+ *             the installed table.
  * Accessors:  filesystem_installWavetableFolder().
- * Affiliates: storage_naturalCompare(), SampleInstall.h.
+ * Affiliates: filesystem_installTableFile(), filesystem_installPick(),
+ *             storage_naturalCompare(), SampleInstall.h.
  */
 static uint8_t filesystem_installWavetableHere(afatfsFilePtr_t dir,
                                                const char *display_name,
@@ -25667,6 +26262,7 @@ static uint8_t filesystem_installWavetableHere(afatfsFilePtr_t dir,
     uint8_t found = 0u;
     uint8_t ok = 1u;
     uint8_t pick_ok;
+    uint8_t verdict;
     char name[SAMPLE_DISPLAY_NAME_LEN];
 
     memset(&first, 0, sizeof(first));
@@ -25680,22 +26276,14 @@ static uint8_t filesystem_installWavetableHere(afatfsFilePtr_t dir,
         }
         if (!found)
             break;
-        if (filesystem_parseWav(fs_install_best_short[depth],
-                                SAMPLE_INSTALL_KIND_WAVETABLE, &wav) &&
-            wav.fmt.block_align != 0u) {
-            uint32_t frames = wav.data_bytes / wav.fmt.block_align;
-
-            if (frames < WAVETABLE_FRAME_MIN || frames > WAVETABLE_FRAME_MAX) {
-                ok = 0u;
-                break;
-            }
+        verdict = filesystem_installTableFile(fs_install_best_short[depth],
+                                              &first, frame_len, &wav);
+        if (verdict == FS_TABLE_FILE_TAKE) {
             if (count == 0u) {
                 first = wav;
-                frame_len = (uint16_t)frames;
+                frame_len = (uint16_t)(wav.data_bytes / wav.fmt.block_align);
                 count = 1u;
-            } else if ((uint16_t)frames == frame_len &&
-                       wav.fmt.bits == first.fmt.bits &&
-                       wav.fmt.channels == first.fmt.channels) {
+            } else if (count < WAVETABLE_MAX_FRAMES) {
                 /*
                  * Frame cap without a stall (S087 P1).
                  *
@@ -25708,57 +26296,92 @@ static uint8_t filesystem_installWavetableHere(afatfsFilePtr_t dir,
                  *             the modal install hung with audio suspended.
                  * Affiliates: filesystem_installPick(); WAVETABLE_MAX_FRAMES.
                  */
-                if (count < WAVETABLE_MAX_FRAMES)
-                    count++;
-            } else {
-                ok = 0u;   /* mixed length or format: install nothing */
-                break;
+                count++;
             }
+        } else if (verdict == FS_TABLE_FILE_SKIP) {
+            FS_INSTALL_LOG('T', FS_INSTALL_T_PASS1_SKIP, count, 0u);
+        } else {
+            /* I/O, or mixed length/format/range: install nothing */
+            FS_INSTALL_LOG('T', FS_INSTALL_T_PASS1_REFUSED, count, verdict);
+            ok = 0u;
+            break;
         }
         filesystem_installCopyName(fs_install_last[depth],
                                    FS_INSTALL_NAME_MAX,
                                    fs_install_best[depth]);
     }
+    FS_INSTALL_LOG('T', FS_INSTALL_T_PASS1_DONE, count, frame_len);
     if (!ok || count == 0u)
         return 0u;
 
     storage_displayNameFromLfn(name, display_name, 0u);
-    if (!sampleInstall_beginWavetable(name, frame_len, count, &first.fmt))
+    if (!sampleInstall_beginWavetable(name, frame_len, count, &first.fmt)) {
+        FS_INSTALL_LOG('T', FS_INSTALL_T_BEGIN_REFUSED, count, frame_len);
         return 0u;
+    }
     fs_install_last[depth][0] = '\0';
     {
         uint8_t written = 0u;
+        uint8_t step __attribute__((unused)) = FS_INSTALL_STEP_FINISH;
 
         while (written < count) {
             afatfsFilePtr_t file;
 
             pick_ok = filesystem_installPick(dir, AFATFS_OBJECT_FILE, depth,
                                              fs_install_last[depth], &found);
-            if (!pick_ok || !found)
+            if (!pick_ok || !found) {
+                step = FS_INSTALL_STEP_PICK;
                 break;
-            if (!filesystem_parseWav(fs_install_best_short[depth],
-                                     SAMPLE_INSTALL_KIND_WAVETABLE, &wav))
+            }
+            verdict = filesystem_installTableFile(fs_install_best_short[depth],
+                                                  &first, frame_len, &wav);
+            if (verdict == FS_TABLE_FILE_SKIP) {
+                /*
+                 * Skip what pass 1 skipped (S107).
+                 *
+                 * What: a file that is not a usable WAV advances the "last"
+                 * name and is not written, exactly as in pass 1.
+                 * Why: pass 1 did not count it, so written can still reach
+                 * count; ending here dropped the table (the SD_CARD_WT
+                 * ac_choir/ac_strings failure).
+                 */
+                FS_INSTALL_LOG('T', FS_INSTALL_T_FRAME_SKIPPED, written, 0u);
+                filesystem_installCopyName(fs_install_last[depth],
+                                           FS_INSTALL_NAME_MAX,
+                                           fs_install_best[depth]);
+                continue;
+            }
+            if (verdict != FS_TABLE_FILE_TAKE) {
+                step = (verdict == FS_TABLE_FILE_IO) ? FS_INSTALL_STEP_PARSE_IO
+                                                     : FS_INSTALL_STEP_CHANGED;
                 break;
+            }
             file = filesystem_blockOpen(fs_install_best_short[depth]);
-            if (file == NULL)
+            if (file == NULL) {
+                step = FS_INSTALL_STEP_OPEN;
                 break;
+            }
             if (!filesystem_installFrames(file, wav.data_offset, frame_len,
                                           wav.fmt.block_align,
                                           SAMPLE_INSTALL_KIND_WAVETABLE)) {
                 (void)filesystem_blockClose(file);
+                step = FS_INSTALL_STEP_STREAM;
                 break;
             }
             (void)filesystem_blockClose(file);
+            FS_INSTALL_LOG('T', FS_INSTALL_T_FRAME_WRITTEN, written, 0u);
             filesystem_installCopyName(fs_install_last[depth],
                                        FS_INSTALL_NAME_MAX,
                                        fs_install_best[depth]);
             written++;
         }
         if (written != count || !sampleInstall_finishWavetable()) {
+            FS_INSTALL_LOG('T', FS_INSTALL_T_ABORT, written, step);
             sampleInstall_abortItem();
             return 0u;
         }
     }
+    FS_INSTALL_LOG('T', FS_INSTALL_T_INSTALLED, count, frame_len);
     return 1u;
 }
 
@@ -25781,6 +26404,10 @@ static void filesystem_installSampleFolder(afatfsFilePtr_t dir, uint8_t depth)
 
     if (!filesystem_blockChdir(dir))
         return;
+    /* S107 DEV trace: the folder was entered; dump its raw entries before the
+     * first pick (filesystem_installLogDump()). */
+    FS_INSTALL_LOG('D', 's', depth, 0u);
+    FS_INSTALL_LOG_DUMP(dir);
     fs_install_last[depth][0] = '\0';
     for (;;) {
         if (!filesystem_installPick(dir, AFATFS_OBJECT_FILE, depth,
@@ -25789,6 +26416,7 @@ static void filesystem_installSampleFolder(afatfsFilePtr_t dir, uint8_t depth)
             break;
         (void)filesystem_installSampleFile(fs_install_best_short[depth],
                                            fs_install_best[depth]);
+        FS_INSTALL_LOG_SYNC();   /* S107: the item's records reach the card */
         filesystem_installCopyName(fs_install_last[depth],
                                    FS_INSTALL_NAME_MAX,
                                    fs_install_best[depth]);
@@ -25838,8 +26466,13 @@ static void filesystem_installWavetableFolder(afatfsFilePtr_t dir,
 
     if (!filesystem_blockChdir(dir))
         return;
+    /* S107 DEV trace: the folder was entered; dump its raw entries before the
+     * table's first pick (filesystem_installLogDump()). */
+    FS_INSTALL_LOG('D', 'w', depth, 0u);
+    FS_INSTALL_LOG_DUMP(dir);
     filesystem_installCopyName(name, sizeof(name), display_name);
     (void)filesystem_installWavetableHere(dir, name, depth);
+    FS_INSTALL_LOG_SYNC();   /* S107: the table's records reach the card */
     if ((uint8_t)(depth + 1u) >= FS_INSTALL_DEPTH)  /* S087 P1: children must index < FS_INSTALL_DEPTH */
         return;
     fs_install_last[depth][0] = '\0';
@@ -25877,9 +26510,12 @@ static void filesystem_installWavetableFolder(afatfsFilePtr_t dir,
  *             retired (every sample can loop, A6).
  * Inputs:     the card; the 512 B sample_io_buf.
  * Outputs:    catalogue v3; counts for the result screen; 1 on success.
+ *             S107 DEV: root smpload.bin, the install trace (opened before
+ *             sampleInstall_begin(), closed before the name cache is
+ *             returned; record table above filesystem_installLogWrite()).
  * Accessors:  menu_loadSamplesModal().
  * Affiliates: SampleInstall.h, storage_naturalCompare(),
- *             filesystem_parseWav(), filesystem_blockOpenDirLfn(),
+ *             filesystem_parseWavReason(), filesystem_blockOpenDirLfn(),
  *             FILESYSTEM_SPEC.md.
  * RAM:        per depth level (3): last/best names, best short alias, one
  *             object finder: part of R-C3.
@@ -25922,7 +26558,24 @@ uint8_t filesystem_installUserContentBlocking(void)
     status = FS_STATUS_BUSY;
     current_op = FS_INTERNAL_OP_NONE;
 
+#if DEV_MODE_LOGGING
+    /*
+     * Start the install trace (S107).
+     *
+     * What: opens root smpload.bin in the borrowed (just cleared) name-cache
+     * tail state, then records 'H' (log version, catalogue version, sample
+     * flash free after the erase).
+     * Why: the erase and every walker step are then inside the log; the
+     * name cache is borrowed above, so the log state exists from here until
+     * filesystem_installLogClose() below.
+     * Inputs: cwd = root (idle facade; "samples" below opens relative to it
+     * too). Outputs: the open log, or none (the install is unaffected).
+     */
+    filesystem_installLogOpen();
+#endif
     sampleInstall_begin();
+    FS_INSTALL_LOG('H', FS_INSTALL_LOG_VERSION, SAMPLE_CATALOGUE_VERSION,
+                   sampleInstall_bytesFree());
 
     dir = filesystem_blockOpenDirLfn("samples");
     if (dir != NULL) {
@@ -25938,6 +26591,11 @@ uint8_t filesystem_installUserContentBlocking(void)
     }
     if (!sampleInstall_commit())
         ok = 0u;
+#if DEV_MODE_LOGGING
+    /* S107: 'C' and 'E', then close and drain smpload.bin while the name
+     * cache (which holds the log state) is still borrowed. */
+    filesystem_installLogClose(ok);
+#endif
     /* S093 P8: return the name cache (cleared, domain NONE) */
     filesystem_returnNameCacheScratch();
 

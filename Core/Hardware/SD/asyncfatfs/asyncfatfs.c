@@ -2919,9 +2919,28 @@ void afatfs_findFirstObject(afatfsFilePtr_t directory,
     afatfs_objectScanReset(finder);
 }
 
-afatfsOperationStatus_e afatfs_findNextObject(afatfsFilePtr_t directory,
-                                              afatfsObjectFinder_t *finder,
-                                              afatfsObjectInfo_t *object)
+/*
+ * Object iterator body with an explicit host-metadata policy (S107).
+ *
+ * What: the former afatfs_findNextObject() body, unchanged except that the
+ * host-name filter at its end runs only when hideHost is nonzero.
+ * Why: product scanners must never see host bookkeeping files
+ * (fat_isHostMetadataName()), but destructive traversal must see every child
+ * or a deleted folder's hidden files keep their clusters allocated after
+ * the folder's entry is retired (a leak on every Mac-touched Kit, Scene or
+ * Bank replace). Keeping one body with a flag, rather than a second public
+ * iterator, means no future scanner can pick the unfiltered form by mistake.
+ * Inputs: as afatfs_findNextObject(); hideHost 1 = hide host names, 0 = return
+ * every concrete object.
+ * Outputs: as afatfs_findNextObject().
+ * Accessors: afatfs_findNextObject() (hideHost 1; every product scanner) and
+ * afatfs_deleteTreeContinue() (hideHost 0; its SCAN phase only).
+ * Affiliates: fat_isHostMetadataName(); afatfsObjectFinder_t is unchanged,
+ * because the policy is an argument, not finder state.
+ */
+static afatfsOperationStatus_e afatfs_findNextObjectPolicy(
+    afatfsFilePtr_t directory, afatfsObjectFinder_t *finder,
+    afatfsObjectInfo_t *object, uint8_t hideHost)
 {
     /*
      * Return the next concrete file/directory object from a FAT directory.
@@ -3030,33 +3049,35 @@ afatfsOperationStatus_e afatfs_findNextObject(afatfsFilePtr_t directory,
         }
 
         /*
-         * Skip macOS AppleDouble resource-fork files.
+         * Skip host-OS metadata objects (S060 AppleDouble filter; S107 list).
          *
-         * What: rejects any directory object whose resolved display name
-         * begins with the two-character sequence `._` and continues the
-         * scan to the next physical entry. Why: macOS creates hidden
-         * `._<filename>` shadow files on FAT/exFAT volumes to store
-         * extended attributes and resource forks. These files carry the
-         * same extension as their companion data file (e.g. `._kick.drm`
-         * alongside `kick.drm`), so every higher-layer classifier that
-         * matches by extension — instrument type, library scan, filename
-         * repair — would misidentify them as user content. Filtering at
-         * this level makes AppleDouble files invisible to all directory
-         * consumers: repair, scan, index, save, load, and any future
-         * enumerator. The two-byte `._` prefix is the canonical
-         * AppleDouble signature defined by Apple's legacy resource-fork
-         * transport; no user-created content on this product uses it.
-         * Inputs: the finalized display name from any of the three
-         * preceding resolution paths (verified LFN, malformed-LFN
-         * fallback, or bare SFN). Output: the object is discarded and
-         * the finder advances to the next raw entry. Affiliates:
-         * afatfs_isStructuralDotEntry() (analogous structural filter),
-         * filesystem_instrumentStemIsUsable() (backup guard retained in
-         * filesystem_repairBuildCandidate), and
-         * filesystem_recordInstrumentFile().
+         * What: when hideHost is set, rejects any object whose resolved
+         * display name fat_isHostMetadataName() reports as host bookkeeping
+         * (macOS `._*` AppleDouble companions, `.DS_Store`, `.Spotlight-V100`,
+         * `.fseventsd`, `.Trashes`, `com.apple.*`, `__MACOSX`, Windows
+         * `System Volume Information` / `$RECYCLE.BIN` / `Thumbs.db` /
+         * `desktop.ini`, Linux `.Trash-*`, ...) and continues with the next
+         * physical entry.
+         * Why: these files often carry a product extension (`._kick.drm`
+         * beside `kick.drm`, `._choir_00.wav` beside a wavetable frame), so
+         * every classifier that matches by extension (Instrument type, library
+         * scan, name repair, the sample installer) would take them for user
+         * content. Filtering once here hides them from every directory
+         * consumer. Product dot-files (`.hcindex`, `.hcnames`, `.patNNx`, ...)
+         * are not on the list and stay visible.
+         * Inputs: the finalized display name from any of the three resolution
+         * paths above (verified LFN, malformed-LFN fallback, bare SFN; both
+         * fallbacks copy shortName into displayName, so one test covers all
+         * three). A host name behind a damaged VFAT chain resolves to its 8.3
+         * alias (e.g. `_CHOIR~1.WAV`), which cannot be recognised; the
+         * installer's own skip rule covers that case.
+         * Output: the object is discarded and the finder advances.
+         * Affiliates: fat_isHostMetadataName(), afatfs_isStructuralDotEntry()
+         * (the analogous structural filter), afatfs_deleteTreeContinue()
+         * (hideHost 0), filesystem_instrumentStemIsUsable() (backup guard in
+         * filesystem_repairBuildCandidate()), filesystem_recordInstrumentFile().
          */
-        if (object->id.displayName[0] == '.' &&
-            object->id.displayName[1] == '_') {
+        if (hideHost && fat_isHostMetadataName(object->id.displayName)) {
             afatfs_objectScanReset(finder);
             continue;
         }
@@ -3064,6 +3085,25 @@ afatfsOperationStatus_e afatfs_findNextObject(afatfsFilePtr_t directory,
         afatfs_objectScanReset(finder);
         return AFATFS_OPERATION_SUCCESS;
     }
+}
+
+afatfsOperationStatus_e afatfs_findNextObject(afatfsFilePtr_t directory,
+                                              afatfsObjectFinder_t *finder,
+                                              afatfsObjectInfo_t *object)
+{
+    /*
+     * Public object iterator: host-metadata objects hidden (S107).
+     *
+     * What: afatfs_findNextObjectPolicy() with hideHost = 1. Contract and
+     * outputs unchanged since S060, apart from the wider hidden list.
+     * Why: every product scanner (filesystem.c, the boot reader, the sample
+     * installer, rename/remove name matching) must see the same filtered view.
+     * Inputs/outputs: as afatfs_findNextObjectPolicy().
+     * Accessors: filesystem.c directory scans, filesystem_blockFindNextObject(),
+     * afatfs_renameObjectContinue(), afatfs_removeObjectsContinue().
+     * Affiliates: afatfs_deleteTreeContinue() is the one unfiltered caller.
+     */
+    return afatfs_findNextObjectPolicy(directory, finder, object, 1u);
 }
 
 void afatfs_findLastObject(afatfsFilePtr_t directory,
@@ -7521,7 +7561,25 @@ static void afatfs_deleteTreeContinue(afatfsFile_t *file)
             goto doMore;
 
         case AFATFS_DELETE_TREE_SCAN:
-            status = afatfs_findNextObject(file, &op->finder, &object);
+            /*
+             * Scan every child, host-metadata objects included (S107).
+             *
+             * What: the unfiltered iterator, so `._*`, `.DS_Store` and the
+             * other fat_isHostMetadataName() objects inside a folder being
+             * deleted are visited and freed like any other child.
+             * Why: with the filter, such a folder scanned as empty and was
+             * retired while its hidden files kept their cluster chains: lost
+             * card space on every Delete or replace of a Mac-touched Kit,
+             * Scene or Bank folder. Before S107 only `._*` was hidden here;
+             * the other names were already visible to this scan.
+             * Inputs/outputs: as before; a host child with a damaged VFAT run
+             * still stops the delete through afatfs_validateObjectInfo()
+             * below, exactly as a damaged product child does.
+             * Affiliates: afatfs_findNextObjectPolicy(),
+             * filesystem_deleteSlotDirectory_tick() (the only caller of
+             * afatfs_deleteTree()).
+             */
+            status = afatfs_findNextObjectPolicy(file, &op->finder, &object, 0u);
             if (status == AFATFS_OPERATION_IN_PROGRESS)
                 return;
             /*

@@ -180,3 +180,39 @@ uint8_t fat_calculateFilenameCaseFlags(const char *filename);
 void fat_applyFilenameCaseFlags(char *filename, uint8_t ntReserved);
 void fat_convertFilenameToFATStyle(const char *filename, uint8_t *fatFilename);
 void fat_convertFATStyleToFilename(const char *fatFilename, char *filename);
+
+/*
+ * Host-OS metadata names (S107).
+ *
+ * What: returns 1 when one directory component is a name a host operating
+ * system writes onto removable FAT media for its own bookkeeping, 0 for every
+ * other name. Matching is ASCII case-insensitive.
+ *   Prefixes: "._" (macOS AppleDouble companions), ".Trash-" (Linux desktop
+ *             trash), "com.apple." and ".com.apple." (macOS metadata files).
+ *   Exact:    ".DS_Store", ".Spotlight-V100", ".fseventsd", ".Trashes",
+ *             ".TemporaryItems", ".apdisk", ".VolumeIcon.icns", "__MACOSX",
+ *             "System Volume Information", "$RECYCLE.BIN", "Thumbs.db",
+ *             "desktop.ini".
+ * Why: none of these objects is product content, but product scanners
+ * classify by extension or numbered prefix, so a host file such as
+ * `._kick.drm` or `._choir_00.wav` can be taken for user content (S060 boot
+ * repair failure; S107 wavetable folders dropped by the installer). The list
+ * is explicit because product files start with '.' too (`.hcindex`,
+ * `.hcnames`, `.hcnamtmp`, `.hcprms1/2`, `.patNNx`, `.hctmp.<ext>`), so hiding
+ * every dot-name is not possible.
+ * Product names that could collide: product files are numbered folders, an
+ * 8-character stem plus a product extension, the fixed dot-files above, or
+ * user .wav files. No exact name can equal one of these, and no 8-character
+ * stem can reach "com.apple." (10 characters). A stem typed on the front panel
+ * that begins "._" or ".Trash-" is hidden like a host file ("._" has been
+ * hidden since S060).
+ * Inputs: one NUL-terminated display component, never a path; NULL -> 0.
+ * Outputs: 1 hide, 0 show. Pure: no state, no I/O.
+ * Accessors: afatfs_findNextObject() (through its hide policy) and
+ * filesystem_scanScenes_tick() (the raw /Scene scan).
+ * Affiliates: afatfs_deleteTreeContinue() deliberately iterates without this
+ * filter, so host files inside a deleted product folder are freed with it;
+ * tools/dsp_test/modules/host_metadata.c (host laws HM-1..HM-4);
+ * tools/smpload_decode.py (mirrors the list to mark hidden entries).
+ */
+uint8_t fat_isHostMetadataName(const char *name);

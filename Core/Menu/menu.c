@@ -208,6 +208,9 @@ static void menu_traceInstrumentEntry(uint8_t phase, uint8_t failed);
 static void menu_processPendingPageSwitch(void);
 static void menu_requestInstrumentIndexLoad(instrument_type_t type);
 static uint8_t menu_requestLoadCommandFinalIndexRestore(void);
+/* Timed 2 s overlay hold: the stale-settings warning and, since S107, the
+ * Load:[Samples] result screen (menu_loadSamplesModal()) start it;
+ * menu_pollPresetStatus() releases it. */
 static uint8_t menu_staleWarningActive = 0;
 static uint16_t menu_staleWarningStart = 0;
 static uint8_t menu_pendingAllStaleWarning = 0;
@@ -1205,6 +1208,28 @@ static void menu_loadSamplesModal(void)
         counts[9] = '\0';
         lcd_string(counts);
     }
+    /*
+     * Hold the result screen for 2 s (S107).
+     *
+     * What: starts the stale-settings warning's timed hold over this screen:
+     * menu_storageBusy holds input off, and menu_pollPresetStatus() returns
+     * before its pending-repaint path until MENU_STALE_WARNING_MS (2,000 ms)
+     * has passed, then clears menu_storageBusy and repaints the Load page.
+     * Why: menu_finishLoadSaveCommand() / menu_resetSaveParameters() above
+     * already repainted, or queued a repaint of, the Load page; without the
+     * hold it replaced this screen at once. The hold is shared rather than
+     * duplicated: same length, same release, no new RAM, and the stale path
+     * is unchanged (a second copy of the branch cost 136 B of flash). The
+     * screen text is unchanged. No busy-wait: the main loop, LEDs, audio and
+     * the filesystem facade keep running.
+     * Inputs: time_sysTick. Outputs: menu_storageBusy = 1,
+     * menu_staleWarningActive = 1, menu_staleWarningStart.
+     * Affiliates: menu_pollPresetStatus() (the stale-warning release branch),
+     * menu_showStaleSettingsWarning() (the other starter of the same hold).
+     */
+    menu_storageBusy = 1u;
+    menu_staleWarningActive = 1u;
+    menu_staleWarningStart = time_sysTick;
 }
 
 /* -----------------------------------------------------------------------

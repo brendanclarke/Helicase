@@ -79,7 +79,7 @@ GEN_HOST_INC := -I. -I$(GEN) -I$(ROOT) -I$(ROOT)/Core \
         tetrakt tetrakt_tables tetrakt_cpu_check katran katran_tables katran_cpu_check \
         distortion dist_makeup_table scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space \
         seq_scenemask im_typeguard scene_targets scene_gen scene_replaced gen_engine menu_genfield \
-        gen_arp
+        gen_arp host_metadata
 all: oscillator modulation voice_control vc_strip sequencer seq_steplen seq_conditions seq_tempo seq_rollclass instrument_manager im_trigger samples \
      sampleoptimize run_modes special_tags stock_tables voicefold fold_tables pwm_tables \
      crumpbit crumpbit_tables alkaline alkaline_tables alk_post_tables lfo lfo_rate_table \
@@ -87,7 +87,7 @@ all: oscillator modulation voice_control vc_strip sequencer seq_steplen seq_cond
      katran katran_tables \
      buscomp scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space \
      seq_scenemask im_typeguard scene_targets scene_gen scene_replaced gen_engine menu_genfield \
-     gen_arp
+     gen_arp host_metadata
 
 # S101 P3: the Spc chain's spatializer and the Cymbal/HiHat LP (voiceSpace.c),
 # laws SP-RING .. LP1-STAB (modules/voice_space.c), and two breaks that must
@@ -1230,6 +1230,33 @@ samples: | $(GEN)
 	@if ./build/samples_break_rows >/dev/null 2>&1; then \
 	  echo "samples_break_rows: FAILED (H = 16 kernel not caught)"; exit 1; \
 	else echo "samples_break_rows: caught (rows law 4 fails as expected)"; fi
+
+# S107: the host-metadata name predicate (laws HM-* in modules/host_metadata.c),
+# extracted from fat_standard.c. Break 1: every hidden verdict returns 0 (HM-1
+# must fail). Break 2: exact names also match as prefixes (HM-3 must fail).
+host_metadata: | $(GEN)
+	$(EX) --src $(ROOT)/Core/Hardware/SD/asyncfatfs/fat_standard.c \
+	  --func fat_isHostMetadataName --out $(GEN)/hm_func.c
+	$(HOSTCC) $(HOSTFLAGS) modules/host_metadata.c -o build/host_metadata
+	./build/host_metadata
+	mkdir -p build/break_hm1 build/break_hm2
+	sed 's/return 1u;/return 0u;/' $(GEN)/hm_func.c > build/break_hm1/hm_func.c
+	@! grep -q 'return 1u;' build/break_hm1/hm_func.c || \
+	  { echo "host_metadata_break1: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_hm1 $(HOSTFLAGS) modules/host_metadata.c \
+	  -o build/host_metadata_break1
+	@if ./build/host_metadata_break1 >/dev/null 2>&1; then \
+	  echo "host_metadata_break1: FAILED (hidden names not caught)"; exit 1; \
+	else echo "host_metadata_break1: caught (HM-1 fails as expected)"; fi
+	sed 's/i < nprefix || \*p == [^)]*)/1)/' $(GEN)/hm_func.c \
+	  > build/break_hm2/hm_func.c
+	@! grep -q 'i < nprefix ||' build/break_hm2/hm_func.c || \
+	  { echo "host_metadata_break2: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_hm2 $(HOSTFLAGS) modules/host_metadata.c \
+	  -o build/host_metadata_break2
+	@if ./build/host_metadata_break2 >/dev/null 2>&1; then \
+	  echo "host_metadata_break2: FAILED (exact names matched as prefixes)"; exit 1; \
+	else echo "host_metadata_break2: caught (HM-3 fails as expected)"; fi
 
 sampleoptimize:
 	python3 modules/sampleoptimize.py

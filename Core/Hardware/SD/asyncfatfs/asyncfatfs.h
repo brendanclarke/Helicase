@@ -462,6 +462,16 @@ afatfsOperationStatus_e afatfs_findNext(afatfsFilePtr_t directory, afatfsFinder_
 void afatfs_findLast(afatfsFilePtr_t directory);
 void afatfs_findFirstObject(afatfsFilePtr_t directory,
                             afatfsObjectFinder_t *finder);
+/*
+ * Next concrete object of a directory scan (S060; host list S107).
+ *
+ * Returns files and directories with LFN, deleted, volume-label, dot and
+ * terminator records consumed, and with host-OS metadata objects hidden
+ * (fat_isHostMetadataName(): macOS `._*`/`.DS_Store`/..., Windows
+ * `System Volume Information`/..., Linux `.Trash-*`). Product dot-files stay
+ * visible. afatfs_deleteTree() is the one internal walk that sees host
+ * objects, so it can free them with their folder.
+ */
 afatfsOperationStatus_e afatfs_findNextObject(afatfsFilePtr_t directory,
                                               afatfsObjectFinder_t *finder,
                                               afatfsObjectInfo_t *object);

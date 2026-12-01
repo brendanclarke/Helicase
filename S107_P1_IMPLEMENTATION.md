@@ -3,7 +3,7 @@
 **Date:** 2026-12-01 (review R1 the same day). **Branch:** `dev-ph8-generators`.
 **Base:** `a5cef9ee` code; HEAD is `eef542ba`, which adds only the two S107 documents, so
 every line number below still holds. **Plan:** `S107_P1_SAMPLE_FS_FIX.md` (R4); "P1 §n" and
-"P1 Dn" below refer to that plan. **Status:** schedule only. Not yet implemented.
+"P1 Dn" below refer to that plan. **Status:** implemented 2026-12-01 (see §12).
 **Gate:** device test (P1 §8).
 **Decisions (user, 2026-12-01):** R1-F accepted, so the S7 flash target is now ≤ 1,000 B
 (DEV image). A1–A12 are adopted as recommended.
@@ -2116,3 +2116,98 @@ As P1 §9, plus:
   and is not flushed by `afatfs_flush()` until the cursor leaves it, a seek, or close; a
   sector written from its start is not zero-filled; `AFATFS_SEEK_CUR` forward passes an
   absolute offset to `afatfs_fseekInternal()` (no caller today).
+
+## 12. Implementation log (2026-12-01)
+
+Implemented on the toolchain machine against `f52a2c4a`. Every code block in §2–§8 was
+inserted from this file's own text (verified by substring match afterwards), so the
+comment blocks and code are the schedule's, not a retyping. Builds: `make all` after
+each step, `make img` at the end, `make -C tools/dsp_test` for S6 and the full suite.
+
+### 12.1 Flash, per step (DEV image, `link_budget.py`)
+
+| Step | Flash (B) | Delta | Target | Notes |
+|---|---|---|---|---|
+| baseline | 731,780 | — | — | headroom 21,884, matches P1 §7 |
+| S1 predicate | 731,780 | 0 | — | unused at this point, LTO drops it |
+| + S2/S5 (iterator policy) | 732,172 | +392 | — | policy body + wrapper + `.h` comment |
+| + S4 (raw Scene scan) | 732,196 | +24 | — | +416 cumulative, matches R1 §10 exactly |
+| + S3/D5/S7 (installer, DEV) | 733,324 | +1,128 | S7 ≤ 1,000 | S3/D5 ≈168, S7 ≈960; matches §10 |
+| + S8 (A12 hold) | **733,356** | +32 | ≤ 64 | **matches §10; headroom 20,308 B** |
+| release, `DEV_MODE_LOGGING 0` | 715,732 | — | S7 = 0 | builds clean, no trace code |
+
+### 12.2 Host checks
+
+- `make -C tools/dsp_test host_metadata`: HM-1..HM-4 pass; break 1 caught (HM-1 fails);
+  break 2 caught (HM-3 fails, one expected `nprefix` unused-variable warning).
+- `make -C tools/dsp_test -k all`: only the two known failures remain —
+  `voice_control` (14 FAIL lines) and `alkaline` AL-OD0 (golden file missing).
+- `tools/smpload_decode.py`: prints usage (exit 2) with no argument; on synthetic logs,
+  a clean log ends at `E` (exit 0), an empty file reports EMPTY LOG, a zero header and a
+  truncated tail report "no end record" with the last confirmed sync point, and a
+  foreign/out-of-sequence `Y` stops decoding (all exit 1). An LFN + SFN directory dump
+  resolves to its display name and is marked hidden by the host filter.
+
+### 12.3 Notes
+
+- The DEV build inserts the §6.1 block before the WAV chunk walker; `filesystem.c`
+  therefore carries S3/D5/S7 together, as §6 intends. Release compiles the whole trace to
+  nothing (macros discard arguments unevaluated); the release build above proves it.
+- Two stale `filesystem_parseWav()` comment references (the `fs_install_wav_t` struct's
+  Accessors line and `filesystem_installUserContentBlocking()`'s Affiliates line) were
+  renamed to `filesystem_parseWavReason()` with the D5 rename; code references are all
+  converted (no old symbol remains).
+- Generated host artifacts under `tools/dsp_test/build/` (break copies, extracted
+  fragments) were refreshed by running the suite; they are outputs, not source edits.
+- Device gate (P1 §8, tests 1–10) is still required; nothing here was run on hardware.
+
+### 12.4 Independent check of the implementation (2026-12-01)
+
+Done by a second session on the toolchain machine, against the working tree on
+`f52a2c4a` with the S107 edits uncommitted. The tree was copied to the scratchpad, so no
+build or test output was written into the repository.
+
+- **Code against the schedule.** Each changed or new file was diffed against a copy of
+  the tree built from this schedule's own code blocks (§10a). The code is identical.
+  The only differences are:
+  - the two comment renames in §12.3 (`fs_install_wav_t` Accessors line;
+    `filesystem_installUserContentBlocking()` Affiliates line), which are correct;
+  - whitespace only. In `filesystem.c` the §6.1 block starts directly after the closing
+    `}` of the LFN helper, with no blank line before its `/*`, and leaves two blank lines
+    after its `#endif`. That is cosmetic; moving one blank line up restores the file's
+    usual spacing. `asyncfatfs.c` has no stray blank line before the public wrapper,
+    which is tidier than the reference copy.
+- **Firmware builds.** Both builds link, and neither adds a warning (the warning set
+  equals each baseline's):
+  - DEV image: **733,356 B**, headroom 20,308 B. ITCM is 15,424 B, unchanged.
+  - Release (`DEV_MODE_LOGGING 0`): 715,772 B. It contains no `filesystem_installLog*`
+    symbol (the DEV image has four, the others being inlined).
+- **Release row in §12.1.** The row reads 715,732 B. That is the release figure
+  *without* S8 (R1 measured 715,732 B for that build). With S8, as now in the tree, the
+  release image is 715,772 B: +624 B over the release baseline of 715,148 B.
+- **Image.** `make img` on the copy produced a `LXRV2_lxr02.img` that is byte-identical
+  to `build/LXRV2_lxr02.img` in the working tree (733,372 B). The image to be flashed
+  matches this source.
+- **Host tests.**
+  - `make -C tools/dsp_test -k all`: only the two known failures remain, `voice_control`
+    (14) and `alkaline` AL-OD0 (golden file missing).
+  - `host_metadata`: HM-1..HM-4 pass, and both break builds are caught.
+- **Decoder.** `tools/smpload_decode.py` is identical to §8. On R1's five synthetic logs:
+  - clean log: ends at `E`, exit 0;
+  - zero tail, foreign `Y`, junk tail: each stops at the stale bytes and reports "no end
+    record" after sync point 2, exit 1;
+  - empty file: reports EMPTY LOG, exit 1;
+  - no argument: prints usage, exit 2.
+- **Working-tree contents to note before the commit.**
+  - `tools/dsp_test/build/break_replaced/Core/Hardware/SD/filesystem.c` is tracked in
+    git and was regenerated by the host suite. It is a copy of `filesystem.c` (+791
+    lines), not a source edit.
+  - The new `tools/dsp_test/build/` outputs (`break_hm1/`, `break_hm2/`,
+    `gen/hm_func.c`, the three `host_metadata*` binaries) are untracked and are
+    regenerated by `make`.
+  - Committing these is the user's choice. Under the S093 rule, nothing in `build/` is
+    needed.
+- **Still open:** the device gate (P1 §8, tests 1–10). Nothing has run on hardware. Two
+  behaviours can only be checked there:
+  - the re-seek writing the log's last sector to the card (test 10);
+  - the open-handle guard leaving an empty `smpload.bin` when a slot is already held.
