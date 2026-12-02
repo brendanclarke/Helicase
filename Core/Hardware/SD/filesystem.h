@@ -308,6 +308,64 @@ uint8_t     filesystem_settleAutosaveBlocking(void);
 uint8_t     filesystem_trimDirectoryTailsBlocking(void);
 
 /*
+ * Library folders and library availability (S107 P3).
+ *
+ * filesystem_ensureLibraryFoldersBlocking(): boot only, right after the tail
+ * trim. Makes /Bank, /Kit, /Scene, /Pattern, /Instrument and every Instrument
+ * family root's folder exist. It only ever creates a missing directory: it
+ * never deletes, renames, truncates or writes inside an existing object, and
+ * a same-name file or a read failure refuses the create. Records which
+ * libraries are usable. Returns 1 when every folder exists.
+ *
+ * filesystem_cardMounted(): nonzero when boot mounted a card (READY volume).
+ *
+ * filesystem_libraryAvailable() / filesystem_instrumentLibraryAvailable():
+ * nonzero only with a mounted card and the library's folder confirmed by that
+ * step (a family member reads its root's folder). Every library save and
+ * index read refuses at once when zero; filesystem_start() refuses every
+ * operation without a mounted card.
+ *
+ * filesystem_publishUnavailableLibraryIndex() /
+ * filesystem_publishUnavailableInstrumentIndex(): when the library is not
+ * available and the facade is idle, tag the shared browser cache as an empty
+ * index of it (no card access) and return 1, so Menu's existing "index
+ * resident" paths show an empty list. Return 0 and change nothing when the
+ * library is available (or the facade is busy).
+ *
+ * filesystem_instrumentLibraryEmpty(): nonzero when the type's Load browser
+ * has no file: the library is unavailable, or the cache holds the type's
+ * complete index with no row. Menu offers the `-init-` row only then.
+ *
+ * filesystem_setLibraryUnavailableError(): loads the error code ("NoSD"
+ * without a card, "NoDir" with one) that menu_showFilesystemErrorOverlay()
+ * shows for a refused Save / Samples / Load command.
+ *
+ * filesystem_publishInstrumentSource(): RAM-only provenance for one voice slot
+ * in every Scene of scene_mask: the source word (INSTRUMENT_INIT or
+ * INSTRUMENT_DIRECT) plus the refreshed witness; INSTRUMENT_INIT also sets the
+ * slot's identity row to FS_INSTRUMENT_INIT_NAME. The next HCNAMES rewrite
+ * publishes it. Returns nonzero when a card is mounted (the Menu owes an
+ * HCNAMES write), zero without one (nothing is ever written).
+ *
+ * filesystem_seedInitInstrumentNames(): boot only, card mounted and nothing
+ * restored: stages INSTRUMENT_INIT on Scene 1's six Instrument rows.
+ */
+uint8_t     filesystem_ensureLibraryFoldersBlocking(void);
+uint8_t     filesystem_cardMounted(void);
+uint8_t     filesystem_libraryAvailable(fs_library_index_kind_t kind);
+uint8_t     filesystem_instrumentLibraryAvailable(instrument_type_t type);
+uint8_t     filesystem_publishUnavailableLibraryIndex(
+                fs_library_index_kind_t kind);
+uint8_t     filesystem_publishUnavailableInstrumentIndex(
+                instrument_type_t type);
+uint8_t     filesystem_instrumentLibraryEmpty(instrument_type_t type);
+void        filesystem_setLibraryUnavailableError(void);
+uint8_t     filesystem_publishInstrumentSource(uint16_t scene_mask,
+                                               uint8_t slot,
+                                               uint16_t source);
+void        filesystem_seedInitInstrumentNames(void);
+
+/*
  * Boot-time .hcprms candidate validation and winner selection.
  *
  * Returns nonzero when a valid winner matching the resident Bank exists.
@@ -1017,6 +1075,35 @@ enum {
 #define FS_RESIDENT_SOURCE_REFRESHED_FLAG    0x2000u
 #define FS_RESIDENT_SOURCE_DIRTY_FLAG        0x8000u
 #define FS_RESIDENT_SOURCE_VALUE_MASK        0x1fffu
+/*
+ * "-init-" Instrument source (S107 P3; card token `i`).
+ *
+ * What:       FS_RESIDENT_SOURCE_INSTRUMENT_INIT marks an Instrument row whose
+ *             slot holds instrumentManager_resetSlot()'s image of the row's
+ *             type: an Instrument committed by the Load browser's `-init-`
+ *             row, or Scene 1's boot default when nothing was restored. It
+ *             names no file. FS_INSTRUMENT_INIT_NAME is the eight-cell name
+ *             such a row shows and writes when it carries no name of its own.
+ * Why:        S107 P3 (user, 2026-12-01): an Instrument type with no file
+ *             still offers `-init-`, and a card-less session runs on reset
+ *             Instruments. The boot readers rebuild such a slot without
+ *             opening a file, so the source token decides, never the name: a
+ *             user file named `-init-` keeps an `@` source and loads as a file
+ *             (filesystem_instrumentStemIsUsable() accepts `-`).
+ * Value:      0x1ffa lies inside the 13-bit value field, above the Bank-child
+ *             range (0x1000..0x13E8) and below the other specials
+ *             (0x1ffb..0x1fff), so REFRESHED (0x2000) and DIRTY (0x8000) are
+ *             untouched. Valid on Instrument rows (33..128) only. AutoSave
+ *             carries it as a plain uint16_t (autosave_extractPayloadSource()).
+ * Affiliates: filesystem_residentSourceValid(), _parseResidentSourceToken(),
+ *             _formatResidentNameLine(), _resolveResidentSource(),
+ *             filesystem_residentInstrumentName(),
+ *             filesystem_bootReaderNarrowLoadInstrument(), the two boot
+ *             reader dispatch lists, filesystem_publishInstrumentSource(),
+ *             preset_initInstrumentForScenes().
+ */
+#define FS_RESIDENT_SOURCE_INSTRUMENT_INIT   0x1ffau
+#define FS_INSTRUMENT_INIT_NAME              "-init-  "
 
 /* Read, stage, or resolve one logical HCNAMES source without direct file I/O. */
 uint16_t filesystem_residentSource(uint16_t row);

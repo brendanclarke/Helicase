@@ -2261,6 +2261,40 @@ static struct {
 
 static uint8_t op_file_version = 0;
 static fs_mount_result_t fs_last_mount_result = FS_MOUNT_RESULT_UNKNOWN;
+/*
+ * Library availability (S107 P3; 2 B SRAM1 .bss, approved by the user on
+ * 2026-12-01; owner filesystem.c).
+ *
+ * What:       one bit per usable library folder, written only by
+ *             filesystem_ensureLibraryFoldersBlocking() at boot. Bits 0..3:
+ *             FS_LIBRARY_INDEX_KIT / SCENE / BANK / PATTERN (the enum value
+ *             is the bit). Bit 4: /Instrument. Bits 5..14: one per
+ *             instrument_type_t; only family roots are ever set, a family
+ *             member reads its root's bit. Bit 15 (FS_LIBRARY_READY_CARD):
+ *             the card mounted (set by filesystem_initCardAndMountBlocking()
+ *             with a READY volume). It is kept here, not read from
+ *             fs_last_mount_result, because that byte has no reader and LTO
+ *             removes it: reading it would add a third RAM byte.
+ * Why:        a library whose folder is missing and could not be created (no
+ *             card, a same-name file, a read failure) must refuse at once
+ *             instead of starting an SD operation that fails or stalls (S107
+ *             P3 plan §1). A Load browser of it shows an empty list.
+ * Lifetime:   0 at reset (no card, no library). The mount sets the card
+ *             bit; the folder step then adds the library bits, so a boot with
+ *             no card, or one that times out before the step, has no library.
+ *             Never changed at runtime (nothing remounts).
+ * Accessors:  filesystem_cardMounted(), filesystem_libraryAvailable(),
+ *             filesystem_instrumentLibraryAvailable().
+ */
+#define FS_LIBRARY_READY_INSTRUMENT_ROOT ((uint16_t)0x0010u)
+#define FS_LIBRARY_READY_CARD            ((uint16_t)0x8000u)
+#define FS_LIBRARY_READY_TYPE(type) \
+    ((uint16_t)(1u << (5u + (unsigned)(type))))
+_Static_assert(FS_LIBRARY_INDEX_PATTERN < 4,
+               "library kinds must fit bits 0..3 of fs_library_ready");
+_Static_assert(5u + (unsigned)INSTRUMENT_TYPE_UNKNOWN <= 15u,
+               "every Instrument type needs a bit below the card bit");
+static uint16_t fs_library_ready = 0u;
 static uint8_t fs_boot_detected_unsupported_card = 0;
 static fs_stale_warning_source_t fs_stale_warning_pending = FS_STALE_WARNING_NONE;
 /*
@@ -6551,7 +6585,14 @@ static uint8_t filesystem_residentSourceValid(uint16_t row, uint16_t source)
         source == FS_RESIDENT_SOURCE_UNKNOWN) {
         return 1u;
     }
-    if (source == FS_RESIDENT_SOURCE_INSTRUMENT_DIRECT)
+    /*
+     * S107 P3: INSTRUMENT_INIT (`i`) shares INSTRUMENT_DIRECT's row class: it
+     * describes one Instrument slot and has no meaning on a Bank, Scene, Kit,
+     * Pattern or Effect row, so the parser and filesystem_setResidentSource()
+     * refuse it there.
+     */
+    if (source == FS_RESIDENT_SOURCE_INSTRUMENT_DIRECT ||
+        source == FS_RESIDENT_SOURCE_INSTRUMENT_INIT)
         return (uint8_t)(row >= FS_RESIDENT_NAMES_INSTRUMENT_BASE &&
                          row < FS_RESIDENT_NAMES_PATTERN_BASE);
     if (source == FS_RESIDENT_SOURCE_PATTERN_AUTOSAVE)
@@ -6640,8 +6681,16 @@ uint16_t filesystem_resolveResidentSource(uint16_t row,
                 *resolved_row = row;
             return source;
         }
+        /*
+         * S107 P3: INSTRUMENT_INIT ends the walk on its own Instrument row
+         * (resolved_row = that row), like INSTRUMENT_DIRECT: the slot is
+         * rebuilt from the row's type by
+         * filesystem_bootReaderNarrowLoadInstrument(), never from the
+         * enclosing Kit, Scene or Bank.
+         */
         if (source < FS_RESIDENT_SOURCE_DIRECT_SLOT_LIMIT ||
             source == FS_RESIDENT_SOURCE_INSTRUMENT_DIRECT ||
+            source == FS_RESIDENT_SOURCE_INSTRUMENT_INIT ||
             source == FS_RESIDENT_SOURCE_EMPTY ||
             (source >= FS_RESIDENT_SOURCE_BANK_CHILD_BASE &&
              source < FS_RESIDENT_SOURCE_BANK_CHILD_END)) {
@@ -6768,6 +6817,13 @@ static uint8_t filesystem_parseResidentSourceToken(const char *token,
             : FS_RESIDENT_SOURCE_INSTRUMENT_DIRECT;
     else if (strcmp(token, "x") == 0)
         value = FS_RESIDENT_SOURCE_EMPTY;
+    /*
+     * S107 P3: `i` = FS_RESIDENT_SOURCE_INSTRUMENT_INIT (a reset Instrument of
+     * the row's type). The row-class check below refuses it outside the
+     * Instrument rows, as every other token is checked.
+     */
+    else if (strcmp(token, "i") == 0)
+        value = FS_RESIDENT_SOURCE_INSTRUMENT_INIT;
     else if (token[0] == 'b' &&
              token[1] >= '0' && token[1] <= '9' &&
              token[2] >= '0' && token[2] <= '9' &&
@@ -7669,7 +7725,24 @@ static void filesystem_residentNames_tick(void)
                 op_phase = 7u;
                 return;
             }
-            filesystem_finish(FS_STATUS_ERROR);
+            /*
+             * A read-only (Menu entry) read proves absence too (S107 P3).
+             *
+             * What:       a load-mode open that returns NULL runs the same
+             *             bounded root scan as update mode; phase 7 then ends
+             *             an ABSENT register as a blank one (see there), and
+             *             keeps ERROR for a scan failure or a duplicate.
+             * Why:        a card that never held `/.hcnames` (a fresh card:
+             *             boot writes it only after a Bank, Scene or Kit
+             *             action) failed every Kit / Instrument Load entry with
+             *             the error overlay, so a fresh card could not reach
+             *             the `-init-` row (S107 P3 test 1). A failed open is
+             *             not proof of absence (MEMORY failed approaches), so
+             *             the probe proves it, exactly as for a write.
+             * Outputs:    op_phase 7; nothing is written in load mode.
+             */
+            filesystem_hcnamesProbeBegin();
+            op_phase = 7u;
             return;
         }
         op_item_offset = 0u;
@@ -7971,6 +8044,29 @@ static void filesystem_residentNames_tick(void)
             /* The scan found exactly one folded match.  Retry its normal read
              * once; a second NULL is an error, never a retry/create loop. */
             op_phase = 8u;
+            return;
+        }
+        /*
+         * Load mode: a proven-absent register reads as a blank one (S107 P3).
+         *
+         * What:       a read-only operation whose root scan found no
+         *             `/.hcnames` resets the dedicated mirror (every row blank,
+         *             every non-dirty source UNKNOWN), marks it VALID and ends
+         *             DONE. It writes nothing; the first update write still
+         *             bootstraps the file below.
+         * Why:        an absent register and a register of blank rows are the
+         *             same state, so VALID keeps its meaning (the mirror equals
+         *             the card). Kit / Instrument Load entry on a fresh card
+         *             now succeeds (blank Kit row, `-init-` for staged `i`
+         *             rows through filesystem_residentInstrumentName()).
+         * Affiliates: phase 1 (the load-mode probe), the menu entry callbacks
+         *             menu_residentNameScratchLoaded() and
+         *             menu_sceneResidentNameLoaded().
+         */
+        if (!update) {
+            filesystem_prepareResidentNamesCache();
+            hcnames_mirror_valid = FS_HCNAMES_MIRROR_VALID;
+            filesystem_finish(FS_STATUS_DONE);
             return;
         }
         /* Only an empty, successfully closed root scan reaches this create.
@@ -23795,9 +23891,16 @@ static void filesystem_scanInstruments_tick(void)
          * production browser must instead depend on asyncfatfs' case-preserved
          * LFN/SFN lookup so files saved under Instrument/ are scanned from the
          * directory the user sees on the card.
+         *
+         * S107 P3 (D11): case-insensitive, as the index reader, the boot
+         * index writer and filesystem_ensureLibraryFoldersBlocking() open it.
+         * A card whose folder is spelled `instrument` (made on a computer)
+         * was found by the reader but not by this scan, so a rebuild scanned
+         * nothing. FAT names are case-insensitive; the folder step never
+         * makes a second, differently cased folder.
          */
         if (!afatfs_opendir_lfn(STORAGE_ROOT_INSTRUMENT,
-                                AFATFS_MATCH_CASE_SENSITIVE,
+                                AFATFS_MATCH_CASE_INSENSITIVE,
                                 op_root_open_name,
                                 on_file_opened))
             return;
@@ -24241,6 +24344,15 @@ static void filesystem_blockPoll(void)
 #define FS_BLOCK_OPEN_8_3     0u
 #define FS_BLOCK_OPEN_LFN     1u
 #define FS_BLOCK_OPEN_DIR_LFN 2u
+/*
+ * S107 P3: create-or-open one directory with afatfs_mkdir_lfn()
+ * (case-insensitive), for filesystem_ensureLibraryFoldersBlocking() only.
+ * afatfs_mkdir_lfn() opens an existing directory unchanged, refuses a
+ * same-name file ("a type mismatch is a real collision", asyncfatfs.c) and
+ * refuses on a parent-scan read failure, so this mode can only ever add a
+ * missing directory. Wrapper: filesystem_blockMkdirLfn().
+ */
+#define FS_BLOCK_OPEN_MKDIR_LFN 3u
 
 static afatfsFilePtr_t __attribute__((noinline, noclone))
 filesystem_blockOpenMode(const char *filename, uint8_t mode)
@@ -24259,11 +24371,16 @@ filesystem_blockOpenMode(const char *filename, uint8_t mode)
                                        AFATFS_MATCH_CASE_INSENSITIVE,
                                        NULL,
                                        filesystem_blockOpenCb);
-        else
+        else if (mode == FS_BLOCK_OPEN_DIR_LFN)
             started = afatfs_opendir_lfn(filename,
                                          AFATFS_MATCH_CASE_INSENSITIVE,
                                          NULL,
                                          filesystem_blockOpenCb);
+        else /* S107 P3: FS_BLOCK_OPEN_MKDIR_LFN, create-or-open */
+            started = afatfs_mkdir_lfn(filename,
+                                       AFATFS_MATCH_CASE_INSENSITIVE,
+                                       NULL,
+                                       filesystem_blockOpenCb);
         if (started)
             break;
         filesystem_blockPoll();
@@ -24293,6 +24410,20 @@ static inline afatfsFilePtr_t filesystem_blockOpenLfn(const char *filename)
 static inline afatfsFilePtr_t filesystem_blockOpenDirLfn(const char *filename)
 {
     return filesystem_blockOpenMode(filename, FS_BLOCK_OPEN_DIR_LFN);
+}
+
+/*
+ * Create a missing directory, or open the existing one (S107 P3).
+ *
+ * What: the blocking create-or-open (FS_BLOCK_OPEN_MKDIR_LFN) of one
+ * component of the current directory. Output: the open directory handle, or
+ * NULL when the create was refused (a same-name file, a scan read failure, no
+ * free handle with the volume failing) or the boot deadline expired.
+ * Caller: filesystem_ensureFolderBlocking() only (boot, pre-audio).
+ */
+static inline afatfsFilePtr_t filesystem_blockMkdirLfn(const char *filename)
+{
+    return filesystem_blockOpenMode(filename, FS_BLOCK_OPEN_MKDIR_LFN);
 }
 
 static uint8_t filesystem_blockClose(afatfsFilePtr_t file)
@@ -24611,6 +24742,406 @@ uint8_t filesystem_trimDirectoryTailsBlocking(void)
     }
     filesystem_bootLoggingOperationDone();
     return ok;
+}
+
+/*
+ * Make one library folder exist in the current directory (S107 P3, D2).
+ *
+ * What:       opens `name` as a directory with afatfs_opendir_lfn(), which
+ *             never creates. Only when that returns NULL with the volume still
+ *             READY does it call afatfs_mkdir_lfn(), which scans the parent
+ *             again, opens a directory found after all, refuses a same-name
+ *             file and refuses on any read failure. The handle is closed
+ *             before return. Nothing existing is ever deleted, renamed,
+ *             truncated or written inside; no `.hcindex` is written here.
+ * Why:        user, S107 P3: "make absolutely sure they cannot be
+ *             overwritten". A refusal is final for this boot: the caller
+ *             leaves the library unavailable and never retries.
+ * Inputs:     name (one component of the current directory), dir_id
+ *             (AUTOSAVE_TRACE_DIRTRIM_DIR_*), trace_value (the
+ *             instrument_type_t of an Instrument type folder, else 0).
+ * Output:     1 when the directory exists and its handle closed.
+ * Trace:      DEV only: one 'd' record with FLAG_CREATED for a created
+ *             folder, FLAG_CREATED | FLAG_FAILED for a refused create;
+ *             nothing for a folder that already existed.
+ * Caller:     filesystem_ensureLibraryFoldersBlocking().
+ */
+static uint8_t filesystem_ensureFolderBlocking(const char *name,
+                                               uint8_t dir_id,
+                                               uint32_t trace_value)
+{
+    afatfsFilePtr_t dir = filesystem_blockOpenDirLfn(name);
+    uint8_t created = 0u;
+
+    if (!dir) {
+        if (!filesystem_blockFsOk())
+            return 0u;
+        dir = filesystem_blockMkdirLfn(name);
+        created = 1u;
+    }
+    if (!dir) {
+        autosaveTrace_record(AUTOSAVE_TRACE_STAGE_DIR_TRIM,
+                             (uint8_t)((dir_id & 0x0Fu) |
+                                       AUTOSAVE_TRACE_DIRTRIM_FLAG_CREATED |
+                                       AUTOSAVE_TRACE_DIRTRIM_FLAG_FAILED),
+                             trace_value);
+        return 0u;
+    }
+    if (created) {
+        autosaveTrace_record(AUTOSAVE_TRACE_STAGE_DIR_TRIM,
+                             (uint8_t)((dir_id & 0x0Fu) |
+                                       AUTOSAVE_TRACE_DIRTRIM_FLAG_CREATED),
+                             trace_value);
+    }
+    return filesystem_blockClose(dir);
+}
+
+uint8_t filesystem_ensureLibraryFoldersBlocking(void)
+{
+    /*
+     * Make the library folders at boot (S107 P3, D1-D3; contract in
+     * filesystem.h).
+     *
+     * What:       from the root, /Bank, /Kit, /Scene, /Pattern and
+     *             /Instrument; then, inside /Instrument, the storage_directory
+     *             of every registry row that is its own file family root
+     *             (instrumentManager_typeFileFamily(type) == type; the S107 P2
+     *             members clx / alx have no folder of their own). Each folder
+     *             goes through filesystem_ensureFolderBlocking() (open, and
+     *             create only when missing). Then one afatfs_sync() so a
+     *             created directory is durable before the scans read it.
+     * Why:        S107 P3 plan §1: a missing Instrument type folder sent every
+     *             browse of that type through the runtime recovery chain (scan,
+     *             directory create, index write) under the Menu's input lock,
+     *             and the boot index pass never created it. With the folders
+     *             made here, every later scan, index write and Load sees them.
+     * When:       pre-audio, after filesystem_trimDirectoryTailsBlocking() and
+     *             before preset_loadGlobals() (main.c), so the trim stays the
+     *             first directory reader (MEMORY boot order).
+     * Output:     fs_library_ready: one bit per folder that exists now. A
+     *             library whose folder could not be made stays unavailable
+     *             for the session (D7); the others carry on. Returns 1 when
+     *             every folder exists.
+     * Cost:       13 directory opens; on a fresh card also 13 creates; one
+     *             sync. Boot deadline armed as "LIBDIRS " like the other
+     *             pre-audio steps; an expiry leaves the rest unavailable.
+     * Affiliates: filesystem_libraryAvailable(),
+     *             filesystem_instrumentLibraryAvailable(),
+     *             filesystem_trimEnterRootChild(), the boot index pass
+     *             (filesystem_createBootIndexBlocking()), the runtime recovery
+     *             (filesystem_beginInstrumentIndexRecovery(), unchanged).
+     */
+    static const struct {
+        const char *name;
+        uint8_t dir_id;
+        uint16_t bit;
+    } roots[] = {
+        { STORAGE_ROOT_BANK,       AUTOSAVE_TRACE_DIRTRIM_DIR_BANK,
+          (uint16_t)(1u << FS_LIBRARY_INDEX_BANK) },
+        { STORAGE_ROOT_KIT,        AUTOSAVE_TRACE_DIRTRIM_DIR_KIT,
+          (uint16_t)(1u << FS_LIBRARY_INDEX_KIT) },
+        { STORAGE_ROOT_SCENE,      AUTOSAVE_TRACE_DIRTRIM_DIR_SCENE,
+          (uint16_t)(1u << FS_LIBRARY_INDEX_SCENE) },
+        { STORAGE_ROOT_PATTERN,    AUTOSAVE_TRACE_DIRTRIM_DIR_PATTERN,
+          (uint16_t)(1u << FS_LIBRARY_INDEX_PATTERN) },
+        { STORAGE_ROOT_INSTRUMENT, AUTOSAVE_TRACE_DIRTRIM_DIR_INSTRUMENT,
+          FS_LIBRARY_READY_INSTRUMENT_ROOT },
+    };
+    uint16_t ready = 0u;
+    uint16_t wanted = 0u;
+    uint8_t i;
+
+    /* Keep only the mount bit until this step's result is known. */
+    fs_library_ready = (uint16_t)(fs_library_ready & FS_LIBRARY_READY_CARD);
+    if (status == FS_STATUS_BUSY ||
+        afatfs_getFilesystemState() != AFATFS_FILESYSTEM_STATE_READY)
+        return 0u;
+    filesystem_bootLoggingArm("LIBDIRS ");
+    for (i = 0u; i < (uint8_t)(sizeof(roots) / sizeof(roots[0])); i++) {
+        wanted = (uint16_t)(wanted | roots[i].bit);
+        if (!filesystem_blockChdir(NULL))
+            break;
+        if (filesystem_ensureFolderBlocking(roots[i].name,
+                                            roots[i].dir_id, 0u))
+            ready = (uint16_t)(ready | roots[i].bit);
+    }
+    if ((ready & FS_LIBRARY_READY_INSTRUMENT_ROOT) != 0u &&
+        filesystem_trimEnterRootChild(STORAGE_ROOT_INSTRUMENT)) {
+        for (i = 0u; i < instrumentManager_registryCount(); i++) {
+            const instrument_registry_entry_t *entry =
+                instrumentManager_registryEntryAt(i);
+
+            if (!entry || !entry->storage_directory ||
+                instrumentManager_typeFileFamily(entry->type) != entry->type)
+                continue;
+            wanted = (uint16_t)(wanted | FS_LIBRARY_READY_TYPE(entry->type));
+            if (filesystem_ensureFolderBlocking(
+                    entry->storage_directory,
+                    AUTOSAVE_TRACE_DIRTRIM_DIR_INSTRUMENT_CHILD,
+                    (uint32_t)entry->type))
+                ready = (uint16_t)(ready | FS_LIBRARY_READY_TYPE(entry->type));
+        }
+    }
+    (void)filesystem_blockChdir(NULL);
+    /* Make every created directory durable before the boot scans read it;
+     * a volume that fails here leaves every library unavailable. */
+    while (!afatfs_sync()) {
+        filesystem_blockPoll();
+        if (!filesystem_blockFsOk()) {
+            ready = 0u;
+            break;
+        }
+    }
+    fs_library_ready = (uint16_t)(fs_library_ready | ready);
+    filesystem_bootLoggingOperationDone();
+    return (uint8_t)(ready == wanted &&
+                     (ready & FS_LIBRARY_READY_INSTRUMENT_ROOT) != 0u);
+}
+
+uint8_t filesystem_cardMounted(void)
+{
+    /*
+     * Did boot mount a card (S107 P3, D7)? Output: nonzero after
+     * filesystem_initCardAndMountBlocking() reached a READY volume; zero with
+     * no card, a card that failed to initialise or mount, or an unsupported
+     * card. Never changes at runtime (nothing remounts). Callers:
+     * filesystem_start(), the availability tests below, Menu's no-card paths.
+     */
+    return (uint8_t)((fs_library_ready & FS_LIBRARY_READY_CARD) != 0u);
+}
+
+uint8_t filesystem_libraryAvailable(fs_library_index_kind_t kind)
+{
+    /*
+     * Is a numbered library usable (S107 P3, D7; contract in filesystem.h)?
+     * Inputs: Kit, Scene, Bank or Pattern. Output: nonzero only with a
+     * mounted card and the folder confirmed by the boot step. Callers: the
+     * library save / index requests here, Menu's empty-list publication and
+     * its command refusal.
+     */
+    return (uint8_t)(filesystem_cardMounted() &&
+                     (unsigned)kind < 4u &&
+                     (fs_library_ready & (uint16_t)(1u << kind)) != 0u);
+}
+
+uint8_t filesystem_instrumentLibraryAvailable(instrument_type_t type)
+{
+    /*
+     * Is an Instrument type's folder usable (S107 P3, D7)? A family member
+     * (clx, alx) reads its root's folder (S107 P2), so ColAdv and Colloid
+     * always agree. Callers: the Instrument index / save requests, Menu's
+     * `-init-` row and its Instrument Save refusal.
+     */
+    if (type >= INSTRUMENT_TYPE_UNKNOWN || !filesystem_cardMounted())
+        return 0u;
+    return (uint8_t)((fs_library_ready &
+                      FS_LIBRARY_READY_TYPE(
+                          instrumentManager_typeFileFamily(type))) != 0u);
+}
+
+uint8_t filesystem_publishUnavailableLibraryIndex(fs_library_index_kind_t kind)
+{
+    fs_name_cache_kind_t cache_kind;
+
+    /*
+     * Show an unavailable numbered library as an empty index (S107 P3, D7).
+     *
+     * What:       when `kind` is not available and the facade is idle, tags
+     *             the shared browser cache with the library's domain and every
+     *             slot blank (filesystem_prepareLibraryNameCache()), unless it
+     *             already holds that domain. No card access, no operation.
+     * Why:        Menu's Load/Save pages already treat a resident index as the
+     *             whole truth: slot names read Empty, no slot exists, Kit Load
+     *             on scroll and Bank preview start nothing. Publishing the
+     *             empty index makes those paths serve an unavailable library
+     *             with no request, no `...` and no input lock, where the
+     *             request itself would be refused and deferred for ever.
+     * Busy:       a busy facade returns 0 and leaves the cache alone (an
+     *             AutoSave drain may be reading fs_list_cache_name, S054);
+     *             Menu's normal path then defers and comes back when idle.
+     * Output:     1 when the library is unavailable and its empty index is
+     *             resident; 0 otherwise.
+     * Callers:    menu_requestCurrentLoadSaveSelection(),
+     *             menu_requestKitEntryNames().
+     */
+    if (filesystem_libraryAvailable(kind) || status == FS_STATUS_BUSY)
+        return 0u;
+    if (kind == FS_LIBRARY_INDEX_KIT)
+        cache_kind = FS_NAME_CACHE_KIT;
+    else if (kind == FS_LIBRARY_INDEX_SCENE)
+        cache_kind = FS_NAME_CACHE_SCENE;
+    else if (kind == FS_LIBRARY_INDEX_BANK)
+        cache_kind = FS_NAME_CACHE_BANK;
+    else if (kind == FS_LIBRARY_INDEX_PATTERN)
+        cache_kind = FS_NAME_CACHE_PATTERN;
+    else
+        return 0u;
+    if (fs_list_cache_kind != cache_kind)
+        filesystem_prepareLibraryNameCache(cache_kind);
+    return (uint8_t)(fs_list_cache_kind == cache_kind);
+}
+
+uint8_t filesystem_publishUnavailableInstrumentIndex(instrument_type_t type)
+{
+    instrument_type_t family;
+
+    /*
+     * Show an unavailable Instrument folder as an empty typed index (S107 P3).
+     *
+     * What:       as filesystem_publishUnavailableLibraryIndex() for one
+     *             Instrument type: the cache is cleared and tagged INSTRUMENT
+     *             with the type's file family root and no row, unless it
+     *             already is. filesystem_instrumentNameCacheLoaded(type) is
+     *             then true, so menu_requestInstrumentIndexLoad() takes its
+     *             existing cache hit and the browser offers only `-init-`.
+     * Busy:       a busy facade or a lent cache returns 0 and changes nothing.
+     * Output:     1 when the type's folder is unavailable and its empty index
+     *             is resident; 0 otherwise.
+     * Caller:     menu_requestInstrumentIndexLoad().
+     */
+    if (type >= INSTRUMENT_TYPE_UNKNOWN ||
+        filesystem_instrumentLibraryAvailable(type) ||
+        status == FS_STATUS_BUSY || fs_name_cache_borrowed)
+        return 0u;
+    family = instrumentManager_typeFileFamily(type);
+    if (fs_list_cache_kind != FS_NAME_CACHE_INSTRUMENT ||
+        fs_list_cache_type != family) {
+        filesystem_clearNameCacheStorage();
+        fs_list_cache_kind = FS_NAME_CACHE_INSTRUMENT;
+        fs_list_cache_type = family;
+    }
+    return 1u;
+}
+
+uint8_t filesystem_instrumentLibraryEmpty(instrument_type_t type)
+{
+    /*
+     * Does the type's Load browser have no file (S107 P3, D4)?
+     *
+     * What:       nonzero when the type's folder is unavailable (no card, or
+     *             a folder boot could not make), or when the shared cache
+     *             holds this type's family index complete and with no row.
+     * Why:        `-init-` is offered exactly when a type has no usable file;
+     *             a type with files shows only its files. The cache tag is set
+     *             when a read starts, so a tagged empty cache is not proof
+     *             while an index read, a rebuild scan or the index write of
+     *             the recovery chain runs (rows still to come). Any other
+     *             busy owner (AutoSave, a trace) leaves the cache as it was,
+     *             so the row stays offered through it.
+     * Callers:    menu_instrumentInitRowOffered() (the row count, the render,
+     *             the commit).
+     */
+    if (type >= INSTRUMENT_TYPE_UNKNOWN)
+        return 0u;
+    if (!filesystem_instrumentLibraryAvailable(type))
+        return 1u;
+    if (fs_list_cache_kind != FS_NAME_CACHE_INSTRUMENT ||
+        fs_list_cache_type != instrumentManager_typeFileFamily(type) ||
+        fs_list_cache_count != 0u)
+        return 0u;
+    return (uint8_t)!(status == FS_STATUS_BUSY &&
+                      (current_op == FS_INTERNAL_OP_LOAD_INDEX ||
+                       current_op == FS_INTERNAL_OP_SCAN_INSTRUMENTS ||
+                       current_op == FS_INTERNAL_OP_CREATE_BOOT_INDEX));
+}
+
+void filesystem_setLibraryUnavailableError(void)
+{
+    /*
+     * Name a refused library command for the Menu overlay (S107 P3, D7).
+     * Output: fs_error_code = "NoSD" without a mounted card, "NoDir" when
+     * the card is mounted but the library's folder could not be made. Read by
+     * menu_showFilesystemErrorOverlay() through filesystem_errorCode(); the
+     * next filesystem_start() clears it as usual. No state but the code.
+     */
+    const uint8_t mounted = filesystem_cardMounted();
+
+    memset(fs_error_code, 0, sizeof(fs_error_code));
+    memcpy(fs_error_code, mounted ? "NoDir" : "NoSD", mounted ? 5u : 4u);
+}
+
+uint8_t filesystem_publishInstrumentSource(uint16_t scene_mask,
+                                           uint8_t slot,
+                                           uint16_t source)
+{
+    uint8_t scene_index;
+
+    /*
+     * Stage one voice slot's provenance in every committed Scene (S107 P3).
+     *
+     * What:       for each Scene bit 0..15 in scene_mask, stages `source` on
+     *             the slot's Instrument row (filesystem_setResidentSource():
+     *             the DIRTY flag protects it through the next HCNAMES re-read)
+     *             and raises its refreshed witness (the slot was replaced by a
+     *             completed action). INSTRUMENT_INIT also sets the slot's
+     *             identity row to FS_INSTRUMENT_INIT_NAME, which the Menu
+     *             session shows and the exit write publishes, as a file load
+     *             publishes the file's stem.
+     * Why:        `-init-` must reach HCNAMES as `-init-<TAB>i`, so a boot
+     *             without an AutoSave record rebuilds the slot (D6). The file
+     *             Instrument Load staged its `@` on the request Scene only
+     *             (filesystem_loadInstrument_tick() case 13), so after a
+     *             multi-Scene load the other Scenes kept their old source;
+     *             over an `-init-` slot that would have kept `i` and reset a
+     *             loaded file at boot. preset_startInstrumentApply() now stages
+     *             INSTRUMENT_DIRECT on every Scene of the mask through here.
+     * Inputs:     scene_mask (Preset's committed mask), slot 0..5, source
+     *             INSTRUMENT_INIT or INSTRUMENT_DIRECT (anything else: 0).
+     * Output:     nonzero when a card is mounted, so the caller's Menu owes
+     *             the exit HCNAMES write; zero without a card, where nothing
+     *             is ever written (filesystem_residentInstrumentName() then
+     *             shows `-init-` for every slot).
+     * Callers:    preset_initInstrumentForScenes(),
+     *             preset_startInstrumentApply().
+     */
+    if (slot >= STORAGE_KIT_SLOT_COUNT ||
+        (source != FS_RESIDENT_SOURCE_INSTRUMENT_INIT &&
+         source != FS_RESIDENT_SOURCE_INSTRUMENT_DIRECT))
+        return 0u;
+    for (scene_index = 0u;
+         scene_index < STORAGE_BANK_SCENE_MAX_SLOTS;
+         scene_index++) {
+        uint16_t row;
+
+        if ((scene_mask & (uint16_t)(1u << scene_index)) == 0u)
+            continue;
+        row = filesystem_residentInstrumentRow(scene_index, slot);
+        if (filesystem_setResidentSource(row, source))
+            filesystem_setResidentRefreshed(row);
+    }
+    if (source == FS_RESIDENT_SOURCE_INSTRUMENT_INIT)
+        filesystem_setIdentityName(
+            (uint8_t)(FS_IDENTITY_INSTRUMENT_ROW_0 + slot),
+            FS_INSTRUMENT_INIT_NAME);
+    return filesystem_cardMounted();
+}
+
+void filesystem_seedInitInstrumentNames(void)
+{
+    uint8_t slot;
+
+    /*
+     * Name Scene 1's boot default Instruments `-init-` (S107 P3, D8).
+     *
+     * What:       stages INSTRUMENT_INIT on the six Instrument rows of Scene 1
+     *             (index 0). No name is written: a row with source `i` and no
+     *             name of its own reads and writes FS_INSTRUMENT_INIT_NAME
+     *             (filesystem_residentInstrumentName(),
+     *             filesystem_formatResidentNameLine()). The DIRTY flag keeps
+     *             the token through the first HCNAMES re-read; the next write
+     *             publishes it.
+     * Why:        when a mounted card restores nothing, Scene 1 is
+     *             scene_initAll()'s 3 Drum, 1 Snare, 1 Cymbal, 1 HiHat, all
+     *             reset; the screen shows `-init-` for them, not `Empty`.
+     *             Without a card no seed is needed: every Instrument row reads
+     *             `-init-` there.
+     * When:       boot, after the fallback ladder found no Scene and no Kit
+     *             (main.c), before audio. RAM only.
+     */
+    for (slot = 0u; slot < STORAGE_KIT_SLOT_COUNT; slot++)
+        (void)filesystem_setResidentSource(
+            filesystem_residentInstrumentRow(0u, slot),
+            FS_RESIDENT_SOURCE_INSTRUMENT_INIT);
 }
 
 static uint8_t filesystem_blockSeek(afatfsFilePtr_t file, uint32_t offset)
@@ -24966,6 +25497,19 @@ static uint8_t filesystem_formatResidentNameLine(char *dst,
             ((uint32_t)op_phase << 24u));
     }
 #endif
+    /*
+     * S107 P3: a row with source `i` and no name of its own (Scene 1's boot
+     * seed, a fresh card's blank row) is written as `-init-`, the name
+     * filesystem_residentInstrumentName() shows for it. A row that carries a
+     * name (the `-init-` commit's identity row, or a name restored by the
+     * `kit` undo) keeps it. Only Instrument rows reach here with `i`
+     * (filesystem_residentSourceValid() above).
+     */
+    if (source == FS_RESIDENT_SOURCE_INSTRUMENT_INIT &&
+        (!present || filesystem_residentNameIsBlank(name))) {
+        name = FS_INSTRUMENT_INIT_NAME;
+        present = 1u;
+    }
     dst[0] = '\0';
     if (present && !filesystem_residentNameIsBlank(name)) {
         int8_t last = -1;
@@ -24993,6 +25537,10 @@ static uint8_t filesystem_formatResidentNameLine(char *dst,
     else if (source == FS_RESIDENT_SOURCE_INSTRUMENT_DIRECT ||
              source == FS_RESIDENT_SOURCE_PATTERN_AUTOSAVE)
         token = "@";
+    /* S107 P3: the `-init-` Instrument source; the type field follows, as
+     * for `@`, so the boot reader knows which type to reset to. */
+    else if (source == FS_RESIDENT_SOURCE_INSTRUMENT_INIT)
+        token = "i";
     else if (source == FS_RESIDENT_SOURCE_EMPTY)
         token = "x";
     else if (source >= FS_RESIDENT_SOURCE_BANK_CHILD_BASE &&
@@ -27935,6 +28483,13 @@ uint8_t filesystem_initCardAndMountBlocking(void)
 
     if (afatfs_getFilesystemState() == AFATFS_FILESYSTEM_STATE_READY) {
         fs_last_mount_result = FS_MOUNT_RESULT_READY;
+        /*
+         * S107 P3: the card is mounted (FS_LIBRARY_READY_CARD, read by
+         * filesystem_cardMounted()). The library bits follow from
+         * filesystem_ensureLibraryFoldersBlocking(). Every other return of
+         * this function leaves fs_library_ready 0: no card, no library.
+         */
+        fs_library_ready = FS_LIBRARY_READY_CARD;
         filesystem_bootLoggingOperationDone();
         return 1;
     }
@@ -30498,6 +31053,29 @@ static bool filesystem_start(fs_internal_op_t op, fs_file_type_t type,
     const char *boot_code;
 
     if (status == FS_STATUS_BUSY) return false;
+    /*
+     * No mounted card, no operation (S107 P3, D7).
+     *
+     * What:       every request is refused here, before the facade goes BUSY,
+     *             when boot did not mount a card (filesystem_cardMounted():
+     *             FS_LIBRARY_READY_CARD, set once by
+     *             filesystem_initCardAndMountBlocking()).
+     * Why:        without a card the first open of any operation waits for an
+     *             AsyncFATFS callback that never comes (afatfs_poll() makes no
+     *             progress), so the facade stayed BUSY until the 12 s Load/Save
+     *             watchdog, or for ever for an operation it does not cover. The
+     *             DEV trace flush has no mount test of its own and starts every
+     *             500 ms, so a DEV image without a card held the facade for
+     *             good and every Menu browse was deferred behind it (S107 P3
+     *             plan §1.1, route A). One test here covers every starter:
+     *             Menu, Preset, AutoSave, settings, MIDI Learn, both traces,
+     *             copy/clear.
+     * Callers:    every filesystem_request*() and autonomous scheduler; a
+     *             refusal looks like a busy facade to each of them, and Menu
+     *             no longer asks without a card (it publishes empty indexes
+     *             and refuses commands with filesystem_setLibraryUnavailableError()).
+     */
+    if (!filesystem_cardMounted()) return false;
     /*
      * S075: while the 9 kB name buffer is lent, no operation that could read
      * or write browser names may start. Since S094 P3 only the modal
@@ -33215,7 +33793,20 @@ static uint8_t filesystem_bootReaderNarrowLoadInstrument(
         type >= INSTRUMENT_TYPE_UNKNOWN) {
         return 0u;
     }
-    if (resolved_row == instrument_row) {
+    /*
+     * S107 P3 (D6): a `-init-` row (source `i` on this very row) is rebuilt
+     * from its type alone: instrumentManager_resetSlot() into the staging
+     * slot, as the `-init-` commit made it, with no folder entered and no
+     * file opened. Inputs: `type` from the row's HCNAMES type field (the
+     * retained boot-reader image). Output: staged slot committed below like a
+     * loaded file. Reached from both boot readers (AutoSave Case 2 and the
+     * HCNAMES-authoritative load).
+     */
+    if (resolved_row == instrument_row &&
+        source_slot == FS_RESIDENT_SOURCE_INSTRUMENT_INIT) {
+        instrumentManager_resetSlot(&op_staged_instrument, type);
+        ok = 1u;
+    } else if (resolved_row == instrument_row) {
         /* Direct root-pool stem: Instrument/<Type>/<stem>.<ext>. */
         char leaf[STORAGE_KIT_MEMBER_FILENAME_MAX];
         const char *directory;
@@ -34037,8 +34628,11 @@ static uint8_t filesystem_bootReaderEvaluateScene(
                 resolved_row = filesystem_residentSceneRow(scene_index);
             }
 
+            /* S107 P3: `i` resolves only on an Instrument row (index 2..7),
+             * so it reaches filesystem_bootReaderNarrowLoadInstrument(). */
             if (resolved < FS_RESIDENT_SOURCE_DIRECT_SLOT_LIMIT ||
                 resolved == FS_RESIDENT_SOURCE_INSTRUMENT_DIRECT ||
+                resolved == FS_RESIDENT_SOURCE_INSTRUMENT_INIT ||
                 (resolved >= FS_RESIDENT_SOURCE_BANK_CHILD_BASE &&
                  resolved < FS_RESIDENT_SOURCE_BANK_CHILD_END)) {
                 if (index == 0u) {
@@ -34087,6 +34681,8 @@ static uint8_t filesystem_bootReaderEvaluateScene(
                 if (fs_boot_fail_reason == 0u) {
                     if (resolved >= FS_RESIDENT_SOURCE_DIRECT_SLOT_LIMIT &&
                         resolved != FS_RESIDENT_SOURCE_INSTRUMENT_DIRECT &&
+                        /* S107 P3: `i` is resolvable (reason 9, not 1). */
+                        resolved != FS_RESIDENT_SOURCE_INSTRUMENT_INIT &&
                         !(resolved >= FS_RESIDENT_SOURCE_BANK_CHILD_BASE &&
                           resolved < FS_RESIDENT_SOURCE_BANK_CHILD_END))
                         FS_BOOT_FAIL(1u, resolved_row);
@@ -34455,8 +35051,11 @@ uint8_t filesystem_bootHcnamesAuthoritativeLoad(void)
                 resolved < FS_RESIDENT_SOURCE_BANK_CHILD_END) {
                 resolved_row = filesystem_residentSceneRow(scene_index);
             }
+            /* S107 P3: `i` resolves only on an Instrument row (index 2..7),
+             * so it reaches filesystem_bootReaderNarrowLoadInstrument(). */
             if (resolved < FS_RESIDENT_SOURCE_DIRECT_SLOT_LIMIT ||
                 resolved == FS_RESIDENT_SOURCE_INSTRUMENT_DIRECT ||
+                resolved == FS_RESIDENT_SOURCE_INSTRUMENT_INIT ||
                 (resolved >= FS_RESIDENT_SOURCE_BANK_CHILD_BASE &&
                  resolved < FS_RESIDENT_SOURCE_BANK_CHILD_END)) {
                 if (index == 0u) {
@@ -34758,7 +35357,9 @@ bool filesystem_requestSaveKitDirectory(uint16_t slot,
 {
     const scene_t *scene = scene_getConst(source_scene);
 
-    if (!scene || !display_name || slot >= STORAGE_KIT_MAX_SLOTS)
+    /* S107 P3 (D7): no Kit Save into a library boot could not make. */
+    if (!scene || !display_name || slot >= STORAGE_KIT_MAX_SLOTS ||
+        !filesystem_libraryAvailable(FS_LIBRARY_INDEX_KIT))
         return false;
     if (!filesystem_start(FS_INTERNAL_OP_SAVE_KIT, FS_FILE_KIT, slot, cb))
         return false;
@@ -34820,7 +35421,9 @@ bool filesystem_requestSaveSceneDirectory(uint16_t slot,
      * creation/cache only; sceneset.scg does not write a self-name. Menu
      * movement after OK cannot retarget an in-flight save.
      */
-    if (!scene || !display_name || slot >= STORAGE_SCENE_MAX_SLOTS)
+    /* S107 P3 (D7): no Scene Save into a library boot could not make. */
+    if (!scene || !display_name || slot >= STORAGE_SCENE_MAX_SLOTS ||
+        !filesystem_libraryAvailable(FS_LIBRARY_INDEX_SCENE))
         return false;
     if (!filesystem_start(FS_INTERNAL_OP_SAVE_SCENE,
                           FS_FILE_SCENE,
@@ -34995,7 +35598,9 @@ bool filesystem_requestSave(fs_file_type_t type, uint16_t slot, fs_completion_cb
     case FS_FILE_MORPH:
         return false;
     case FS_FILE_PATTERN:
-        if (slot >= STORAGE_PATTERN_MAX_SLOTS)
+        /* S107 P3 (D7): no Pattern Save into a library boot could not make. */
+        if (slot >= STORAGE_PATTERN_MAX_SLOTS ||
+            !filesystem_libraryAvailable(FS_LIBRARY_INDEX_PATTERN))
             return false;
         if (!filesystem_start(FS_INTERNAL_OP_SAVE_PATTERN, type, slot, cb))
             return false;
@@ -35242,8 +35847,10 @@ bool filesystem_requestSaveBank(uint16_t slot,
      * the only saved child, but it remains validated so older callers cannot
      * submit an out-of-range coordinate unnoticed.
      */
+    /* S107 P3 (D7): no Bank Save into a library boot could not make. */
     if (!scene_getConst(source_scene) || !display_name ||
-        slot >= STORAGE_BANK_MAX_SLOTS)
+        slot >= STORAGE_BANK_MAX_SLOTS ||
+        !filesystem_libraryAvailable(FS_LIBRARY_INDEX_BANK))
         return false;
     bank_scene_save_mask =
         (uint16_t)(bank_scene_save_mask &
@@ -35950,8 +36557,15 @@ bool filesystem_requestLoadInstrumentIndex(instrument_type_t type,
      * Genuine read/scan/write faults reach the same callback as ERROR exactly
      * once. No second cache or recovery state is retained.
      */
+    /*
+     * S107 P3 (D7): an Instrument folder boot could not make (or no card) is
+     * never read; Menu shows its `-init-` row from
+     * filesystem_publishUnavailableInstrumentIndex() instead. Refusing here,
+     * before the cache is cleared, leaves that published index intact.
+     */
     if (type >= INSTRUMENT_TYPE_UNKNOWN ||
         !instrumentManager_storageDirectory(type) ||
+        !filesystem_instrumentLibraryAvailable(type) ||
         status == FS_STATUS_BUSY)
         return false;
     /*
@@ -35984,7 +36598,13 @@ bool filesystem_requestReloadLibraryIndex(fs_library_index_kind_t kind,
      * index write. Browser entry and post-DSP Load restoration share it, while
      * namespace-mutating Saves use the separate rebuild chain.
      */
-    if (status == FS_STATUS_BUSY)
+    /*
+     * S107 P3 (D7): a library boot could not make (or no card) has no index
+     * to read; Menu shows it as an empty list
+     * (filesystem_publishUnavailableLibraryIndex()). Refused before the cache
+     * is touched, so that published index stays resident.
+     */
+    if (status == FS_STATUS_BUSY || !filesystem_libraryAvailable(kind))
         return false;
 
     if (kind == FS_LIBRARY_INDEX_KIT)
@@ -36441,9 +37061,12 @@ static bool filesystem_requestSaveInstrumentMode(fs_internal_op_t op,
         op != FS_INTERNAL_OP_SAVE_INSTRUMENT_MORPH) {
         return false;
     }
+    /* S107 P3 (D7): no Instrument Save (normal or Morph) into a type folder
+     * boot could not make, or without a card. */
     if (!instrument ||
         source_slot >= STORAGE_KIT_SLOT_COUNT ||
-        instrument->type >= INSTRUMENT_TYPE_UNKNOWN)
+        instrument->type >= INSTRUMENT_TYPE_UNKNOWN ||
+        !filesystem_instrumentLibraryAvailable(instrument->type))
         return false;
     storage_makeSavedInstrumentDisplayFilename(display,
                                                sizeof(display),
@@ -36924,6 +37547,33 @@ const char *filesystem_residentInstrumentName(uint8_t scene_index,
         return filesystem_residentNameIsBlank(name) ? "Empty   " : name;
     }
     row = filesystem_residentInstrumentRow(scene_index, instrument_slot);
+    /*
+     * `-init-` names (S107 P3, D6/D8).
+     *
+     * What:       returns FS_INSTRUMENT_INIT_NAME (1) for every resident
+     *             Instrument row while no card is mounted, and (2) with a card,
+     *             for a row whose source is `i` and that has no name of its own
+     *             (the mirror is not VALID, or its row is blank).
+     * Why:        (1) without a card nothing loads a file, so every slot holds
+     *             a reset image (scene_initAll(), `-init-` commits, copies of
+     *             them): `-init-` is the true name of each, and no RAM mirror
+     *             is needed (D8). (2) Scene 1's boot seed and a fresh card's
+     *             blank register carry the token but no name. A named row keeps
+     *             its name: the `-init-` commit writes FS_INSTRUMENT_INIT_NAME
+     *             through the identity row, and a `kit` undo restores the
+     *             original name there.
+     * Accessors:  menu_residentNameScratchLoaded(),
+     *             menu_requestResidentNameScratch() (the identity rows the
+     *             Instrument / Kit menus show), Scene Save member names.
+     */
+    if (row < FS_RESIDENT_NAMES_ROW_COUNT &&
+        (!filesystem_cardMounted() ||
+         (filesystem_residentSource(row) ==
+              FS_RESIDENT_SOURCE_INSTRUMENT_INIT &&
+          (hcnames_mirror_valid != FS_HCNAMES_MIRROR_VALID ||
+           filesystem_residentNameIsBlank(hcnames_name_mirror[row]))))) {
+        return FS_INSTRUMENT_INIT_NAME;
+    }
     if (hcnames_mirror_valid != FS_HCNAMES_MIRROR_VALID ||
         row >= FS_RESIDENT_NAMES_ROW_COUNT ||
         filesystem_residentNameIsBlank(hcnames_name_mirror[row])) {

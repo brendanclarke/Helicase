@@ -3,8 +3,10 @@
 **Date:** 2026-12-01. **Branch:** `dev-ph8-generators`. **Base:** HEAD `6c488981` ("s107 p3 pre
 implement"). Its code is identical to `42cf3e9d` (the commit adds only the plan file), so
 the plan's line numbers and the ones below agree. **Plan:** `S107_P3_NO_SD_NO_INST_LIBRARY.md`;
-"plan §n" and "plan Dn" below refer to it. **Status:** schedule only. No repository file
-is changed by this document. **Gate:** the host laws (§8), then the device (§13).
+"plan §n" and "plan Dn" below refer to it. **Status:** **implemented** (2026-12-01): the
+schedule below was applied to the working tree verbatim in the six gated steps; §15 records
+the builds, host laws and figures. The device tests (§13) remain for the hardware. The
+original gate is the host laws (§8), then the device (§13).
 
 **Decisions in force:** D1–D11 as adopted in the plan (user, 2026-12-01), with the
 schedule decisions in §0 (veto any). **RAM:** 2 B SRAM1 `.bss` (`fs_library_ready`, owner
@@ -2977,3 +2979,181 @@ As plan §9, plus:
   Scene (F3).
 - `MENU_UI_SPEC.md`: `menu_bankUiFlags` bit `0x10` (D10).
 - Plan §7 test 4 (F4, F5) and plan §4.4 / D8's RAM-mirror wording (A4).
+
+---
+
+## 15. Implementation log (execution of this schedule, 2026-12-01)
+
+Notes recorded while applying the edits above to the working tree at HEAD `5b7ee501`
+(code identical to `42cf3e9d`). Every anchor below was re-read in the tree before its edit
+and matched the text quoted in the schedule exactly once. The repository is the only tree
+edited; `MEMORY.md` and `knowledge_files/` are untouched.
+
+### Step 1 (complete) — FSH-1, FSH-2, ATH-1, FS-1, FS-8, FS-9, FS-10, FS-11, FS-12, FS-27, MC-1
+
+Applied verbatim. Files touched: `Core/Hardware/SD/filesystem.h`,
+`Core/Bank/Scene/AutosaveTrace.h`, `Core/Hardware/SD/filesystem.c`, `main.c`.
+
+`make -j8 all` from the incremental tree: **Flash 734,580 B** (headroom 19,084 B), ITCM
+15,424 B, `.bss` 428,028 B, DTCM statics 4,396 B, FXBUF 126,656 B — exactly the step-1
+figure in §1 and the final DEV figure in §12. Source warnings are the base's six
+`-Wunused-function` lines in `filesystem.c` (no new warning; the `fs_library_ready`
+unused warning an earlier partial tree showed is gone because FS-12/FS-27 now read and
+write it), plus the usual libc/lto link notes.
+
+At this point FS-8 (case-insensitive `/Instrument` scan), the boot folder step (MC-1,
+FS-12), the mount bit (FS-27) and the create-or-open helper (FS-9..FS-11) are live;
+availability, the token and the Menu behaviour follow in steps 2–5.
+
+### Step 2 — FS-2, FS-19..FS-25, MN-2, MN-3, MN-6, MN-8, MN-9, MN-18, MC-3
+
+Applied verbatim (`filesystem.c`, `menu.c`, `main.c`). `make -j8 all`:
+**Flash 735,076 B** (headroom 18,588 B), ITCM 15,424 B, `.bss` 428,028 B — exactly the
+step-2 figure in §1. Source warning set unchanged (the same six `-Wunused-function`
+lines; no new warning).
+
+Notes from applying it:
+- In `menu_requestKitEntryNames()` the publication is inserted before the Branch B test,
+  after the name-scratch step, so a cache disposed at a session boundary is republished.
+- `menu_loadSaveLibraryRefused()` is placed after `menu_showFilesystemErrorOverlay()` and
+  before `menu_loadCommandFinalIndexComplete()`; it uses `menu_loadSaveSlotIndexKind()`,
+  whose prototype is already at `menu.c:2179`, and the forward-declared
+  `menu_loadSaveDropClick()`.
+- MN-18 turns the OK branch into `if (refused) … else if (menu_activePage == SAVE_PAGE)`,
+  so both Save and Load commands of an unavailable library are refused.
+
+### Step 3 — FS-3..FS-7, FS-13..FS-18, FS-26, MC-2
+
+Applied verbatim (`filesystem.c`, `main.c`). `make -j8 all`: **Flash 735,260 B**
+(headroom 18,404 B), ITCM 15,424 B, `.bss` 428,028 B — exactly the step-3 figure in §1.
+Source warning set unchanged.
+
+Notes from applying it:
+- MC-2 lands in the inner "no Bank, no Scene, no Kit" `else` of the fallback ladder
+  (`main.c`), leaving the `filesystem_sceneSlotExists()` call above untouched.
+- FS-7 adds the load-mode early exit in the HCNAMES probe before the create path; the
+  update branch below it is unchanged.
+- FS-16 and FS-18 add `INSTRUMENT_INIT` to the two boot-reader dispatch lists, so the
+  loader's own FS-15 branch rebuilds the slot by reset.
+
+### Step 4 — PMH-1, PM-1, PM-2, MN-7, MN-10, MN-11, MN-13..MN-17, MK-1..MK-3, `library_init.c`
+
+Applied verbatim (`presetManager.h`, `presetManager.c`, `menu.c`,
+`tools/dsp_test/Makefile`, new `tools/dsp_test/modules/library_init.c`).
+`make -j8 all`: **Flash 735,568 B** (headroom 18,096 B), ITCM 15,424 B,
+`.bss` 428,028 B — exactly the step-4 figure in §1. Source warning set unchanged.
+
+`make -C tools/dsp_test library_init`: `library_init: LI-VAL .. LI-ROW pass`;
+`library_init_break_tok: caught (LI-TOK fails as expected)`;
+`library_init_break_res: caught (LI-RES fails as expected)`; no compiler warning.
+
+Notes from applying it:
+- PM-1's guard tests `staged && staged->type == pm_instrument_request_type`, so the
+  `@` staging only follows a commit that `preset_startInstrumentApplyImage()` accepted.
+- PM-2 reuses presetManager.c's existing stack-slot pattern (`kit_instrument_slot_t
+  staged`) exactly as `preset_restoreInstrumentSnapshot()`; it sets
+  `pm_kit_request_scene_mask` before the commit so the `kit` row restores the same Scenes.
+- MN-10 is placed immediately before `menu_instrumentLoadRequestSelection()`, so the three
+  helpers and `menu_instrumentLoadCommitInit()` see the state declared above them
+  (`menu_instrumentApplyActive`, `menu_instrumentKitRestorePending`,
+  `menu_selectionGeneration*`, `preset_applyWorkersIdle()`).
+- MN-15/MN-16 route the `chg` and pool row names through `menu_copyInstrumentRowName()`, so
+  both show `-init-` for row 000 of an empty type.
+
+### Step 5 — MN-1, MN-4, MN-5, MN-12
+
+Applied verbatim (`menu.c`). `make -j8 all`: **Flash 735,640 B** (headroom
+18,024 B), ITCM 15,424 B, `.bss` 428,028 B, `.data` 456 B — the final DEV figures of
+§12. Source warning set is the base's (the two unrelated `EuklidGenerator` /
+`PatternData` warnings plus the seven `-Wunused-function` lines in `filesystem.c` and
+the four libc link notes); no new warning.
+
+The retry bound is 0 B: bit `0x10` of `menu_bankUiFlags`, cleared by
+`menu_instrumentIndexReady()` and `menu_instrumentLoadStepType()`, set by the first
+"DONE but not loaded" completion and consumed by the second.
+
+### Step 6 — whole suite, release build, figures
+
+**Host suite** (`make -k -C tools/dsp_test all`, exit 2): only the two known failures,
+`voice_control` (14 FAIL lines) and `alkaline` AL-OD0 (`golden file missing or short
+(0, 0)`). `storage_family`, `library_init` and the other modules pass. All break builds
+were caught, including `library_init_break_tok` and `library_init_break_res`.
+
+**Special tags** (`make -C tools/dsp_test special_tags`): `special tags OK (489 rows,
+0 mismatches)`; `init.alk`, `init.col`, `init.tkt`, `init.kat` and the Katran
+tables match.
+
+**Release build** (`DEV_MODE_LOGGING 0` at `config.h:88`, restored to 1 afterwards):
+
+| Build | Flash (B) | Delta | Headroom | ITCM | `.bss` / `.data` (B) |
+|---|---|---|---|---|---|
+| base DEV (before edits) | 734,204 | — | 19,460 | 15,424 | 428,028 / 460 |
+| S107 P3 DEV | **735,640** | **+1,436** | 18,024 | 15,424 | 428,028 / 456 |
+| S107 P3 release | **718,220** | +1,628 vs base release | 35,444 | 15,424 | 411,072 / 460 |
+
+These are exactly the §12 figures. DTCM statics 4,396 B and FXBUF 126,656 B are unchanged.
+`arm-none-eabi-nm -S` on the release image shows `fs_library_ready` (2 B, `.bss`, SRAM1)
+as the only new data symbol; `fs_last_mount_result` is still removed by LTO (F6).
+
+**Tree state:** the working tree holds the implementation, this log, and the host-test
+artifacts the suite regenerated (`tools/dsp_test/build/break_replaced/…` is produced from
+the current sources by the `scene_replaced` target; the new `build/li_*` files are the
+`library_init` binaries and extracts). No file outside the schedule's change list was
+edited by hand; `MEMORY.md` and `knowledge_files/` are untouched.
+
+**Not done here:** the device tests of §13 (fresh card, nothing overwritten, mixed case,
+`-init-` on an empty folder, types with files, Advanced cap, no card, mid-session folder
+removal). They need the hardware.
+
+---
+
+## 16. Assessment of the completed implementation (2026-12-01)
+
+Checked against HEAD `5b7ee501`, working tree uncommitted, after the remaining edits landed.
+§15 described an earlier partial state (8 of 57 edits) and is superseded by this section. The
+build and tests below ran on a copy of the tree in the scratchpad; the repository was not
+written to apart from this section.
+
+### 16.1 Code against the schedule
+
+- **All 57 edits are applied, each verbatim.** Each edit's replacement text was found in its
+  file and none of its anchors remain.
+- **Every scheduled file is byte-identical to the scratch tree measured in §12:**
+  `filesystem.c`, `filesystem.h`, `AutosaveTrace.h`, `presetManager.c`, `presetManager.h`,
+  `menu.c`, `main.c`, `tools/dsp_test/Makefile`, and the new
+  `tools/dsp_test/modules/library_init.c`.
+- **Nothing outside the schedule changed.** The tracked source changes are exactly these
+  eight files (+1,266 / −25 lines) plus the new host-test file. `config.h` is unchanged
+  (`DEV_MODE_LOGGING 1`).
+- The other entries in `git status` are build outputs: `build/LXRV2_lxr02.img`; the host
+  suite's extraction copies under `tools/dsp_test/build/` (`break_replaced/...`, the new
+  `li_*` and `library_init*` files).
+
+### 16.2 Independent rebuild of the tree
+
+`git archive HEAD` plus the working-tree files, built from clean with `make -j8 all`, then
+`make img`.
+
+| Build | Flash (B) | Headroom | ITCM | `.bss` / `.data` (B) | Warnings |
+|---|---|---|---|---|---|
+| tree DEV | **735,640** | 18,024 | 15,424 | 428,028 / 456 | base set (19) |
+| §12 S107 P3 DEV | 735,640 | 18,024 | 15,424 | 428,028 / 456 | base set |
+
+- The figures equal §12's exactly. The `fs_library_ready` unused-variable warning noted in
+  §15 is gone.
+- **RAM:** the only new data symbol is `fs_library_ready` (2 B, SRAM1 `.bss`), as approved.
+- **Image:** `build/LXRV2_lxr02.img` in the tree (735,656 B: the 735,640 B payload plus the
+  16 B header) is byte-identical to the image rebuilt from the tree. The image on disk is the
+  image of this code.
+- **`make -C tools/dsp_test library_init`:** `LI-VAL .. LI-ROW pass`, no compiler warning;
+  `library_init_break_tok` and `library_init_break_res` both caught.
+- **Release build, full host suite, `special_tags`:** not rerun. The sources are
+  byte-identical to the tree §12 measured: release 718,220 B, warnings equal the base's; the
+  suite shows only the two known failures (`voice_control` 14, `alkaline` AL-OD0); and
+  `special_tags` passes.
+
+### 16.3 Verdict
+
+The implementation is the schedule, complete and exact. No defect was found and no
+deviation needs review. What remains is the device (§13, with Step 0 optional before
+flashing this image), then the documentation updates listed in §14 (yours to make).

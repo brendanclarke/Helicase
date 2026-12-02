@@ -1921,6 +1921,23 @@ static uint8_t menu_bankUiFlags = 0u;
 #define MENU_BANK_COPY_HELD    0x04u
 #define MENU_BANK_COPY_PEEK    0x08u
 /*
+ * One retry of a "DONE but not loaded" Instrument index read (S107 P3, D10).
+ *
+ * What:       set when menu_instrumentIndexLoadComplete() retries a read
+ *             that ended DONE while the cache did not hold the selected type;
+ *             a second such completion while it is set shows the filesystem
+ *             error overlay and releases the page.
+ * Why:        that branch re-requested the same index with no bound; a state
+ *             that repeats it looped the Menu (requests back to back, the
+ *             display frozen on its last frame): S107 P3 plan §1.2(a).
+ * Storage:    a spare bit of menu_bankUiFlags (the Load/Save page's UI flag
+ *             byte; bits 0x01..0x08 are the Bank flags), so no RAM is added.
+ * Cleared:    by menu_instrumentIndexReady() (an index is resident), by every
+ *             type step (menu_instrumentLoadStepType(): a new type is a new
+ *             request), and when the overlay is shown.
+ */
+#define MENU_LS_INSTRUMENT_INDEX_RETRIED 0x10u
+/*
  * Lower-row source of nested Instrument Load.
  *
  * What: KIT is the reversible `kit` row (the session snapshot); POOL is a
@@ -8324,6 +8341,45 @@ static void menu_showFilesystemErrorOverlay(void)
     menu_repaintAll();
 }
 
+/*
+ * Refuse a Load/Save command whose library is not available (S107 P3, D7).
+ *
+ * What:       for the type on the Load/Save page, tests the library it needs:
+ *             Kit / KitMrp the Kit library; Scene, Bank and Pattern their own;
+ *             every other type (Samples, Settings, the retired test types)
+ *             a mounted card. When it is not available, loads the error code
+ *             (filesystem_setLibraryUnavailableError(): "NoSD" or "NoDir") and
+ *             shows the error overlay, then returns 1; otherwise returns 0 and
+ *             does nothing.
+ * Why:        without a card, or with a library boot could not make, a Save,
+ *             a Samples install or a Load command must fail at once and
+ *             visibly, never start an SD operation and never wait (D7). The
+ *             Samples check comes before menu_loadSamplesModal()'s one-second
+ *             audio suspend.
+ * Caller:     the OK branch of menu_handleLoadSaveMenu(), before its Save and
+ *             Load switches.
+ * Affiliates: filesystem_libraryAvailable(), filesystem_cardMounted(),
+ *             menu_loadSaveSlotIndexKind(), menu_showFilesystemErrorOverlay().
+ */
+static uint8_t menu_loadSaveLibraryRefused(void)
+{
+    uint8_t what = menu_saveOptions.what;
+    fs_library_index_kind_t kind;
+    uint8_t available;
+
+    if (what == SAVE_TYPE_KIT || what == SAVE_TYPE_KIT_MORPH)
+        available = filesystem_libraryAvailable(FS_LIBRARY_INDEX_KIT);
+    else if (menu_loadSaveSlotIndexKind(what, &kind))
+        available = filesystem_libraryAvailable(kind);
+    else
+        available = filesystem_cardMounted();
+    if (available)
+        return 0u;
+    filesystem_setLibraryUnavailableError();
+    menu_showFilesystemErrorOverlay();
+    return 1u;
+}
+
 static void menu_loadCommandFinalIndexComplete(void)
 {
     uint8_t index_ok = (uint8_t)(filesystem_status() == FS_STATUS_DONE);
@@ -8506,6 +8562,28 @@ static void menu_requestCurrentLoadSaveSelection(uint8_t loadKitOnLoadPage)
         preset_loadName(0, what);
         return;
     }
+    /*
+     * An unavailable library is an empty list (S107 P3, D7).
+     *
+     * What:       for Kit / KitMrp / Scene / Bank / Pattern, when the library
+     *             is not available (no card, or a folder boot could not make)
+     *             the shared cache becomes an empty index of it
+     *             (filesystem_publishUnavailableLibraryIndex()), so the
+     *             "index resident" tests below pass and the page shows Empty
+     *             slots with no request, no `...` and no input lock. An
+     *             available library is untouched (the call returns 0).
+     * Why:        the index request would be refused (filesystem_start()'s
+     *             mount test, filesystem_requestReloadLibraryIndex()'s library
+     *             test) and deferred again on every pass.
+     */
+    if (what == SAVE_TYPE_KIT || what == SAVE_TYPE_KIT_MORPH) {
+        (void)filesystem_publishUnavailableLibraryIndex(FS_LIBRARY_INDEX_KIT);
+    } else {
+        fs_library_index_kind_t unavailable_kind;
+
+        if (menu_loadSaveSlotIndexKind(what, &unavailable_kind))
+            (void)filesystem_publishUnavailableLibraryIndex(unavailable_kind);
+    }
     if ((what == SAVE_TYPE_KIT || what == SAVE_TYPE_KIT_MORPH) &&
         !filesystem_libraryNameCacheLoaded(FS_LIBRARY_INDEX_KIT)) {
         menu_requestLibraryIndexLoad(what);
@@ -8678,6 +8756,10 @@ static void menu_requestCurrentLoadSaveSelection(uint8_t loadKitOnLoadPage)
  */
 static void menu_instrumentIndexReady(void)
 {
+    /* S107 P3 (D10): an index is resident; a later failure starts a new
+     * one-retry bound. */
+    menu_bankUiFlags = (uint8_t)(menu_bankUiFlags &
+                                 (uint8_t)~MENU_LS_INSTRUMENT_INDEX_RETRIED);
     menu_instrumentLoadClampIndex();
     if (menu_instrumentLoadActive &&
         !menu_instrumentSaveMode &&
@@ -8804,6 +8886,30 @@ static void menu_instrumentIndexLoadComplete(void)
     if (!filesystem_instrumentNameCacheLoaded(menu_instrumentLoadType)) {
         filesystem_clearNameCache();
         menu_storageBusy = 0u;
+        /*
+         * Bound the retry to one (S107 P3, D10).
+         *
+         * What:       the first such completion arms the retry and sets
+         *             MENU_LS_INSTRUMENT_INDEX_RETRIED; a second one with the
+         *             bit still set (no type step and no resident index in
+         *             between) shows the filesystem error overlay, cancels the
+         *             retry and releases the page.
+         * Why:        if the state that produces this completion repeats, the
+         *             unbounded retry re-requested the same index for ever:
+         *             SD requests back to back, input locked, the display
+         *             frozen (plan §1.2(a), "locks up in the menu"). A type
+         *             step clears the bit, so a user stepping through types
+         *             while reads land is never shown an error.
+         */
+        if ((menu_bankUiFlags & MENU_LS_INSTRUMENT_INDEX_RETRIED) != 0u) {
+            menu_bankUiFlags = (uint8_t)(menu_bankUiFlags &
+                (uint8_t)~MENU_LS_INSTRUMENT_INDEX_RETRIED);
+            menu_deferSelectionRequest = 0u;
+            menu_showFilesystemErrorOverlay();
+            return;
+        }
+        menu_bankUiFlags = (uint8_t)(menu_bankUiFlags |
+                                     MENU_LS_INSTRUMENT_INDEX_RETRIED);
         menu_deferSelectionRequest = 1u;
         return;
     }
@@ -9229,7 +9335,23 @@ static uint8_t menu_requestResidentNameScratch(uint8_t scene)
      * filesystem_residentInstrumentName(16, slot),
      * menu_endResidentNameScratchSession(), menu_backgroundNamesChanged().
      */
-    if (scene == SCENE_BACKGROUND_INDEX && scene_backgroundExists()) {
+    /*
+     * Without a card the same synchronous fill serves every resident Scene
+     * (S107 P3, D7).
+     *
+     * What:       when no card is mounted, a resident Scene (0..15) takes the
+     *             branch below too: the Kit row from filesystem_residentKitName()
+     *             (`Empty`) and the six Instrument rows from
+     *             filesystem_residentInstrumentName() (`-init-` without a
+     *             card), with no HCNAMES read.
+     * Why:        the read cannot run without a card (filesystem_start()
+     *             refuses it), and its refusal deferred the Kit / Instrument
+     *             entry on every pass. With no card no dirty name rows exist
+     *             (menu_requestAppliedInstrumentNameUpdate()), so the flush
+     *             step below never writes.
+     */
+    if ((scene == SCENE_BACKGROUND_INDEX && scene_backgroundExists()) ||
+        (scene < 16u && !filesystem_cardMounted())) {
         uint8_t slot;
 
         if (menu_residentNameScratchValid &&
@@ -9390,6 +9512,14 @@ static uint8_t menu_requestAppliedInstrumentNameUpdate(uint8_t slot)
      */
     if (!menu_instrumentLoadActive || menu_instrumentLoadMorphMode ||
         menu_instrumentLoadSource != MENU_INSTRUMENT_SOURCE_POOL)
+        return 0u;
+    /*
+     * S107 P3 (D7): without a card no HCNAMES write can ever run, so a
+     * committed `-init-` (the only pool commit possible there) marks no Scene
+     * dirty: the session ends clean and nothing is retried. Its name comes
+     * from filesystem_residentInstrumentName() (`-init-` without a card).
+     */
+    if (!filesystem_cardMounted())
         return 0u;
     scene_mask = menu_kitLoadSceneMask;
     menu_refreshResidentNameScratchInstrument(scene_mask, slot);
@@ -9713,7 +9843,14 @@ static void menu_requestInstrumentIndexLoad(instrument_type_t type)
      * or rebuild still in flight is never reused; every writer of the cache
      * either republishes it whole or clears its tag.
      */
-    if (filesystem_instrumentNameCacheLoaded(type)) {
+    /*
+     * S107 P3 (D7): an Instrument folder that is not available (no card, or a
+     * folder boot could not make) is published as an empty index of the type
+     * (filesystem_publishUnavailableInstrumentIndex()) and taken through the
+     * same cache hit, so the browser shows only `-init-` with no request.
+     */
+    if (filesystem_publishUnavailableInstrumentIndex(type) ||
+        filesystem_instrumentNameCacheLoaded(type)) {
         menu_instrumentIndexReady();
         return;
     }
@@ -9823,6 +9960,12 @@ static void menu_requestKitEntryNames(void)
                filesystem_identityName(FS_IDENTITY_KIT_ROW),
                8u);
     }
+    /*
+     * S107 P3 (D7): an unavailable Kit library is an empty index, served by
+     * Branch B with no request. The name-scratch step above may have disposed
+     * the cache (a clean session boundary), so it is published here again.
+     */
+    (void)filesystem_publishUnavailableLibraryIndex(FS_LIBRARY_INDEX_KIT);
     if (filesystem_libraryNameCacheLoaded(FS_LIBRARY_INDEX_KIT)) {
         /* Branch B: the existing shared cache is already a Kit index. */
         autosaveTrace_record(
@@ -10540,6 +10683,101 @@ static void menu_instrumentLoadClampIndex(void)
             count - 1u;
 }
 
+/*
+ * The `-init-` row of the Instrument Load browser (S107 P3, D4/D5).
+ *
+ * menu_instrumentInitRowOffered(): nonzero when the nested browser is a Load
+ * (not Save, not InstrumentMrp) and the type's Load list has no file
+ * (filesystem_instrumentLibraryEmpty(): no card, a folder boot could not
+ * make, or a complete empty index). `-init-` is then the one row, number 000.
+ * A type with files shows only its files. InstrumentMrp is excluded because
+ * it loads a file into the Morph endpoint of the same type; `-init-` is a
+ * type change, not an endpoint.
+ *
+ * menu_instrumentRowCount(): the row-count rule, kept pure for the host law
+ * LI-ROW: the files, or 1 when there are none and the row is offered.
+ *
+ * menu_instrumentLoadRowCount(): that rule for a type, used by the renderer
+ * and the lower-row encoder in place of filesystem_instrumentCount().
+ *
+ * menu_copyInstrumentRowName(): row `index` of the type's list: `-init-` for
+ * the offered row, else the file stem (filesystem_copyInstrumentDisplayName()).
+ * Used by the pool row and the `chg` row (which names the row a commit
+ * loads).
+ */
+static uint8_t menu_instrumentInitRowOffered(instrument_type_t type)
+{
+    return (uint8_t)(menu_instrumentLoadActive &&
+                     !menu_instrumentSaveMode &&
+                     !menu_instrumentLoadMorphMode &&
+                     filesystem_instrumentLibraryEmpty(type));
+}
+
+static uint16_t menu_instrumentRowCount(uint16_t files, uint8_t init_offered)
+{
+    return (files == 0u && init_offered) ? 1u : files;
+}
+
+static uint16_t menu_instrumentLoadRowCount(instrument_type_t type)
+{
+    return menu_instrumentRowCount(filesystem_instrumentCount(type),
+                                   menu_instrumentInitRowOffered(type));
+}
+
+static void menu_copyInstrumentRowName(char destination[9],
+                                       instrument_type_t type,
+                                       uint16_t index)
+{
+    if (index == 0u && filesystem_instrumentCount(type) == 0u &&
+        menu_instrumentInitRowOffered(type)) {
+        memcpy(destination, FS_INSTRUMENT_INIT_NAME, 8u);
+        destination[8] = '\0';
+        return;
+    }
+    filesystem_copyInstrumentDisplayName(destination, type, index);
+}
+
+/*
+ * Commit the `-init-` row (S107 P3, D5).
+ *
+ * What:       commits preset_initInstrumentForScenes() for the browsed type
+ *             into the voice slot of every Scene in the Load mask, then holds
+ *             input through the bounded runtime apply exactly as a pool load
+ *             does (menu_startInstrumentApply()); menu_tickInstrumentApply()
+ *             releases it, marks the Scenes' names dirty (card only), and
+ *             menu_finishInstrumentApplySession() ends the `kit` row if the
+ *             type changed (Q18).
+ * Why:        the commit has no filesystem operation, so it has no Preset
+ *             completion; it runs from the selection request like the RAM
+ *             `kit` restore (menu_restoreInstrumentLoadTemp()), with the same
+ *             idle checks: an apply worker still busy defers it to the retry
+ *             in menu_pollPresetStatus().
+ * Outputs:    menu_instrumentKitRestorePending (the slot now differs from the
+ *             `kit` snapshot), the apply-session state, menu_storageBusy.
+ * Caller:     menu_instrumentLoadRequestSelection() (the encoder landing on
+ *             the row, a `chg` commit, the deferred retry).
+ */
+static void menu_instrumentLoadCommitInit(void)
+{
+    if (menu_instrumentApplyActive || menu_soundApplyActive ||
+        !preset_applyWorkersIdle()) {
+        menu_deferSelectionRequest = 1u;
+        return;
+    }
+    if (!preset_initInstrumentForScenes(menu_kitLoadSceneMask,
+                                        menu_instrumentLoadSlot,
+                                        menu_instrumentLoadType))
+        return;
+    menu_instrumentKitRestorePending = 1u;
+    menu_selectionGenerationSnapshot = menu_selectionGeneration;
+    menu_instrumentApplyActive = 1u;
+    menu_instrumentApplySlot = menu_instrumentLoadSlot;
+    menu_storageBusy = 1u;
+    /* The committed image can change the slot's layout (S072 Step 10 F5). */
+    bank_revalidateVoiceEditMasks();
+    menu_refreshLoadSceneLeds();
+}
+
 static void menu_instrumentLoadRequestSelection(void)
 {
     uint16_t count;
@@ -10569,8 +10807,17 @@ static void menu_instrumentLoadRequestSelection(void)
     }
     menu_instrumentLoadClampIndex();
     count = filesystem_instrumentCount(menu_instrumentLoadType);
-    if (count == 0u)
+    if (count == 0u) {
+        /*
+         * S107 P3 (D5): a type with no file commits its `-init-` row instead
+         * of doing nothing, so a `chg` to an empty type, or the cursor landing
+         * on `-init-`, is committed. InstrumentMrp and Save are not offered
+         * the row (menu_instrumentInitRowOffered()) and keep returning here.
+         */
+        if (menu_instrumentInitRowOffered(menu_instrumentLoadType))
+            menu_instrumentLoadCommitInit();
         return;
+    }
     index = menu_instrumentLoadIndex[menu_instrumentLoadType];
     menu_repaintAll();
     accepted = (uint8_t)(
@@ -10751,6 +10998,11 @@ static void menu_instrumentLoadStepType(int8_t inc)
      * (which disposes a running index read) from a Morph toggle. */
     instrument_type_t previous_type = menu_instrumentLoadType;
 
+    /* S107 P3 (D10): a user type step is a new request; the one-retry bound
+     * of menu_instrumentIndexLoadComplete() starts again. */
+    menu_bankUiFlags = (uint8_t)(menu_bankUiFlags &
+                                 (uint8_t)~MENU_LS_INSTRUMENT_INDEX_RETRIED);
+
     /*
      * Step through the logical Instrument Load type list.
      *
@@ -10900,6 +11152,24 @@ static void menu_instrumentSaveRequestSelection(void)
      * while preset_saveInstrumentMorph() writes the current interpolated Morph
      * endpoint into both [params] and [morph].
      */
+    /*
+     * S107 P3 (D7): no Instrument Save without a card or into a type folder
+     * boot could not make. The click's edit toggle is restored and the error
+     * overlay names the cause ("NoSD" / "NoDir"); no press is held for replay
+     * (it would be refused again). The type is the source slot's own.
+     */
+    {
+        const kit_instrument_slot_t *source_slot = scene_instrumentSlotConst(
+            menu_instrumentLoadScene, menu_instrumentLoadSlot);
+
+        if (!source_slot ||
+            !filesystem_instrumentLibraryAvailable(source_slot->type)) {
+            menu_loadSaveDropClick(MENU_LS_CLICK_REFUSED);
+            filesystem_setLibraryUnavailableError();
+            menu_showFilesystemErrorOverlay();
+            return;
+        }
+    }
     accepted = menu_instrumentLoadMorphMode
         ? preset_saveInstrumentMorph(menu_instrumentLoadScene,
                                      menu_instrumentLoadSlot,
@@ -14760,7 +15030,9 @@ static void menu_repaintLoadSavePage(void)
          */
         if (!menu_storageBusy)
             menu_instrumentLoadClampIndex();
-        count = filesystem_instrumentCount(menu_instrumentLoadShownType);
+        /* S107 P3: the offered `-init-` row counts (menu_instrumentLoadRowCount()),
+         * so it stays on screen through its own commit's apply. */
+        count = menu_instrumentLoadRowCount(menu_instrumentLoadShownType);
         if (count == 0u && menu_storageBusy)
             count = MENU_INSTRUMENT_PROVISIONAL_COUNT;
         index = menu_instrumentLoadShownIndex;
@@ -14817,8 +15089,8 @@ static void menu_repaintLoadSavePage(void)
             char first_name[MENU_INSTRUMENT_SAVE_NAME_LEN + 1u];
 
             memcpy(&editDisplayBuffer[1][1], "chg", 3u);
-            filesystem_copyInstrumentDisplayName(first_name,
-                                                  menu_instrumentLoadType, 0u);
+            /* S107 P3: row 000 of an empty type is `-init-`. */
+            menu_copyInstrumentRowName(first_name, menu_instrumentLoadType, 0u);
             memcpy(&editDisplayBuffer[1][5], first_name, 8u);
         } else if (menu_instrumentLoadSource == MENU_INSTRUMENT_SOURCE_KIT) {
             /* Preserve the normal `[slot]name` split: `kit` occupies the
@@ -14858,9 +15130,10 @@ static void menu_repaintLoadSavePage(void)
              * Affiliates: filesystem_copyInstrumentDisplayName(),
              * menu_invalidateInstrumentLoadTemp(), and HCNAMES session exit.
              */
-            filesystem_copyInstrumentDisplayName(pool_display_name,
-                                                  menu_instrumentLoadShownType,
-                                                  index);
+            /* S107 P3: row 000 of an empty type is `-init-`. */
+            menu_copyInstrumentRowName(pool_display_name,
+                                       menu_instrumentLoadShownType,
+                                       index);
             memcpy(&editDisplayBuffer[1][5],
                    pool_display_name,
                    8u);
@@ -17460,7 +17733,10 @@ static void menu_handleLoadSaveMenu(int8_t inc, uint8_t btnClicked)
                     menu_paintTypeStepWhileBusy();
                 }
             } else {
-                uint16_t cached_count = filesystem_instrumentCount(
+                /* S107 P3: with the `-init-` row the empty type has one row,
+                 * so `chg` turns, the `kit` crossing and the landing on 000
+                 * work as for a type with files. */
+                uint16_t cached_count = menu_instrumentLoadRowCount(
                     menu_instrumentLoadType);
                 uint16_t count = (cached_count == 0u && menu_storageBusy)
                     ? MENU_INSTRUMENT_PROVISIONAL_COUNT : cached_count;
@@ -17698,7 +17974,16 @@ static void menu_handleLoadSaveMenu(int8_t inc, uint8_t btnClicked)
         if ((editModeActive && menu_saveOptions.state == SAVE_STATE_OK) ||
             (menu_saveOptions.what >= SAVE_TYPE_GLO && menu_saveOptions.state > SAVE_STATE_EDIT_TYPE)) {
 
-            if (menu_activePage == SAVE_PAGE) {
+            /*
+             * S107 P3 (D7): a command whose library is unavailable (no card,
+             * or a folder boot could not make) shows the error overlay at
+             * once (menu_loadSaveLibraryRefused()) and starts nothing.
+             * commandAccepted 2 means neither accepted nor held for replay.
+             */
+            if (menu_loadSaveLibraryRefused()) {
+                menu_loadSaveDropClick(MENU_LS_CLICK_REFUSED);
+                commandAccepted = 2u;
+            } else if (menu_activePage == SAVE_PAGE) {
                 switch (menu_saveOptions.what) {
                 case SAVE_TYPE_FILE:
                     if (preset_saveTestFile(menu_currentTestName()))

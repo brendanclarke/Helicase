@@ -886,6 +886,29 @@ int main(void)
                 goto boot_filesystem_timeout;
 
             /*
+             * Make the library folders before anything reads them (S107 P3).
+             *
+             * What: creates /Bank, /Kit, /Scene, /Pattern, /Instrument and
+             * every Instrument family root's folder that is missing, and
+             * records which libraries are usable
+             * (filesystem_ensureLibraryFoldersBlocking()). It only ever adds
+             * a missing directory: nothing existing is deleted, renamed,
+             * truncated or written inside; a same-name file refuses.
+             * Why: a missing folder used to be found by the first browse, which
+             * then ran the recovery chain under the Menu's input lock (S107 P3
+             * plan §1). Here, after the trim (the trim stays the first
+             * directory reader) and before settings, every scan, index and load
+             * below sees the folders. A library that could not be made is
+             * unavailable for the session; boot carries on. A deadline expiry
+             * takes the common timeout path like the other pre-audio steps.
+             * Affiliates: filesystem_libraryAvailable(), Menu's empty-list and
+             * refusal paths.
+             */
+            (void)filesystem_ensureLibraryFoldersBlocking();
+            if (filesystem_bootLoggingTimedOut())
+                goto boot_filesystem_timeout;
+
+            /*
              * Load keyed settings before any initial Bank choice or autosave
              * file decision.
              *
@@ -1361,7 +1384,17 @@ int main(void)
                         if (filesystem_status() != FS_STATUS_DONE)
                             goto boot_filesystem_failure;
                         filesystem_ack();
-                        preset_loadFirstAvailableSceneOrKit();
+                        /*
+                         * S107 P3 (D8): no Bank, no winner, no Scene and no
+                         * Kit restored anything, so Scene 1 keeps
+                         * scene_initAll()'s reset Drum x3, Snare, Cymbal,
+                         * HiHat. Their rows get source `i`
+                         * (filesystem_seedInitInstrumentNames()) and read
+                         * `-init-`, not `Empty`. RAM only; the next HCNAMES
+                         * write publishes them.
+                         */
+                        if (!preset_loadFirstAvailableSceneOrKit())
+                            filesystem_seedInitInstrumentNames();
                     }
                 }
             }
@@ -1480,6 +1513,19 @@ int main(void)
             filesystem_enableRuntimeSettingsWrites();
         } else {
             /* SD card not detected — menu_init already ran above */
+            /*
+             * No-card operation (S107 P3, D7/D8). Nothing to call here:
+             * - no library is available and filesystem_cardMounted() is 0
+             *   (fs_library_ready stays 0), so filesystem_start() refuses every
+             *   operation and the Menu shows Bank / Kit / Scene / Pattern Load
+             *   empty, offers only `-init-` for every Instrument type, and
+             *   refuses Save and Samples with the error overlay;
+             * - AutoSave, settings and MIDI Learn writes stay off (their gates
+             *   open only in the card branch above);
+             * - Scene 1 is scene_initAll()'s Drum x3, Snare, Cymbal, HiHat, all
+             *   reset, and every Instrument row reads `-init-`
+             *   (filesystem_residentInstrumentName()).
+             */
         }
 
         goto boot_filesystem_done;

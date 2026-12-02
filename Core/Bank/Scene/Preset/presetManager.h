@@ -383,6 +383,22 @@ uint8_t preset_restoreInstrumentMorphSnapshot(uint8_t destination_scene,
                                               uint8_t destination_slot,
                                               instrument_type_t type);
 /*
+ * Commit `-init-` into one voice slot of a set of Scenes (S107 P3).
+ *
+ * Inputs: the Menu's Load Scene mask, voice slot 0..5 and the type shown in
+ * the Instrument Load browser. Output: 1 when instrumentManager_resetSlot()'s
+ * image of `type` is committed to the slot of every valid masked Scene
+ * through the same path as a file load (modulation owners cleared, Scenes
+ * made present, runtime rebound, whole-Instrument AutoSave mark) and the rows
+ * carry source `i` and the name `-init-`; 0 with nothing changed for an
+ * invalid slot/type, an empty mask or a Preset operation in flight. No SD
+ * access. The caller drives preset_tickInstrumentApply() until it returns 0.
+ * Caller: menu_instrumentLoadCommitInit().
+ */
+uint8_t preset_initInstrumentForScenes(uint16_t destination_scene_mask,
+                                       uint8_t destination_slot,
+                                       instrument_type_t type);
+/*
  * Save one resident kit voice into the root Instrument/ pool.
  *
  * Inputs: source Scene, zero-based kit voice slot, and the visible stem from

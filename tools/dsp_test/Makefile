@@ -79,7 +79,7 @@ GEN_HOST_INC := -I. -I$(GEN) -I$(ROOT) -I$(ROOT)/Core \
         tetrakt tetrakt_tables tetrakt_cpu_check katran katran_tables katran_cpu_check \
         distortion dist_makeup_table scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space \
         seq_scenemask im_typeguard scene_targets scene_gen scene_replaced gen_engine menu_genfield \
-        gen_arp host_metadata storage_family
+        gen_arp host_metadata storage_family library_init
 all: oscillator modulation voice_control vc_strip sequencer seq_steplen seq_conditions seq_tempo seq_rollclass instrument_manager im_trigger samples \
      sampleoptimize run_modes special_tags stock_tables voicefold fold_tables pwm_tables \
      crumpbit crumpbit_tables alkaline alkaline_tables alk_post_tables lfo lfo_rate_table \
@@ -87,7 +87,7 @@ all: oscillator modulation voice_control vc_strip sequencer seq_steplen seq_cond
      katran katran_tables \
      buscomp scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space \
      seq_scenemask im_typeguard scene_targets scene_gen scene_replaced gen_engine menu_genfield \
-     gen_arp host_metadata storage_family
+     gen_arp host_metadata storage_family library_init
 
 # S101 P3: the Spc chain's spatializer and the Cymbal/HiHat LP (voiceSpace.c),
 # laws SP-RING .. LP1-STAB (modules/voice_space.c), and two breaks that must
@@ -3006,6 +3006,68 @@ space: crumpbit
 	@if ./build/space_break_dck >/dev/null 2>&1; then \
 	  echo "space_break_dck: FAILED (the earlier ducking depth not caught)"; exit 1; \
 	else echo "space_break_dck: caught (law SP20 fails as expected)"; fi
+
+# S107 P3: the `-init-` Instrument source and the Load browser's `-init-`
+# row, laws LI-* in modules/library_init.c. The firmware text under test is
+# extracted whole: the HCNAMES source macros (filesystem.h), the row-class
+# macros, the validator, parser, resolver and line formatter (filesystem.c),
+# and the browser row-count rule (menu.c). Breaks: the parser without its
+# `i` branch (LI-TOK must fail); the resolver without INSTRUMENT_INIT in its
+# terminal list (LI-RES must fail).
+LI_FS := $(ROOT)/Core/Hardware/SD/filesystem
+library_init: | $(GEN)
+	$(EX) --src $(LI_FS).h \
+	  --macro FS_RESIDENT_SOURCE_INHERIT --macro FS_RESIDENT_SOURCE_UNKNOWN \
+	  --macro FS_RESIDENT_SOURCE_INSTRUMENT_DIRECT \
+	  --macro FS_RESIDENT_SOURCE_PATTERN_AUTOSAVE \
+	  --macro FS_RESIDENT_SOURCE_BANK_CHILD_BASE \
+	  --macro FS_RESIDENT_SOURCE_BANK_CHILD_END \
+	  --macro FS_RESIDENT_SOURCE_EMPTY \
+	  --macro FS_RESIDENT_SOURCE_REFRESHED_FLAG \
+	  --macro FS_RESIDENT_SOURCE_DIRTY_FLAG \
+	  --macro FS_RESIDENT_SOURCE_VALUE_MASK \
+	  --macro FS_RESIDENT_SOURCE_INSTRUMENT_INIT \
+	  --macro FS_INSTRUMENT_INIT_NAME --out $(GEN)/li_fsh.h
+	$(EX) --src $(LI_FS).c \
+	  --macro FS_RESIDENT_NAMES_INSTRUMENT_BASE \
+	  --macro FS_RESIDENT_NAMES_PATTERN_BASE \
+	  --macro FS_RESIDENT_NAMES_EFFECT_BASE --macro FS_RESIDENT_NAMES_KIT_BASE \
+	  --macro FS_RESIDENT_NAMES_ROW_COUNT \
+	  --macro FS_RESIDENT_SOURCE_DIRECT_SLOT_LIMIT \
+	  --func filesystem_residentRowIsPattern \
+	  --func filesystem_residentRowIsEffect \
+	  --func filesystem_residentInstrumentRow \
+	  --func filesystem_residentSourceValid --func filesystem_residentSource \
+	  --func filesystem_resolveResidentSource \
+	  --func filesystem_parseResidentSourceToken \
+	  --func filesystem_residentNameIsBlank \
+	  --func filesystem_appendInstrumentTypeField \
+	  --func filesystem_formatResidentNameLine --out $(GEN)/li_fs.c
+	$(EX) --src $(ROOT)/Core/Menu/menu.c --func menu_instrumentRowCount \
+	  --out $(GEN)/li_menu.c
+	$(HOSTCC) $(HOSTFLAGS) modules/library_init.c -o build/library_init
+	./build/library_init
+	mkdir -p build/break_li_tok build/break_li_res
+	cp $(GEN)/li_fsh.h $(GEN)/li_menu.c build/break_li_tok/
+	cp $(GEN)/li_fsh.h $(GEN)/li_menu.c build/break_li_res/
+	sed 's/strcmp(token, "i") == 0/0/' $(GEN)/li_fs.c \
+	  > build/break_li_tok/li_fs.c
+	@! grep -q 'strcmp(token, "i") == 0' build/break_li_tok/li_fs.c || \
+	  { echo "library_init_break_tok: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_li_tok $(HOSTFLAGS) modules/library_init.c \
+	  -o build/library_init_break_tok
+	@if ./build/library_init_break_tok >/dev/null 2>&1; then \
+	  echo "library_init_break_tok: FAILED (the i token not caught)"; exit 1; \
+	else echo "library_init_break_tok: caught (LI-TOK fails as expected)"; fi
+	sed '/^uint16_t filesystem_resolveResidentSource/,/^}/s/source == FS_RESIDENT_SOURCE_INSTRUMENT_INIT ||//' \
+	  $(GEN)/li_fs.c > build/break_li_res/li_fs.c
+	@cmp -s $(GEN)/li_fs.c build/break_li_res/li_fs.c && \
+	  { echo "library_init_break_res: sed did not apply"; exit 1; } || true
+	$(HOSTCC) -Ibuild/break_li_res $(HOSTFLAGS) modules/library_init.c \
+	  -o build/library_init_break_res
+	@if ./build/library_init_break_res >/dev/null 2>&1; then \
+	  echo "library_init_break_res: FAILED (the i resolution not caught)"; exit 1; \
+	else echo "library_init_break_res: caught (LI-RES fails as expected)"; fi
 
 # S095 P1 (§S18): the Space types' instructions per frame (space_cpu.py).
 space_cpu_check:

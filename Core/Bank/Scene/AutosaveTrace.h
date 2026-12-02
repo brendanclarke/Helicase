@@ -440,6 +440,16 @@ typedef enum {
 #define AUTOSAVE_TRACE_DIRTRIM_DIR_INSTRUMENT_CHILD 6u
 #define AUTOSAVE_TRACE_DIRTRIM_FLAG_TRIMMED         0x10u
 #define AUTOSAVE_TRACE_DIRTRIM_FLAG_FAILED          0x20u
+/*
+ * S107 P3: the boot library-folder step (filesystem_ensureLibraryFoldersBlocking())
+ * reuses the 'd' record and its directory ids. FLAG_CREATED alone: the folder
+ * was missing and was created. FLAG_CREATED | FLAG_FAILED: it was missing and
+ * the create was refused (a same-name file or a read failure), so that
+ * library is unavailable for this boot. value32 = the instrument_type_t for an
+ * Instrument type folder (DIR_INSTRUMENT_CHILD), else 0. A folder that already
+ * existed writes nothing. DEV logging only, like the trim's records.
+ */
+#define AUTOSAVE_TRACE_DIRTRIM_FLAG_CREATED         0x40u
 /* Work classes the settle stage drives (value bits of START/END/FAIL). */
 #define AUTOSAVE_TRACE_SETTLE_CLASS_SCALAR      0x01u
 #define AUTOSAVE_TRACE_SETTLE_CLASS_SETUP       0x02u

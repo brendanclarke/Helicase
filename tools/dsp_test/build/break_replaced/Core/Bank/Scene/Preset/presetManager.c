@@ -2843,6 +2843,27 @@ void preset_startInstrumentApply(uint8_t scene_index,
     preset_startInstrumentApplyImage(staged, destination_mask, slot, slot,
                                      (instrument_type_t)pm_instrument_request_type,
                                      mark_autosave_whole_instrument);
+    /*
+     * Every committed Scene now holds the loaded file (S107 P3).
+     *
+     * What:       stages INSTRUMENT_DIRECT (`@`) with the refreshed witness on
+     *             the slot's Instrument row in every Scene of the committed
+     *             mask; the loader already staged it on the request Scene.
+     * Why:        filesystem_loadInstrument_tick() knows only the request
+     *             Scene, so the other Scenes of a multi-Scene load kept their
+     *             old source. Over a `-init-` slot that old source is `i`,
+     *             which the next boot without an AutoSave record would rebuild
+     *             as a reset Instrument instead of the file, and which shows
+     *             `-init-` without a card name.
+     * Guard:      only when the stage matched the request type, i.e. when
+     *             preset_startInstrumentApplyImage() committed it.
+     * Affiliates: filesystem_publishInstrumentSource(),
+     *             preset_initInstrumentForScenes() (the `i` twin).
+     */
+    if (staged &&
+        staged->type == (instrument_type_t)pm_instrument_request_type)
+        (void)filesystem_publishInstrumentSource(
+            destination_mask, slot, FS_RESIDENT_SOURCE_INSTRUMENT_DIRECT);
 }
 
 /*
@@ -3023,6 +3044,70 @@ uint8_t preset_restoreInstrumentSnapshot(uint8_t destination_scene,
     preset_startInstrumentApplyImage(&staged, destination_mask,
                                      destination_slot, destination_slot,
                                      type, 0u);
+    return 1u;
+}
+
+uint8_t preset_initInstrumentForScenes(uint16_t destination_scene_mask,
+                                       uint8_t destination_slot,
+                                       instrument_type_t type)
+{
+    /*
+     * One staged slot on the foreground stack (196 B), as
+     * preset_restoreInstrumentSnapshot(): preset_startInstrumentApplyImage()
+     * copies it into every destination Scene before returning.
+     */
+    kit_instrument_slot_t staged;
+    uint16_t valid_mask = 0u;
+    uint8_t scene_index;
+
+    /*
+     * Commit `-init-`: a reset Instrument of `type` (S107 P3, D5; contract in
+     * presetManager.h).
+     *
+     * What:       stages instrumentManager_resetSlot(type) (every value 0
+     *             except the LFO voice `self` and the target selectors off;
+     *             for Colloid / Alkaline and their Advanced members also the
+     *             S107 P2 effect seed) and commits it to the slot of every
+     *             valid Scene in the mask through
+     *             preset_startInstrumentApplyImage() with the whole-Instrument
+     *             AutoSave mark: modulation owners cleared, image set, Scenes
+     *             made present (non-empty), runtime rebound, AutoSave-marked.
+     *             Then stages `i` and the `-init-` name
+     *             (filesystem_publishInstrumentSource()).
+     * Why:        the Load browser offers `-init-` when a type has no file, and
+     *             without a card. It is the one way a slot's type changes
+     *             without a file (the user's exception to S093 P4 F1). No SD
+     *             access, so it runs with or without a card.
+     * Undo:       pm_kit_request_scene_mask becomes this mask, so the `kit`
+     *             row's preset_restoreInstrumentSnapshot() restores the same
+     *             Scenes, as after a file load.
+     * Refused:    (0, nothing changed) for an invalid slot or type, an empty
+     *             valid mask, or a Preset operation in flight. The Advanced cap
+     *             is the Menu's type list (menu_instrumentTypeSelectableForMask()).
+     * Inputs:     Scene mask (bits 0..15; Scene 17 is never a destination),
+     *             voice slot 0..5, type.
+     * Output:     1 when committed; the caller drives
+     *             preset_tickInstrumentApply() until it returns 0.
+     * Caller:     menu_instrumentLoadCommitInit().
+     */
+    if (destination_slot >= INSTRUMENT_SLOT_COUNT ||
+        type >= INSTRUMENT_TYPE_UNKNOWN ||
+        pm_status != PRESET_IDLE)
+        return 0u;
+    for (scene_index = 0u; scene_index < SCENE_COUNT && scene_index < 16u;
+         scene_index++) {
+        if ((destination_scene_mask & (uint16_t)(1u << scene_index)) != 0u &&
+            scene_instrumentSlotConst(scene_index, destination_slot))
+            valid_mask = (uint16_t)(valid_mask | (uint16_t)(1u << scene_index));
+    }
+    if (valid_mask == 0u)
+        return 0u;
+    instrumentManager_resetSlot(&staged, type);
+    pm_kit_request_scene_mask = valid_mask;
+    preset_startInstrumentApplyImage(&staged, valid_mask, destination_slot,
+                                     destination_slot, type, 1u);
+    (void)filesystem_publishInstrumentSource(
+        valid_mask, destination_slot, FS_RESIDENT_SOURCE_INSTRUMENT_INIT);
     return 1u;
 }
 
