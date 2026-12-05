@@ -3,8 +3,23 @@
 **Date:** 2026-12-02. **Branch:** `dev-ph8-generators`. **Base:** HEAD `6c1f6b6e` ("S107 p3
 post implement checkin"), clean tree. Line numbers below are for that commit. Every function,
 row, label and line cited was read from it. **Status:** plan, **not adopted**. No source is
-changed by this document. **Next:** your answers to §10, then the code deep dive and the
-implementation schedule (`S108_P1_IMPLEMENTATION.md`).
+changed by this document. **Next:** your answers to §10 and §13, then the code deep dive and
+the implementation schedule (`S108_P1_IMPLEMENTATION.md`).
+
+**Revision 2 (2026-12-03): verification pass.**
+- **Base:** HEAD is now `bf362cf8` ("s108 planning"). It adds three Markdown files only, so
+  every source line cited still holds.
+- **What was checked:** each claim, row, line, tool and gate against the tree. Flash was
+  measured on the current `build/lxr02.elf` (§1).
+- **Markers:** additions are marked **[R2]**. Corrections to revision 1 are marked
+  **[R2 fix]**.
+- **Most important corrections:**
+  - the S1 default (§4.1): `spt` is the `srt` byte, and 210 library Drums store 127;
+  - the D3 clamp breaks bit-identity at cutoff 127 (§3.3);
+  - K5b needs a second sign (§2.5);
+  - the `cmb` ring sizes do not fit a voice unit (§6.1);
+  - D13 (b) cannot keep 16 KiB (§8);
+  - the three S108 plans together exceed the flash (§13 Q1).
 
 **Request (user, 2026-12-02):**
 > - katran should soft-start on perf switches instead of needing a 'kick', the same way as
@@ -71,6 +86,18 @@ No step here edits `MEMORY.md` or `knowledge_files/`. §11 lists what goes out o
 
 Net flash ≈ +7.4 KB (§8): headroom 18,024 → ≈ 10.6 KB, **below the 16 KiB warning** (D13).
 
+**[R2] Changes to the rows above:**
+- **K2:** computing the step per block (the Colloid's form) instead of a table saves the
+  512 B table for ≈ +0.5 a sample (§2.2).
+- **K4 core B:** can be ≈ 0 with one 32-bit read of the two wrap bits (§2.4).
+- **K5:** the saving is −6 … −7.5 a sample by the s105 per-iteration counts (§2.5).
+- **K5b:** needs the band input gain `mk` negated as well as `fb`. Still 0 a sample (§2.5).
+- **D3:** the clamp must act on the addition only, or cutoff 127 changes at amount 0
+  (+1 a block, §3.3).
+- **S1:** blocked on the default byte (§4.1, §13 Q5).
+- **F1 `cmb`:** two 1,024-sample rings, not two of ≈ 1,100 (§6.1).
+- **D2 / D3:** need a new host module to prove DR-ZERO (§3.4).
+
 ---
 
 ## 1. Budgets in force (checked)
@@ -85,6 +112,34 @@ Net flash ≈ +7.4 KB (§8): headroom 18,024 → ≈ 10.6 KB, **below the 16 KiB
 | Flash | 753,664 B | **735,640 B**, headroom **18,024 B** | `S107_P3_IMPLEMENTATION.md` final DEV figure |
 | ITCM | 16,384 B | 15,424 B (960 B free) | same |
 | Voice structs (slot reserve 1,264 B) | Katran ≤ 1,200 B (`InstrumentManager.c:484`) | Drum 712, Katran 1,116, Colloid 1,248, Alkaline 636 B | `sizeof` from a compile probe of `6c1f6b6e` headers with the firmware flags (2026-12-02) |
+
+**[R2] Re-checked in the tree:**
+- **Flash, ITCM, FxBuffer:** `python3 tools/diagnostic_tools/link_budget.py arm-none-eabi-nm
+  build/lxr02.elf` (ELF of 2026-12-03 07:22) gives:
+  - flash 735,640 / 753,664 B, headroom 18,024 B;
+  - ITCM 15,424 B;
+  - FXBUF 126,656 B, margin 3,776 B over the 122,880 B minimum.
+- **Before the flash warning:** the 16 KiB warning trips at 16,384 B, so only **1,640 B** of
+  growth is left before it.
+- **Katran breakdown:** `tools/dsp_test/baselines/s105/katran_cpu_s4b.txt` gives:
+  - loops 297.0 + 2,654 / 32 = 379.94;
+  - per iteration: delay A / B 21 / 21, core A / B 82 / 88, out 35.
+
+  Core B iterates 16 times a block, so its figures count half a sample each.
+- **Spc loops:** no Spc loop baseline file exists in `tools/dsp_test/baselines/`. The 48 / 54
+  are the S101 handoff log's figures. Step 0 records them (§9).
+- **Gate tools:** each one exists at the path below.
+
+  | Tool | Path |
+  |---|---|
+  | `katran_cpu.py`, `elf_looppath.py`, `elf_blockpath.py`, `elf_loopdump.py`, `elf_hotloops.py`, `check_special_tags.py` | `tools/dsp_test/` |
+  | `control_cost.py` | `tools/alkaline/` |
+  | `link_budget.py` | `tools/diagnostic_tools/` (arguments: the `nm` executable, the ELF) |
+  | `elf_s099_snapshot` / `elf_s099_check` | `tools/dsp_test/Makefile` targets |
+- **LTO:**
+  - outside it (`-fno-lto`): `KatranVoice.c`, `KatranOsc.c`, `voiceSpace.c`, `BbdChorus.c`
+    and the Colloid objects;
+  - inside it: `DrumVoice.c`, `AlkalineVoice.c` and `InstrumentManager.c`.
 
 The Advanced rule follows `InstrumentManager.h:328–340` ("more effects may follow: each
 takes the next value and gives the three rows its own meaning"). The slot is charged for
@@ -126,6 +181,19 @@ and needs a saving first.
 0 (`newGr = gr × katRunK[run]`, `:642`). Such a patch still needs a kick, after a switch as
 after a start (D1).
 
+**[R2] Every path that reaches `Katran_initVoice()`:**
+
+| Caller | Path | Q9 fade first? | With K1 |
+|---|---|---|---|
+| `presetManager.c:1872` → `instrumentManager_resetRuntimeSlotFromScene()` | PERF Scene change (SEQ), per-track Scene (VOICE + SEQ), queued change, chain step, MIDI program change, Kit load | yes: the deferred Scene / Kit apply workers poll `instrumentManager_slotQuiet()` (`presetManager.c:2218`, `:2380`) | fade out, then soft start |
+| `presetManager.c:2811` → `instrumentManager_resetRuntimeSlot()` | Instrument load into the active Scene | **no**: nothing polls the quiet test on this path | cut, then soft start (today: cut, then silence) |
+| `InstrumentManager.c:2417` | boot | — | no change (the transport is stopped at boot) |
+
+- **Mute:** a mute does not touch the Katran's run state (no reference in `KatranVoice.c`), so
+  a mute and unmute is out of scope.
+- **Host law KA-SOFT:** the Katran host module stubs `seq_isRunning()`. The law sets it to 1,
+  calls `Katran_initVoice()`, renders one block and checks `armed == 1`.
+
 ### 2.2 K2 — pitch slew `slw`
 
 **What:**
@@ -150,6 +218,32 @@ sample**.
 **RAM:** a float for the slewed pitch, plus the row byte: +5 B (1,116 → ≤ 1,121 with
 padding).
 
+**[R2] Detail:**
+- **Where the slew acts:** in `kat_oscControl()` (`:751`, noinline). `base` (`:795`) feeds
+  both `fA = alk_exp2f(base)` and `log2B = base + offset`. Slewing `base` into a stored
+  `pitchCur` therefore moves both oscillators, and Osc 2 keeps its offset.
+  `kat_delayControl()`'s `toff` reads only `bCoarse` / `bFine` (`:1009–1011`), as stated.
+- **The first note lands:** a one-byte flag, cleared by `Katran_initVoice()`, as the Colloid's
+  `pitchJump` (`ColloidVoice.c:1539`). That makes RAM +6 B before padding.
+- **[R2 fix] Table or per-block computation.** The Colloid computes the step per block:
+  `COL_SLEW_STEP_MAX × alk_exp2f(−COL_SLEW_OCT × (slw − 1) / 126)` (`:1502`).
+  - The cost is one `alk_exp2f()` (the Katran already calls it 17 times), ≈ +0.5 a sample.
+  - Flash is now the binding limit (§8), so the recommendation is the per-block form (0 B
+    of table), paid from K5a's saving.
+  - The 512 B table only if you prefer to keep the CPU (§13 Q2).
+- **Rows:**
+  - `KAT_PARAM_SLEW` is appended after `KAT_PARAM_B_WAVE`;
+  - `KATRAN_PARAM_DESCRIPTOR_COUNT` 58 → 59 (60 with K5b);
+  - the assert `KAT_PARAM_COUNT <= KATRAN_PARAM_FX_FIRST` (60, `KatranParameters.c:170`)
+    still holds at exactly 60.
+- **Part B's rows:** `KatranParameters.c:95–103` and `KatranParameters.h` reserve 58..59
+  for **Part B's two rows** (per-core coupling, not built). K2 + K5b use both (§13 Q3).
+- **`init.kat`:** `make_init_kat.py --check` (run by `make -C tools/dsp_test special_tags`,
+  `Makefile:1423`) fails unless every table key has an `INIT` value and the committed
+  `SD_CARD/Instrument/Katran/init.kat` matches. So K2 and K5b each:
+  - add their key to `INIT` (0);
+  - regenerate `init.kat`, which you then copy to `SD_CARD_WT`.
+
 ### 2.3 K3 — "Torcido" becomes "Distortn"
 
 **Found** (`git grep -i torcido`, outside `knowledge_files/drafts/`):
@@ -168,6 +262,32 @@ padding).
 **Not touched by the schedule:**
 - the struct members `tGain`, `tGain2`, `tTube`, `tWet` (the `t` prefix is not the name);
 - `MEMORY.md` and `knowledge_files/` (§11 lists them for you).
+
+**[R2] Every line, from `git grep -n -i torc` outside `knowledge_files/drafts/`:**
+
+| File | Lines |
+|---|---|
+| `KatranParameters.c` | 219, 220, 221, 290, 311 |
+| `KatranVoice.c` | 142, 150, 1787 |
+| `KatranVoice.h` | 5, 6, 14, 167, 176, 329 |
+| `KatranTables.h` | 14 |
+| `MenuLabels.c` | 140 (comment), 142 (the label) |
+| `menu.h` | 229, 232, 241, 321 |
+| `tools/katran/make_block_diagram.py` | 195, 202, 379, 387, 410, 411, 416, 465 |
+| `tools/katran/make_block_diagram_p2.py` | 5, 146, 148, 152, 154, 345 |
+| `tools/katran/gen_kat_tables.py` | 100 |
+| `tools/dsp_test/modules/katran.c` | 1411 |
+| `tools/dsp_test/Makefile` | 2176 |
+
+- **Label width:** `"Distortn"` is 8 characters plus the terminator, so it fits `catNames[][9]`.
+- **Credit line:** `make_block_diagram.py:379` names the source patch ("AIRA Modular,
+  TORCIDO_Noise_Synth"). Your "ANY reference" covers it, so the credit names the maker and
+  "noise synth patch" only.
+- **The diagrams:** the scripts write `katran_block_diagram*.svg` to the repository root. The
+  committed copies are in `knowledge_files/drafts/done/drone_notes/` (inside drafts: exempt).
+- **These documents:** this plan and the coming schedule are not in `drafts/` either, and
+  they name the old word. The grep gate (§9 step 1) excludes `S108_P1_*.md`, or you say
+  otherwise (§13 Q4).
 
 ### 2.4 K4 — SRR beside ring and FM
 
@@ -202,6 +322,27 @@ decides whether Osc 2 is floored in SRR modes.
 
 **RAM:** the held read position per core, +8 B. **Menu:** `katRingModeNames` gains three
 names. `KAT_RM_COUNT` 4 → 7. The `& 3u` mask at `KatranVoice.c:954` becomes a clamp.
+
+**[R2] Detail:**
+- **The wrap bit:** confirmed: `out[n] = (s & ~1) | wrap` at `KatranOsc.c:142, 182, 216, 254`.
+  The guard already masks it off for Osc 2 (`kat_guardUpdate()`, `c == 2`).
+- **Core B at ≈ 0:** core B reads `blkB[2n]` and `blkB[2n + 1]`, two adjacent `int16_t`.
+  - One aligned 32-bit load and a test against `0x00010001` gives their OR in the same
+    count as the FM read's one load.
+  - This needs `blkB` 4-byte aligned; the schedule checks the member's offset.
+  - Then core B is ≈ 0 too (+0.5 remains the bound if not).
+- **`kat_ringControl()` (`:947`):** the SRR cases set `pmQ[c] = 0` and keep `bOut[c] = b` (the
+  ring kept, D3).
+  - `kat_delayControl()` moves the time clamp by `pmQ` only (`:1013–1014`, `:1030`), so an
+    SRR core keeps the full time range with no change there.
+- **Wrapper choice:** next to the drive wrapper choice (`KatranVoice.c:2016–2018`): per core,
+  `kat_delayReadA` / `kat_delayReadAS` and `…B` / `…BS`.
+- **Names:**
+  - `katRingModeNames[0]` (the count) `{4}` → `{7}` (`MenuText.h:462`);
+  - the assert message at `menu.c:14012–14013`;
+  - the tag comment at `MenuText.h:443`.
+- **Held reads:** a held read ages by one sample a sample. It is overwritten once T + hold
+  > 2,048. Core B's ring is 2,048 half-rate samples, so its limit is twice as long in time.
 
 ### 2.5 K5 — more comb in the loop
 
@@ -240,6 +381,49 @@ names. `KAT_RM_COUNT` 4 → 7. The `& 3u` mask at `KatranVoice.c:954` becomes a 
 **Without K5a,** K2 + K4 (≈ +0.9) do not fit the 0.06 margin. Then another Katran saving
 of that size is needed first, and none is identified.
 
+**[R2] The loop as built:** two returns into the ring, not one.
+- **The ring write** (`kat_coreBody()`, `:1277`): `ring[w] = gr (sL + xfbS·Do + fb·D)`, where:
+  - `sL` is the band's output of `xin = t1 + t2`, with `xb = mk·xin + r·sL` (`:1271`);
+  - `t1 = tw1·tube(D) + tw0·D` (Distortion ch 1, `:1268`);
+  - `t2` is the exciter.
+- **So D returns twice:** directly (`fb·D`) and through the shaper and the band (`sL`, at
+  unity into the ring).
+- **The output:** `o = t1 (o0 + o1 B)` is also made from D.
+
+**[R2] K5a detail:**
+- **What changes:** `kat_delayBody()` drops `dryBase`, the `dr` load and `(y + dr) >> 1`
+  (`:1118`, `:1130`, `:1132`). `out[n] = y` (an interpolation of two `int16_t`, so in range).
+  `KAT_TAP_DRY` / `KAT_TAP_DRY_H` (`KatranVoice.h:55`, `:74`) go.
+- **Cost:** of the 21 instructions per delay iteration, the dry tap is ≈ 4–5 (index add,
+  mask, `ldrsh`, add, shift).
+  - core A −4 … −5 a sample;
+  - core B −2 … −2.5;
+  - **−6 … −7.5 in all** (rev. 1's −4 … −6 was conservative).
+- **Level:**
+  - D was the mean of two taps 0.73 ms apart. Content correlated over that span (the lows)
+    keeps its level; uncorrelated highs rise up to +3 dB in D, in both returns and in the
+    output.
+  - At the `tim` comb's peaks, the direct return is now fully coherent (fb, not two
+    half-weight taps out of step).
+  - Re-measure with the s105 level check (`baselines/s105/level.txt`) and record it.
+
+**[R2 fix] K5b needs two signs.**
+- **Why:** inverting `fb` alone inverts only the direct return. The band return `sL` keeps
+  its sign, so the two partly cancel instead of forming the odd-harmonic comb.
+- **For a whole negative loop:** negate both `fb` and the band's input gain `mk`
+  (`bd->mk`, set once a block in `kat_bandControl()`, `:247`, `:262`).
+  - The band is linear in `xb`, so `sL` changes sign with it.
+  - The exciter `t2` shares `mk`; its polarity is inaudible.
+  - The cross-feedback keeps its sign: with both cores inverted, an A → B → A round trip is
+    positive either way.
+- **Cost:** two signs a block, 0 a sample.
+- **Clamps:** `fbT`'s clamps (≥ 0, ≤ `KAT_FB_CLAMP` 0.95, `fbT + xfb ≤ 1.1`, `:1900–1906`)
+  act on the magnitude before the sign.
+- **At the switch:**
+  - `fb` ramps through 0 over one block;
+  - `mk` steps at once, so a change while sounding is a block-edge step. That is acceptable
+    for a selector; §13 Q6 asks whether `pol` is automatable.
+
 ### 2.6 Katran total
 
 | | Per sample (est.) |
@@ -253,6 +437,13 @@ of that size is needed first, and none is identified.
 
 Struct 1,116 → ≈ 1,130 B (gate 1,200). Descriptors 58 → 60; 60–63 stay reserved for the
 insert effect.
+
+**[R2] Totals with the revised figures:**
+- **Recommended (K2 per block):** K5a −6 … −7.5, K2 +0.5, K4 core A ≈ 0, core B 0 … +0.5,
+  control +0.1. That gives **≈ 372.5 – 375.5**.
+- **With the K2 table:** 0.2 lower.
+- **Either way:** about 5 a sample stays free under the 380 gate, which §13 Q3's Part B could
+  later use.
 
 ---
 
@@ -283,6 +474,29 @@ and Learn row is unchanged ("leave the rows the same").
 Both new rows are 0B127, so a file without the key loads 0 = today. A PM63 row would load
 −63 and change old patches.
 
+**[R2] Detail:**
+- **Today's mod page** (`DrumParameters.c:425`) is `dec slp amt SKIP | dst amt vel --`. The fm
+  page (`:426`) is `amt frq wav mod`.
+- **Short labels:** `pitch_envelope_amount` (`:273`), `osc2_mod_amount` (`:256`) and
+  `velo_mod_amount` (`:305`) all use `SHORT_FM_AMNT` ("amt").
+  - The relabel gives the first two new short ids, `SHORT_PIT` and `SHORT_FM`.
+  - They are appended to the `menu.h` short enum and to `shortNames[]`, index-aligned
+    (`MenuLabels.c:8`).
+  - `velo_mod_amount` keeps "amt".
+- **Long labels:**
+  - row 44 reuses `LONG_ENV_MOD` ("Env Mod", `MenuLabels.c:193`), so no new long label is
+    needed ("EnvAmnt" would be one);
+  - row 43 uses `LONG_AMOUNT` and `CAT_FM`;
+  - `osc2_mod_amount` keeps `CAT_FM` / `LONG_AMOUNT`, so on the mod page its
+    single-parameter view reads "FM Amount".
+- **Tags:** neither key matches a `check_special_tags.py` rule. `osc2_` only tags
+  pitch / type / run keys; `filter_env_amount` is not in the `simple` map. Both are plain
+  `ROW` with `TYPE_FLT`, like `osc2_mod_amount`: no special-writer tag.
+- **Library files:** the Drum has no generated init file. The library `.drm` files lack both
+  keys and load 0.
+- **Modulation targets:** both rows are LFO / velocity targets (`FLAGS_IMAGE`). The target
+  lists show the new short names (`fm`, `pit`, `amt`, `env`).
+
 ### 3.2 D2 — the constant FM depth
 
 **Today** (`DrumVoice.c:509`, `:593`, `:687`, `:765`):
@@ -309,6 +523,23 @@ Both new rows are 0B127, so a file without the key loads 0 = today. A PM63 row w
 - **Constant cost:** a select on c, the same work at every value.
 - **Cost:** ≈ 5 instructions a block, **+0.15 a sample**. RAM: one float (+4 B).
 
+**[R2] How bit-identity is kept:**
+- **snc / rng:**
+  - Today: `Drum_modEnvDepth() = amt × osc.fmMod = amt × (amt × env)` (`:595` over `:509`).
+  - New: `amt × osc.fmMod + c²`, with c² formed once a block.
+  - Adding `+0.0f` to a non-negative float is exact, so these two modes need **no select**.
+- **Association:** keep the product's association (`amt × (amt × env)`). `(amt × amt) × env`
+  rounds differently and would break DR-ZERO.
+- **fm** (`:765`, `:812–860`):
+  - the select picks the modulator gain (`amt`, or 1 when c > 0) and the carrier depth
+    (`amt × env`, or `amt × (amt × env) + c²`);
+  - the depth ramp's `lastFmDepth` stores the depth actually used, so a change of c across
+    blocks ramps from the depth last applied;
+  - the stock carrier's ratio `lastFmDepth / newDepth` and its `> 0.0001` test keep working
+    (with c > 0 the depth is never 0).
+- **mix** (`:687`, `:691`, `:693`): the modulator gain and `1 − gain` both take
+  `min(1, amt + c)`. Two uses, one stored value; nothing stays live across the renders.
+
 ### 3.3 D3 — mod envelope → filter
 
 **Where:** the Drum's filter coefficient is already recomputed every block (one `fastTan()`
@@ -328,6 +559,34 @@ per slot, `instrumentManager_recalcSlotFilter()` `InstrumentManager.c:3068`, cal
 - **Placement:** in a small Drum function the recalc calls, so `mixer.c`'s inlined code
   does not change shape.
 
+**[R2 fix] The clamp as written is not bit-identical at cutoff 127.**
+- **Why:**
+  - `filter.f` reaches 0.45: `SVF_directSetFilterValue()` / `SVF_setFrequencyTarget()` store
+    `val × 0.45` with `val` up to 1 (`ResonantFilter.c:176`, `:193`);
+  - so at `filter_freq` 127 and `a` = 0, `min(f, 0.4498)` gives 0.4498, not 0.45. `g`
+    changes and so does the sound.
+- **Fix:** clamp the addition only.
+
+  `fe = f + min(a × 0.45 × env, max(0, 0.4498 − f))`
+
+  - At `a` = 0, or with f ≥ 0.4498, the addition is `+0.0f`: exact.
+  - Cost: +1 a block (a subtract and a max), still ≈ +0.2 a sample.
+- **Stability:** the ZDF's rule reads `filter->f`, the knob (`R = 1` at f ≥ 0.4499,
+  `ResonantFilter.c:307`). Keeping `fe` below 0.4499 keeps `R = q` inside the range the rule
+  already allows. That is the reason for the clamp.
+- **[R2] The coefficient call:**
+  - `SVF_recalcFreq()` and `SVF_recalcFreqSlew()` are ITCM (`INITCM_EFFECT`, `:108`, `:135`)
+    and read `filter->f`.
+  - The Drum case calls a new flash function that takes `fe` and runs the same two forms
+    (`fastTan`, and the 0.28 slew in `fre` / `itp`).
+  - The existing ITCM attributes are not edited (binding).
+  - One call a block per Drum slot: the flash fetch is a per-block cost.
+  - `USE_SHAPER_NONLINEARITY` is 0 (`ResonantFilter.h:57`), so there is no shaper refresh to
+    copy.
+- **[R2] fre / itp:** there the envelope's sweep passes through the 0.28-a-block slew
+  (≈ 3.5-block time constant, ≈ 2.5 ms). A very short mod decay is softened; `rst` follows
+  per block.
+
 ### 3.4 Drum total and its funding
 
 D2 + D3 ≈ **+0.35 a sample** of control on every Drum path, against a "no increase" rule.
@@ -339,6 +598,19 @@ No equal saving in the Drum's control path is identified yet (D6):
   rule, not the per-engine one in force.
 - **(c):** accept a Drum budget equal to its Basic share (19,620 cycles a block). The
   dearest Drum is far below it, but that rule is not in force today.
+
+**[R2] Proving DR-ZERO needs a new host module.**
+- **What exists:** no host module renders `DrumVoice.c`. `modules/im_trigger.c` stubs
+  `DrumVoice` as `{ int unused; }`; `modules/oscillator.c` covers only the typed FM ramp it
+  calls.
+- **What is needed:** a `tools/dsp_test/modules/drum.c` that extracts `DrumVoice.c` the way
+  the other modules extract their engines. It also needs its dependencies:
+  - oscillator, `DecayEg` / `SnapEg`, `ResonantFilter`;
+  - `voiceFold`, `voiceSpace` and the transient.
+- **Size:** a new harness, not a law in an existing one. The schedule sizes it, or the proof
+  moves to an on-device A/B capture (§13 Q7).
+- **LTO:** `DrumVoice.c` and `InstrumentManager.c` are in the LTO unit, so step 3 diffs the
+  inlined set as well as the loop lengths.
 
 ---
 
@@ -370,6 +642,31 @@ WFd, where it is `srt`).
 **Patches:** an Spc patch saved at today's default `spt` 127 becomes full high-pass. No
 migration. The reset / init value becomes 63, so a new patch starts flat (D7).
 
+**[R2 fix] The default cannot become 63.**
+- **Why:** `spt` has no byte of its own. It is the `instrument_decimation` cell
+  (`INSTRUMENT_BIND_SLOT_DECIMATION`, `InstrumentManager.c:6392–6404`). One write sets both
+  `mixer_decimation_rate[slot]` (`srt` under T+D / WFd) and `sp->tone`.
+- **What the stored value means:** 127 = no rate reduction. **210** of the library's Drum
+  files store `instrument_decimation=127`, and a handful store other values. The reset value
+  (`instrumentManager_resetSlot()`, the `-init-` Instrument) is 0.
+- **`voiceSpace_init()`'s 127** (`voiceSpace.c:210`) is overwritten by the bound byte, so it
+  sets nothing.
+- **Two consequences:**
+  - a reset value of 63 would make every new T+D / WFd voice reduce its sample rate;
+  - under the revision-1 law, any library Drum switched to Spc starts at **full high-pass**.
+
+  This is a design question, not a detail (§13 Q5). S1 stays blocked until it is answered.
+
+**[R2] Detail:**
+- **Display:** the override exists. `menu_formatSpaceValue3()` (`menu.c`, beside
+  `menu_spaceRole()` `:13646`) already rewrites `spr` and `fbk`. S1 adds a
+  `MENU_SPC_TONE` case printing `value − 63`. The clamp and automation maximum stay 0..127.
+- **Registers:** today the loop holds `fbslv` (`fb | slv`) and `fbK`. S1 needs `α·fb` and
+  `β·fb` together, plus `slv`. Packing `(α·fb | β·fb)` and `(fbK | slv)` keeps two pair
+  registers, as today. The outputs then read `slv` with `SMULWT` from the second pair.
+- **Feedback polarity:** the Spc feedback is already bipolar (`fbk` PM63, ±0.97, `vs_block()`).
+  The negative (odd-harmonic) comb exists today; S2 makes both polarities cleaner.
+
 ### 4.2 S2 — more comb
 
 - **The cause:** the feedback takes the mean of the time tap and the spread tap, which sit
@@ -385,6 +682,9 @@ migration. The reset / init value becomes 63, so a new patch starts flat (D7).
 - **Net with S1:** 0. The loop stays at 48 / 54, inside the Spc ceiling. **Gate:** the
   linked loop counts are no higher than 48 / 54.
 - **Patches:** Spc patches with spread > 0 ring more (D7).
+- **[R2] With S1:** the HP side needs the unfiltered input `m` in the loop. After S2, `m` is
+  `tl` alone. The `tl << 1` operand already formed for the L output can feed the extra
+  `SMLAWB`, so the S1 + S2 net 0 is plausible. The step-4 gate measures it.
 
 ---
 
@@ -422,6 +722,31 @@ migration. The reset / init value becomes 63, so a new patch starts flat (D7).
   field order. Keeping each knob in its old place would need a page-order exception;
   not recommended.
 
+**[R2] Detail:**
+- **The seed:**
+  - The live arp's seed hashes the whole lane-4 byte (`gen_arpLiveNote()`:
+    `lane[4] << 20`). The build's `ctx->seed` is the engine's form over the lanes.
+  - After the swap, `mul` is part of the seed: changing it, or automating it, reorders `rnd`
+    and `shf`.
+  - `vel` leaves the seed: changing it no longer reorders them.
+  - Neither is wrong, but it is audible. §13 Q8 asks whether `mul` should be masked out of
+    the seed.
+- **Live arp:** `MidiNoteModes.c` republishes the mailbox on every main-loop pass while an arp
+  is held (`:960–990`) through `seq_liveArpSet()` (`sequencer.c:7944`). That already applies
+  a changed multiple "from the next note", and the step event clamps a leftover phase. Lane
+  automation of `mul` therefore reaches the live arp within one pass, with no new mechanism.
+- **Pattern arp:**
+  - A per-step automated `mul` changes the effective lane each step. `gen_service()`
+    (`GeneratorEngine.c:840`) requests a rebuild, one track per 500 Hz pass, inside the
+    300 µs budget, at the same rate as `oct` / `dir` automation.
+  - A rebuild re-lays every window from its input step with the new multiple, so a window
+    that is playing can drop or repeat a note at the change (§13 Q8).
+- **Field width:** the aux field is 4 bits (`GEN_AUX_MASK` `0x78`). `vel` has exactly 16
+  values, so it fits with no spare value for a later pattern.
+- **Morph:** `mul` gets `GEN_FIELD_ORDERED`. `vel` in aux is never Morphed (it switched at
+  50 % before).
+- **Host tests:** GA-21 and GA-22 (`ARPEGGIATOR_GENERATOR.md` §10) change with the readers.
+
 ---
 
 ## 6. Advanced Colloid / Alkaline FX
@@ -446,6 +771,28 @@ The Advanced effect screen stays `fx dpt rte mix` on both types (`InstrumentMana
 - **Quiet test:** generalised from `bbdChorus_tailDone()`. `cmb` at high feedback rings for
   seconds, so its tail is bounded by an output-level test, not a fixed block count.
 
+**[R2] Detail:**
+- **The voice unit** is `FXBUF_VOICE_UNIT_SAMPLES` 2,208 samples (4,416 B,
+  `FxBuffer.h:106`). The chorus lays it out as:
+  - ring L 1,024 (+1 mirror) at 0;
+  - ring R at `BBD_RING_R_OFS` 1,032;
+  - state at `BBD_STATE_OFS` 2,064 (288 B).
+- **The type change does not clear the unit today.** `instrumentManager_chorusBind()`
+  (`InstrumentManager.c:5558`) calls `bbdChorus_init()` only when the unit pointer changes
+  (`u != *unit`): off → on, or a new claim.
+  - A change between two "on" types (`chr` → `fld`) keeps the unit and its stale state.
+  - The writer (`instrumentManager_writeFxType()`, `:5599`) must run the incoming type's
+    init on every type change, dispatched by `fx`.
+- **Not automatable:** `fx_type` is `ROW_SELECT_FIXED_SPECIAL` on both types
+  (`ColloidParameters.c:417`, `AlkalineParameters.c:325`), so a type change is always a
+  foreground write.
+- **Placement:** the new loops go in a new `-fno-lto` object beside `BbdChorus.c`. That keeps
+  them out of the LTO partition.
+- **The Alkaline is in the LTO unit:** `AlkalineVoice.c` has no `-fno-lto` rule. Its dispatch
+  change gets the inlined-set diff at step 6, as the Drum's at step 3.
+- **The assert:** `fxTypeNames` is asserted against `ADV_FX_COUNT` at `menu.c:14015`
+  (rev. 1 said `MenuText.h:416`).
+
 **The CPU gate for every type:** loops + control / 32, on the same host tool and ELF, is
 no higher than `chr`'s on that engine (Colloid 47.0, Alkaline 47.8; re-measured at step 0).
 The code goes to flash (no ITCM: 960 B left). The draft's caution stands: flash-resident
@@ -468,6 +815,22 @@ two-Advanced Scenes is the final gate (§9).
   pedal's glitchy character, and it mistracks on Colloid chords (paraphonic).
 - **Phaser:** the Colloid phaser is form C only. Form A (≈ 66) and form B (≈ 50) exceed the
   chorus.
+- **[R2 fix] `cmb` rings:** two rings of ≈ 1,100 samples (2,200) plus the comb's state do
+  not fit the 2,208-sample unit. Use the chorus's layout instead: two 1,024-sample rings
+  (power of two, the one-AND wrap), state at 2,064. The lowest note follows:
+
+  | Form | Lowest note |
+  |---|---|
+  | stereo at full rate | ≈ 43 Hz (1,024 samples) |
+  | stereo at half rate, as the chorus's wet (`BBD_COL_HALF_RATE`) | ≈ 21.5 Hz, about half the loop cost; the damping removes most of what is above the half rate's 11 kHz anyway |
+  | the mid form (one 2,048 ring) | ≈ 21.5 Hz at full rate |
+
+  §13 Q10 asks about half rate.
+- **[R2] Half rate generally:** the chorus already runs its wet at half rate on both engines.
+  `phs` and `oct` can do the same for the same saving if a type misses its gate.
+- **[R2] Pitch source:** `cmb` (and `oct`'s tracking, if any) needs the note. The Alkaline
+  plays one. The Colloid may play paraphonic intervals (`MidiNoteModes.c`, its own channel),
+  so its comb needs a defined note: the root `base`, before the intervals (§13 Q10).
 
 ### 6.3 Shared work
 
@@ -520,6 +883,24 @@ the RAM rule (D14).
 - **(b)** stage F1 (e.g. `fld` and `cmb` first, ≈ 3 KB) and keep ≥ 16 KiB;
 - **(c)** find flash savings first (a separate investigation; none is proposed here).
 
+**[R2 fix] (b) cannot keep 16 KiB.**
+- **The numbers:**
+  - headroom is 18,024 B, so the warning trips after **1,640 B** of growth;
+  - K2–K5, D1–D3, S1–S2 and A1 alone are ≈ 1.5 KB, or ≈ 1.0 KB with K2 per block (§2.2);
+  - any single F1 type (≥ 1 KB with its glue and labels) then crosses the warning;
+  - `fld` + `cmb` ≈ 3 KB leaves ≈ 13.5 KB.
+- **The real choices for F1:** (a) accept a headroom under 16 KiB, or (c) savings first.
+- **The rest of S108:** this is not the only S108 plan spending the same headroom (§13 Q1).
+
+  | Draft (repository root) | Its flash estimate | Headroom it quotes |
+  |---|---|---|
+  | `DRAFT_GENERATORS_EXPANSION.md` | ≈ 10–11 KB | 21,884 B (S106) |
+  | `DRAFT_POLYPHONIC_MODE.md` | 5–8 KB | 21,884 B (S106) |
+  | this plan | ≈ 7.4 KB | — |
+
+  With this plan the total is ≈ 22–26 KB. That is past the 753,664 B application region
+  itself, not just under the warning.
+
 ---
 
 ## 9. Order of work and gates
@@ -541,6 +922,19 @@ Katran, `voiceSpace.c` and `BbdChorus.c` objects compile `-Ofast -fno-lto`, so t
 move LTO's partition. The Drum's changes are in the LTO unit, so step 3 also diffs the
 inlined set.
 
+**[R2] Additions to the gates:**
+
+| Step | Added gate or work |
+|---|---|
+| 0 | The Spc loops have no baseline file. Record `voiceSpace_process` / `voiceSpace_processMix` with `elf_loopdump.py` (and `elf_looppath.py`). Record the Katran level (`baselines/s105/level.txt` method) for the K5a comparison. Record `link_budget.py` (arguments: `arm-none-eabi-nm build/lxr02.elf`). |
+| 1 | K3: `git grep -n -i torc -- ':!knowledge_files' ':!*.img' ':!S108_P1_*.md'` is empty after the host build regenerates `tools/dsp_test/build/` (and `make img` rebuilds `build/LXRV2_lxr02.img`). The card copy `SD_CARD_WT/LXRV2_lxr02.img` is yours. |
+| 2 | `make -C tools/dsp_test special_tags` passes (`make_init_kat.py --check`, with `kat_slew` / `kat_polarity` in `INIT` and `init.kat` regenerated). KA-POL: from a fresh init (band states 0), with one impulse placed in the ring, the exciter off and `xfb` 0 (`spr` ≥ 63), the first block written to the ring under `pol` − is exactly the negation of the block under `pol` +. That shows both returns are flipped (§2.5). KA-SRR also checks core B's 32-bit wrap read against the two 16-bit reads. |
+| 3 | DR-ZERO runs in the new `modules/drum.c` (§3.4), or the step stops for §13 Q7. DR-CLAMP: `filter_freq` 127 with `filter_env_amount` 0 gives the step-0 `g` exactly (§3.3). The inlined-set diff for `DrumVoice.c` / `InstrumentManager.c`. |
+| 4 | Blocked until §13 Q5 is answered. |
+| 5 | GEN-SEED: the documented seed behaviour (§13 Q8). |
+| 6 | ADV-SWITCH: `chr` → each new type → `chr` with a signal running leaves no state from the previous type (§6.1). Each type's flash measured on its own against the §13 Q1 allocation. The inlined-set diff for `AlkalineVoice.c`. |
+| 8 | An Instrument load of a Katran over a running Katran: cut, then soft start (§2.1). Whether that is acceptable is §13 Q9. |
+
 ---
 
 ## 10. Decisions
@@ -561,6 +955,17 @@ inlined set.
 | D12 | `oct`: granular two-tap shifter (clean, any source, tight) or the analog octaver (cheap, pedal character, mistracks on chords) | the shifter; the octaver is the fallback if it fails the gate |
 | D13 | Flash (§8): (a) accept ~10 KB headroom, (b) stage F1, (c) savings first | (b) unless you accept (a) |
 | D14 | RAM (§7): Katran +≈14 B, Drum +12 B, inside their slot reserves | approve |
+
+**[R2] Decisions the corrections change:**
+
+| # | Change | Revised recommendation |
+|---|---|---|
+| D2 | K2's step: the 512 B table or `alk_exp2f()` per block (≈ +0.5 a sample) | per block (flash is the tighter limit) |
+| D4 | K5b negates `fb` **and** the band's `mk` (§2.5), not `fb` alone | yes, with both signs |
+| D7 | "the init `spt` becomes 63" cannot be done: the byte is `srt`'s (§4.1) | S2 yes; S1 waits for §13 Q5 |
+| D11 | the `cmb` rings are 2 × 1,024 (≈ 43 Hz full rate, ≈ 21.5 Hz half rate), not ≈ 1,100 | as §6.2 R2 |
+| D13 | (b) cannot keep ≥ 16 KiB (§8) | (a) or (c), after §13 Q1 |
+| D14 | Katran ≈ +15 B with K2's landing flag | approve |
 
 ---
 
@@ -592,6 +997,11 @@ reference … not in drafts") reaches the following:**
   filter pages.
 - `knowledge_files/drafts/DRAFT_COLLOID_ALKALINE_ADVANCED_FX.md`: superseded by §6 once
   adopted (yours to move to `drafts/done/`).
+- **[R2]** `KATRAN_MODULE_REFERENCE.md` §8: "58..59 free (Part B's two rows)" (also stated
+  in `KatranParameters.c` / `.h`, which the schedule edits);
+  `ARPEGGIATOR_GENERATOR.md` §9 (Morph: "the aux field is never Morphed"; `mul` now is),
+  §10 (GA-21, GA-22); `MEMORY.md` Flash headroom bullet (S106 figure; S107 already moved
+  it to 18,024 B).
 
 ---
 
@@ -619,6 +1029,199 @@ reference … not in drafts") reaches the following:**
     effective lane (with overlays) is what it reads.
 - **Advanced FX:**
   - `instrumentManager_writeFxType()` clamps to `ADV_FX_COUNT − 1`; the menu asserts the
-    names' count against `ADV_FX_COUNT` (`MenuText.h:416`);
+    names' count against `ADV_FX_COUNT` (**[R2 fix]** `menu.c:14015`; the table itself is
+    `MenuText.h:428`);
   - the Basic Colloid / Alkaline seed tables (`colloid_fx_seed[]`, `alkaline_fx_seed[]`,
     S107 P2) keep `fx_type` `off`.
+
+---
+
+## 13. Follow-up architectural questions [R2]
+
+These questions came out of the verification pass. Each one changes a structure, a standing
+rule or a shared resource, not just a value. Each lists the options, a recommendation, and
+which step it blocks.
+
+### Q1. Flash across the three S108 plans (blocks step 6 and the schedule's order)
+
+- **The problem:** three S108 plans spend the same 18,024 B of flash headroom:
+  - this plan ≈ 7.4 KB (F1 ≈ 5.9 of it);
+  - `DRAFT_GENERATORS_EXPANSION.md` ≈ 10–11 KB;
+  - `DRAFT_POLYPHONIC_MODE.md` 5–8 KB.
+
+  Both drafts still quote the S106 figure (21,884 B). Together they need ≈ 22–26 KB, which is
+  more than the application region holds. The 16 KiB warning leaves 1,640 B today.
+- **Options:**
+  - **(a)** a flash-savings package first, in the manner of S101 F1–F4 (cards, merged tables,
+    cold code at `-Os`), sized to the S108 total;
+  - **(b)** an S108 flash allocation: each plan gets a budget, and the rest waits;
+  - **(c)** formally lower the warning floor (e.g. 8 KiB) for the rest of the project.
+- **Recommendation:** (b) now, with this plan's non-F1 items (≈ 1.0 KB with K2 per block)
+  first. F1 waits for (a).
+- **Blocks:** F1 and the order of the S108 schedules.
+
+### Q2. A standing rule for flash against CPU (blocks K2's form)
+
+- **The problem:** K2 can spend 512 B of flash (a table) or ≈ 0.5 a sample (an `alk_exp2f()` a
+  block). Both limits now bind, so the same trade will come up again in this plan and the
+  others.
+- **Options:**
+  - **(a)** decide case by case;
+  - **(b)** a rule: while flash headroom is under 16 KiB, a per-block computation of ≤ 1 a
+    sample is preferred to a table of ≥ 256 B, if the engine's CPU gate still holds.
+- **Recommendation:** (b).
+
+### Q3. Katran rows 58–59 were reserved for Part B (blocks K2 / K5b's indices)
+
+- **The problem:** `KatranParameters.c` / `.h` reserve 58..59 for Part B's two rows (per-core
+  coupling, not built because the CPU was spent). 60..63 are reserved for the insert effect.
+  K2 (`slw`) and K5b (`pol`) take 58 and 59, so the 64-row image is then full.
+- **Options:**
+  - **(a)** take 58–59, and retire Part B as it was designed. A later coupling feature would
+    use the insert-effect rows, or replace rows;
+  - **(b)** fold `pol` into an existing row: e.g. `r/f`'s values carry the sign. That doubles
+    7 → 14 values, mixes two ideas in one selector, and is not recommended;
+  - **(c)** decide now that the Katran never gets the insert effect, which frees 60–63.
+- **Recommendation:** (a).
+  - K5a frees ≈ 5 a sample, which Part B lacked.
+  - If coupling returns, its rows come from (c) at that time.
+
+### Q4. Scope of "no 'torcido' anywhere" (blocks step 1's grep gate)
+
+- **The problem:** the word stays in `knowledge_files/` (yours, §11), in this plan, in the coming
+  schedule and in the S108 session log. None of those is in `drafts/`.
+- **Options:**
+  - **(a)** the gate covers source, tools and generated files only;
+  - **(b)** the S108 documents also avoid the word (they write "the old name").
+- **Recommendation:** (b) from the schedule on. This plan keeps its history.
+
+### Q5. Where the Spc bipolar tone lives (blocks S1)
+
+- **The problem:**
+  - `spt` is the `instrument_decimation` byte (`srt` under T+D / WFd), whose library value is
+    127 (210 Drum files) and whose reset value is 0;
+  - a centred bipolar knob needs its flat point at 63, and neither existing default is 63;
+  - file loads stage through `instrumentManager_resetSlot()` (`filesystem.c:33579`), so a
+    missing key takes the row's reset value. That is 0, except the S107 P2 family seed
+    (`instrumentManager_seedFamilyRows()`).
+- **Options:**
+  - **(a)** keep the shared byte with flat at 63. Every library Drum switched to Spc starts at
+    the HP end, and a reset Drum (byte 0) at the LP end. Soften both ends so neither is
+    unusable (HP end ≈ 300 Hz, LP end ≈ 1 kHz).
+  - **(b)** a new `spc_tone` row in each Spc engine (Drum, Snare, Cymbal, HiHat), PM63,
+    **seeded 63** by generalising the S107 P2 seed into a per-row reset value.
+    - A missing key then loads 63 = flat. The mix-page cell shows it under Spc and hides it
+      under T+D / WFd (cell-inactive).
+    - Cost: four table rows, a small seed table per engine (flash), one `resetSlot()`
+      change.
+  - **(c)** keep `spt` unipolar (today's LP) and do S2 only.
+- **Recommendation:** (b).
+  - It answers the request without changing old patches.
+  - The per-row seed is also the general answer to "every new row's 0 must be today's
+    sound", which constrains every future bipolar row (see Q11).
+- **Blocks:** S1, and D7's patch statement.
+
+### Q6. Is K5b's `pol` automatable? (blocks K5b's row macro)
+
+- **The problem:** a sign change steps `mk` at the block edge (§2.5). Automated per step, that
+  is a click generator; as a fixed selector it is a patch choice.
+- **Options:**
+  - **(a)** `ROW_SELECT_ONOFF` (automatable, like `r/f`);
+  - **(b)** a fixed selector (like `fx_type`, `chn`).
+- **Recommendation:** (a), with `mk` ramped through 0 over one block like `fb`. That costs
+  one more per-block ramp value in `kat_bandControl()`, 0 a sample.
+
+### Q7. A Drum host harness (blocks DR-ZERO, step 3)
+
+- **The problem:** no host module renders `DrumVoice.c`, so the "sound is the same at 0"
+  requirement has no host proof.
+- **Options:**
+  - **(a)** build `tools/dsp_test/modules/drum.c` (extracted engine plus its dependencies). It
+    is reusable for every later Drum change;
+  - **(b)** an on-device A/B capture (both builds, the same Scene, compare recordings): weaker,
+    and it does not catch rounding.
+- **Recommendation:** (a), sized in the schedule as its own step before D2 / D3.
+
+### Q8. The generator seed and a mid-window Step Multiple change (blocks A1's laws)
+
+- **The problem:**
+  - the build and live seeds hash whole lane bytes. Moving `mul` into lane 4 makes a `mul`
+    change reshuffle `rnd` / `shf`, and `vel` stops doing so;
+  - a rebuild with a new `mul` re-lays every window, so a window in progress can drop or
+    repeat a note.
+- **Options:**
+  - **(a)** accept both;
+  - **(b)** a per-type seed mask as type data: a `gen_type_desc_t` field naming the lane bits
+    the seed ignores, applied by the engine without a type branch (the S106 rule). The arp
+    masks `mul`. Keep the window re-lay.
+  - **(c)** (b), plus the build keeps the multiple of a window already started (more
+    engine state).
+- **Recommendation:** (b). (c) only if the device test shows audible drops.
+
+### Q9. Instrument loads and the Katran fade (step 8)
+
+- **The problem:** an Instrument load commits without the Q9 fade, so a running Katran is
+  cut. With K1 it then soft starts.
+- **Options:**
+  - **(a)** accept the cut;
+  - **(b)** route Instrument loads into the active Scene through the same quiet-poll the
+    deferred Scene / Kit workers use.
+
+  (b) is a change to the Instrument commit path (`presetManager.c:2811`), outside the
+  Katran.
+- **Recommendation:** (a) for this plan, and (b) only if you hear the cut as a problem.
+
+### Q10. The Advanced FX as a type table (blocks F1's structure)
+
+- **The problem:** with six FX types, a `switch (fxType)` would be repeated in:
+  - the writer and the unit claim (`unitsWanted`);
+  - both engines' control and render;
+  - the quiet test;
+  - the `dpt` display and the labels.
+- **Proposed structure:** the generators' pattern (S106: "a type is data"). One
+  `adv_fx_type_t` row per type:
+
+  | Field | What it holds |
+  |---|---|
+  | `init` | the type's state set-up |
+  | `units` | 0 or 1 |
+  | `control` | the per-block control |
+  | `renderMono` | Alkaline |
+  | `renderStereo` | Colloid |
+  | `tailDone` | the quiet test |
+  | the three cells' labels | and their value text |
+
+  It lives in a new `-fno-lto` object. Callers index the table by `fxType`, so a later type
+  is one row and its functions.
+- **Sub-questions:**
+  - **units per type:** a claimed unit is taken from the bus Effect's share
+    (`FxBuffer.h:47–51`). A memoryless `fld` should claim none. `phs` needs ≈ 60 B of state
+    and the Colloid has 16 B of reserve, so it claims one. OK to let `units` be 0?
+  - **half rate:** may any type run its wet at half rate, as the chorus does, to pass its
+    gate? (`cmb` reaches ≈ 21.5 Hz in stereo that way.)
+  - **the comb's note on a paraphonic Colloid:** the root `base` before the intervals?
+- **Recommendation:** yes to the table, `units` 0 allowed, half rate allowed per type, and
+  the root note.
+
+### Q11. Make "0 = today's sound" a per-row seed rule (general; relates to Q5)
+
+- **The problem:**
+  - every new row must reproduce today at 0, which forces unipolar laws and awkward
+    centres (Q5);
+  - S107 P2 already broke the rule once, for the effect rows, with a family seed.
+- **Options:**
+  - **(a)** keep the rule, with the S107 seed as a one-off;
+  - **(b)** generalise it: a descriptor may name a reset value (stored sparsely, flash only),
+    applied by `instrumentManager_resetSlot()`, so "a missing key = the seed = today's
+    sound".
+- **Recommendation:** (b), introduced with Q5 (b). Rows already shipped keep 0. No migration:
+  a seed only affects files that lack the key, which is the case it is for.
+
+### Q12. K5c with K2: which pitch does the comb follow? (only if K5c is adopted)
+
+- **The problem:** K5c adds the note's offset to `dtk`'s tracking. With K2, the oscillators
+  glide but a raw-note comb would jump.
+- **Options:**
+  - **(a)** the raw note;
+  - **(b)** the slewed pitch (`pitchCur`, available per block, 0 a sample).
+- **Recommendation:** (b), so the comb glides with the oscillators.
