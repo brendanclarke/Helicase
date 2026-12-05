@@ -636,3 +636,69 @@ These are what step 3 exercises. They are not edited.
 | `Core/MIDI/MidiLearn.c` | 5 | midiLearn_keyOf (98), midiLearn_typeMatches (138), midiLearn_find (152), midiLearn_end (167), midiLearn_applySource (359) |
 | `Core/Menu/menu.c` | 77 | va_searchRestart (2562), va_seqTrackSearchBit (2641), va_searchRecordTarget (2714), va_resolveHeldValue (2911), menu_automationTargetRecorded (3254), va_queueMarkerTransaction (3442), va_formatValue3 (3684), menu_applyEffectMarkers (3992), menu_applyPerfMarkers (4103), menu_broadcastStepSpecial (4449), menu_seqCellToTrackTarget (4487), sa_cellTarget (4543), sa_searchHit (4557), menu_clearTrackTimingOverrideFor (4580), menu_resolveCellAbsolute (5055), menu_voiceInstrumentScreenCount (5273), menu_resolveVoiceCellAtScreen (5312), menu_resolveCell (5342), menu_genCellVisible (5408), menu_genCellField (5645), menu_genSearchBit (5699), menu_cellIsLfoTargetVoice (5879), menu_cellIsLfoTargetParam (5889), menu_sceneSettingAutomationTarget (5961), menu_sceneSettingFaderName (6012), menu_cellDtype (6033), menu_cellDisplayValue (6060), menu_cellCommitValueEx (6162), menu_commitTargetEdit (6716), menu_lfoTargetContext (6832), menu_lfoTargetDisplayValue (7095), menu_velocityTargetNormalize (7128), menu_velocityTargetDisplayValue (7190), menu_displayInstrumentTargetFull (7300), menu_learnName (7386), menu_getMidiStaticName (7415), menu_clampCellValue (7641), menu_currentSaveWouldOverwrite (7977), menu_currentTestName (8173), menu_instrumentLoadClampIndex (10663), menu_instrumentInitRowOffered (10708), menu_copyInstrumentRowName (10727), menu_instrumentLoadCopyTypeLabel (10947), menu_chainLoadMirrors (11278), menu_refreshPerfSceneLeds (11477), menu_perfSceneChangeExecute (11585), menu_residentContentSceneMask (11953), numtostrps (13129), numtostru (13140), menu_busCompGrSample (13214), menu_busCompGrTake (13233), setNoteName (13295), menu_formatWaveCell (13388), menu_formatWaveValue3 (13575), menu_cellIsFoldWave (13603), menu_spaceRole (13646), menu_instrumentCellLabels (13715), getMenuItemNameForValue (13833), menu_getS080StaticName (14112), menu_getRollRhythmName (14213), menu_displayModTargetFull (14281), menu_displayModTargetShort (14295), menu_voiceAbsolutePositionSelectable (14435), menu_voiceSubPageScreenExists (14464), sendDisplayBuffer (14672), menu_repaintAll (14736), menu_repaint (14745), menu_automationValueMax (15382), menu_formatAutomationValue3 (15444), menu_formatVoiceAutomationValue3 (15494), menu_formatEffectAutomationValue3 (15577), menu_repaintDjPage (16527), menu_repaintGeneric (16571), menu_cellMidiTarget (18801), menu_busCompValueText (18952), menu_parseGlobalParam (21492), menu_setShownPattern (22371) |
 | `Core/Menu/menuEffects.c` | 12 | menuEffects_layout (118), menuEffects_screenCount (143), menuEffects_cellAt (170), menuEffects_cellValue (412), menuEffects_clampValue (441), menuEffects_formatValue3 (527), menuEffects_cellLabels (592), menuEffects_screenHasCustomRow0 (949), menuEffects_formatParamValue3 (989), menuEffects_cellLane (1060), menuEffects_shownParam (1152), menuEffects_cellSeqLocked (1218) |
+
+---
+
+## 7. Implementation log (2026-12-05)
+
+**Status:** applied in the tree. Every measured gate below reproduces the schedule's
+expected figure. Device A/B (step 3) is the remaining gate.
+Base in the tree at the start of this work: `f77b2e83` (the planning commit); its source
+is identical to `bf362cf8`, so the line numbers above still apply.
+
+**Scope landed**
+
+| Change | File | State |
+|---|---|---|
+| C1, C2, C3 | root `Makefile` | applied; comments as specified |
+| C4, C5 | `tools/dsp_test/Makefile` | applied; `ui_os_snapshot` / `ui_os_check` present in `.PHONY` |
+| C6-C14 | `sequencerTimer.c/.h`, `mixer.c`, `AutosaveTrace.h`, `decode_devlogs.py` | applied; probe is in logging builds only |
+
+The nine UI / storage sources were not edited. `config.h`, the linker script, the ITCM
+sections, `COLD_LAST`'s list and `FS_OS` are unchanged.
+
+**Decisions taken:** D4 (the TIM3 probe, +4 B SRAM1, logging builds only) is landed and
+kept: the request states every memory expansion quoted in the plan is user-approved. D1,
+D2, D3 and D5 are accepted as recommended; D5's device thresholds still decide step 3.
+
+**Step 0 — baseline (clean tree, no `UI_OS`)**
+
+- `make clean && make all`: flash **735,640 / 753,664 B**, headroom 18,024 B,
+  `.bss` 428,028 B.
+- `ui_os_snapshot`: 178 loops in 87 symbols; 26 path lines.
+- CrumpBit worst 183.6, feed 203.6; Katran 379.9; Space 234.5 / 189.5 / 205.5.
+- Record: `tools/dsp_test/baselines/s108p0/step0_baseline.txt`,
+  `tools/dsp_test/baselines/s108p0/ui_os/{loops,paths}.txt`.
+
+**Step 1 — TIM3 probe (C6-C14)**
+
+- `make all`: flash **735,600 B** (−40 B), headroom 18,064 B; text 735,144.
+- `sequencerTimer_probeMax` is 4 B in `.bss`; the rounded `.bss` total is unchanged.
+- `ui_os_check`: `178 baseline loops, 178 exact, 0 renamed, 0 missing`.
+- Paths: only `TIM3_IRQHandler` 236 → 249.
+- CrumpBit, Katran and Space unchanged. Image **P** saved as
+  `baselines/s108p0/P_lxr02.{elf,bin}` and `P_LXRV2_lxr02.img`.
+- Record: `baselines/s108p0/step1_probe.txt`.
+
+**Step 2 — `UI_OS` (C1-C3)**
+
+- `make clean && make all` (UI_OS defaults to 1): flash **693,876 B** with the probe,
+  headroom **59,788 B**; text 693,416.
+- `ui_os_check`: `178 baseline loops, 157 exact, 9 renamed, 12 missing`; the missing set
+  is mixer 37 / 43 / 49 and the CrumpBit grain loops listed in §1.5.
+- Paths differ in exactly four lines: TIM3 236 → 249 (probe), TIM6 20 → 19,
+  `seq_processSchedulerTick` 859 → 860, `Snare_triggerVoice` 188 → 208.
+- CrumpBit `dly` 159.3, `cmb` 155.2, `pit` 155.6, `grn` **183.6**, `rvb` 181.8;
+  feed 203.6. Katran 379.9. Space unchanged.
+- Extra: `elf_p4_check` 84 / 84 exact and `elf_hotloops` 37 equal, 0 grew;
+  `elf_s099_check` 16 / 16 exact.
+- `make clean && make all UI_OS=0`: flash 735,600, binary **byte-identical to P**.
+- Default rebuild: binary **byte-identical to Q**.
+- Image **Q** saved as `baselines/s108p0/Q_lxr02.{elf,bin}` and
+  `Q_LXRV2_lxr02.img`; `build/LXRV2_lxr02.img` is the step-2 image.
+- Record: `baselines/s108p0/step2_ui_os.txt`.
+
+**Step 3 — device A/B (pending)**
+
+Flash P and Q by the §3.1 protocol and compare the `'p'` code-29 TIM3 maximum, flags 7,
+code 25, the `'f'` gap and underruns against D5. Nothing in this tree can settle it.

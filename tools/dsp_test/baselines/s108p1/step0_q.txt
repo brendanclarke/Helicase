@@ -1,0 +1,23 @@
+S108 P1 step 0: reference = Q (S108 P0 image), 2026-12-05 19:41
+--- link_budget
+Flash : 693,876 / 753,664 B used, headroom 59,788 B
+ITCM  : 15,424 / 16,384 B
+DTCM  : statics 4,396 B
+FXBUF : 126,656 B at 0x20001140 (min 122,880, margin 3,776)
+--- size
+ 693416	    460	 428004	1121880	 111e58	tools/dsp_test/baselines/s108p0/Q_lxr02.elf
+--- crumpbit_cpu (cap 184, feed cap 204)
+feed: mix 16 + per block 127 / 32 = 20.0
+dly: loop 109 + filter 31 + (engine 148 + process 259 + manager 212) / 32 = 159.3; with the feed 179.3
+cmb: loop 109 + filter 31 + (engine 105 + process 259 + manager 123) / 32 = 155.2; with the feed 175.2
+pit: loop 106 + filter 31 + (engine 213 + process 259 + manager 123) / 32 = 155.6; with the feed 175.6
+grn: loop 114 + filter 31 + (engine 853 + process 259 + manager 123) / 32 = 183.6; with the feed 203.6
+rvb: loop 131 + filter 31 + (engine 250 + process 259 + manager 123) / 32 = 181.8; with the feed 201.7
+crumpbit cpu: worst 183.6 <= cap 184
+crumpbit cpu: feed worst 203.6 <= feed cap 204
+--- katran_cpu
+katran: loops 297.0 + per block 2654/32 = 379.9
+--- space_cpu
+dly: delayRun 211x1 + per block 689/32 + idle 2.0 = 234.5 (cap 252.0); with the feed 254.5 (cap 272.0)
+rvb: hbDown 18x0.5 + hbDown 9x1 + reverbProcess 25x0.5 + plateRun 219x0.5 + shimmerRun 77x0.0625 + rvbOut 41x0.5 + per block 712.25/32 + idle 2.0 = 189.5 (cap 191.8); with the feed 209.5 (cap 211.8)
+ech: monoPeak 9x1 + echoTapeRun 100x1 + echoProcess 14x0.25 + plateRun 149x0.25 + echoOut 91x0.25 + per block 992.25/32 + idle 2.0 = 205.5 (cap 210.5); with the feed 225.4 (cap 230.5)

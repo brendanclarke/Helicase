@@ -2230,6 +2230,20 @@ static uint32_t fs_pattern_first_dirty_us;
 static uint8_t fs_pattern_scene_cursor;
 
 /*
+ * The scalar quiet window's epoch (S108).
+ *
+ * What: TIM2 time of the first edit of the current parameter-record epoch
+ * ((t - 1) | 1, never later than t; 0 = no epoch). Set at the writer's arm
+ * edge, or on the first gated pass when 0; cleared at drain admission;
+ * back-dated by the boot settle.
+ * Why: AUTOSAVE_SCALAR_MAX_LATENCY_MS runs from it, so a continuous sweep
+ * still saves every 5 s. RAM: 4 bytes SRAM1 (S108 sign-off).
+ * Affiliates: filesystem_autosaveWriterSchedule_tick(),
+ * filesystem_settleMakeDue(), autosave_lastScalarMutationUs().
+ */
+static uint32_t fs_scalar_first_dirty_us;
+
+/*
  * Shared elapsed-time background CPU budget state.
  *
  * What: last_refill_us is the TIM2 timestamp of the latest refill;
@@ -29256,6 +29270,10 @@ static void filesystem_autosaveWriterSchedule_tick(void)
         fs_autosave_next_due_tick = (uint16_t)(
             now + AUTOSAVE_WRITER_INTERVAL_MS);
         fs_autosave_writer_armed = 1u;
+        /* S108: the first edit after a clean state opens the scalar
+         * quiet-window epoch (its ceiling runs from here). (t - 1) | 1: never
+         * 0 and never after t, so now - epoch cannot wrap. */
+        fs_scalar_first_dirty_us = (timebase_tim2Now() - 1u) | 1u;
         /*
          * SCHEDULED records the one 0-to-1 armed edge, separate from eventual
          * facade admission. value is the deadline selected for this debounce;
@@ -29298,6 +29316,39 @@ static void filesystem_autosaveWriterSchedule_tick(void)
 #endif
     if ((uint16_t)(now - fs_autosave_next_due_tick) >= 0x8000u)
         return;
+    /*
+     * The scalar quiet window (S108).
+     *
+     * What: once the interval is due, admit the drain only when the latest
+     * accepted scalar edit is AUTOSAVE_SCALAR_QUIET_WINDOW_MS old, or the
+     * epoch's first edit is AUTOSAVE_SCALAR_MAX_LATENCY_MS old (the ceiling).
+     * An epoch left at 0 (after an admission, an error re-arm or a
+     * continuation) starts here. A stamp of 0 (recovery owed, no user edit)
+     * counts as quiet. Why: a sweep of any saved value (Morph, MIDI CC / NRPN /
+     * Learn, pots, encoder) must not keep the writer draining back to back;
+     * every such edit stamps autosave_lastScalarMutationUs() in one of the two
+     * scalar funnels. Same form and wrap-safe arithmetic as the Pattern drain's
+     * gate (filesystem_autosavePatternDrainSchedule_tick()).
+     * Inputs: fs_scalar_first_dirty_us, autosave_lastScalarMutationUs(), TIM2.
+     * Outputs: admission only; the due tick is not moved, so this test simply
+     * repeats on later passes.
+     * The epoch opened here is (now - 1) | 1, never after now: the first form,
+     * now | 1, is now + 1 when now is even, so now - epoch wrapped to 2^32 - 1
+     * and passed the ceiling at once. On the device (SD_CARD_S108_4) about half
+     * the follow-on drains (250 ms after the previous one) were admitted while
+     * edits were still arriving.
+     */
+    {
+        const uint32_t now_us = timebase_tim2Now();
+
+        if (fs_scalar_first_dirty_us == 0u)
+            fs_scalar_first_dirty_us = (now_us - 1u) | 1u;
+        if (timebase_tim2Delta(now_us, fs_scalar_first_dirty_us) <
+                (uint32_t)AUTOSAVE_SCALAR_MAX_LATENCY_MS * 1000u &&
+            timebase_tim2Delta(now_us, autosave_lastScalarMutationUs()) <
+                (uint32_t)AUTOSAVE_SCALAR_QUIET_WINDOW_MS * 1000u)
+            return;
+    }
     if (filesystem_start(FS_INTERNAL_OP_AUTOSAVE_PARAMETER_DRAIN,
                          FS_FILE_SETTINGS, 0u,
                          filesystem_autosaveWriterCompleted)) {
@@ -29334,6 +29385,12 @@ static void filesystem_autosaveWriterSchedule_tick(void)
          * so policy code and the trace agree that a transform has begun.
          */
         autosaveTrace_record(AUTOSAVE_TRACE_STAGE_ADMITTED, 0u, 0u);
+        /*
+         * S108: this admission ends the scalar quiet-window epoch. Edits made
+         * while the drain runs start the next one on the next scheduler pass,
+         * so their bits wait for a quiet window or the ceiling again.
+         */
+        fs_scalar_first_dirty_us = 0u;
     }
 }
 
@@ -30546,11 +30603,29 @@ void filesystem_tick(void)
          */
         if (status == FS_STATUS_BUSY && filesystem_drainPollEligible()) {
             const uint32_t poll_start_us = timebase_tim2Now();
+            /*
+             * S108: the burst yields to audio. What: while audio runs
+             * (initialised and not suspended), the burst ends as soon as the
+             * audio queue has a free slot; the pass's first poll above still
+             * ran, so the operation keeps moving. Before audio (the boot
+             * settle) and while audio is suspended (sample install) the full
+             * budget applies. Why: the burst is outside the background CPU
+             * budget; at an 88 % render load a run of 1 ms bursts emptied the
+             * 2-slot queue during a Morph sweep (SD_CARD_S108_3). The main loop
+             * renders just before this call, so the queue is full when the
+             * burst starts and the burst keeps the render's slack, not its
+             * time. Applies to every burst user: both AutoSave drains, Flush
+             * Finish and the trace flushes.
+             */
+            const uint8_t yield_to_audio = (uint8_t)(audioCodec_isInitialized() &&
+                                                     !audioCodec_isSuspended());
 
             while (timebase_tim2Delta(timebase_tim2Now(), poll_start_us) <
                    AUTOSAVE_DRAIN_POLL_BUDGET_US) {
                 if (current_op == FS_INTERNAL_OP_FLUSH_FINISH &&
                     afatfs_isFlushed())
+                    break;
+                if (yield_to_audio && audioCodec_queueFreeSlots() != 0u)
                     break;
                 afatfs_poll();
             }
@@ -31842,6 +31917,13 @@ static void filesystem_settleMakeDue(void)
     if (fs_autosave_recovery_pending || autosave_maskHasDirty()) {
         fs_autosave_writer_armed = 1u;
         fs_autosave_next_due_tick = now;
+        /*
+         * S108: back-date the scalar quiet window's epoch past its ceiling (the
+         * Pattern drain's rule below), so the settle admits the drain at once:
+         * before audio there is no editing to wait out. | 1 keeps it nonzero.
+         */
+        fs_scalar_first_dirty_us =
+            (uint32_t)(now_us - (uint32_t)AUTOSAVE_SCALAR_MAX_LATENCY_MS * 1000u - 1u) | 1u;
     }
     if (autosave_patternDirtyMask() != 0u) {
         uint32_t latency_us = (uint32_t)AUTOSAVE_PATTERN_MAX_LATENCY_MS * 1000u;

@@ -1,0 +1,33 @@
+S108 P1 step 1b: (t - 1) | 1 stamp/epoch fix, 2026-12-05 20:30
+--- link_budget
+Flash : 694,172 / 753,664 B used, headroom 59,492 B
+ITCM  : 15,424 / 16,384 B
+DTCM  : statics 4,396 B
+FXBUF : 126,656 B at 0x20001140 (min 122,880, margin 3,776)
+--- size
+ 693712	    460	 428008	1122180	 111f84	build/lxr02.elf
+--- ui_os_check (base = Q)
+elf_loopdump: 178 loops in 87 symbols -> baselines/s108p1/ui_os_now_b/ui_os_loops_now.txt
+elf_loops: 178 baseline loops, 178 exact, 0 renamed, 0 missing; 178 loops now
+7c7
+< audio_check_and_render: per-block longest 250, loops 0
+---
+> audio_check_and_render: per-block longest 211, loops 0
+22c22
+< HiHat_triggerVoice: per-block longest 277, loops 0
+---
+> HiHat_triggerVoice: per-block longest 264, loops 0
+--- crumpbit_cpu_check
+crumpbit cpu: worst 183.6 <= cap 184
+crumpbit cpu: feed worst 203.6 <= feed cap 204
+--- katran_cpu
+katran: loops 297.0 + per block 2654/32 = 379.9
+--- space_cpu_check
+dly: delayRun 211x1 + per block 689/32 + idle 2.0 = 234.5 (c
+rvb: hbDown 18x0.5 + hbDown 9x1 + reverbProcess 25x0.5 + pla
+ech: monoPeak 9x1 + echoTapeRun 100x1 + echoProcess 14x0.25 
+--- elf_p4_check
+elf_loops: 84 baseline loops, 84 exact, 0 renamed, 0 missing; 84 loops now
+elf_hotloops: 37 hot loops equal, 0 shrank, 0 grew (12 other fragments not compared)
+--- elf_s099_check
+elf_loops: 16 baseline loops, 16 exact, 0 renamed, 0 missing; 16 loops now

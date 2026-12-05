@@ -1,0 +1,39 @@
+S108 P0 step 2: UI_OS landed (C1-C3), default UI_OS=1, probe still in.
+Build: make clean && make all.
+
+Flash : 693,876 / 753,664 B used, headroom 59,788 B  (-41,764 B vs step 0;
+        -41,812 B without the probe, as planned)
+ITCM  : 15,424 / 16,384 B
+DTCM  : statics 4,396 B
+FXBUF : 126,656 B at 0x20001140 (min 122,880, margin 3,776)
+size: text 693416  data 460  bss 428004
+
+ui_os_check (against baselines/s108p0/ui_os, step 0)
+elf_loops: 178 baseline loops, 157 exact, 9 renamed, 12 missing; 178 loops now
+  missing: mixer 37 / 43 / 49 (each one instruction shorter; per-sample body
+  identical) and CrumpBit grain 108, 143, 194, 197, 201, 203, 218, 293, 317.
+  renamed: mixer 7 / 9 / 10 / 11 / 20 / 29, CrumpBit 19 / 35 / 84.
+paths.txt differences (exactly four, all expected)
+  TIM3_IRQHandler            236 -> 249  (probe, step 1)
+  TIM6_DAC_IRQHandler         20 -> 19
+  seq_processSchedulerTick   859 -> 860
+  Snare_triggerVoice         188 -> 208
+
+crumpbit_cpu_check: dly 159.3 (engine 148), cmb 155.2, pit 155.6 (engine 213),
+grn 183.6 (engine 853), rvb 181.8; feed worst 203.6. Worst 183.6 <= 184.
+katran_cpu_check: 379.9 (unchanged).
+space_cpu_check: dly 234.5, rvb 189.5, ech 205.5 (unchanged).
+
+Extra gates
+  elf_p4_check: 84 baseline loops, 84 exact, 0 renamed, 0 missing;
+                elf_hotloops: 37 hot loops equal, 0 shrank, 0 grew.
+  elf_s099_check: 16 baseline loops, 16 exact, 0 renamed, 0 missing.
+
+Identity
+  make clean && make all UI_OS=0: flash 735,600; objcopy binary byte-identical
+  to P_lxr02.bin.
+  make clean && make all (UI_OS=1): flash 693,876; objcopy binary
+  byte-identical to Q_lxr02.bin.
+
+Image Q kept: Q_lxr02.elf, Q_lxr02.bin, Q_LXRV2_lxr02.img.
+Device A/B (step 3) still to run on hardware.

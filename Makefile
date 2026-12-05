@@ -219,6 +219,11 @@ CFLAGS_DSP = $(subst -O2,-Ofast,$(CFLAGS))
 # every per-sample loop exact, hot call sets and ISR bodies unchanged. Do not
 # add a file here without that gate: a larger shrink moves the LTO partition
 # cuts and with them the DSP loops (S097 P0 §3).
+# S108 P0: the UI / storage sources of UI_OS_SRCS (below, after FS_OS) are a
+# measured exception to the rule above. They are reachable from TIM3 (the
+# Follow Scene-change repaint), from the render loop's front-panel service and
+# per MIDI message, and are gated by a device timing test instead of by call
+# graph. Their DSP gate is the same: see UI_OS.
 OS_SRCS = \
   Core/Hardware/SD/asyncfatfs/asyncfatfs.c \
   Core/SampleRom/SampleInstall.c \
@@ -242,6 +247,48 @@ OS_SRCS += Core/Hardware/SD/filesystem.c
 $(BUILD)/Core/Hardware/SD/filesystem.o: CFLAGS += -DFS_OS_BUILD
 endif
 
+# S108 P0: the cold UI / storage sources at -Os (UI_OS).
+#
+# What: UI_OS ?= 1 adds UI_OS_SRCS to OS_SRCS, so they compile at -Os like the
+# FAT engine and filesystem.c. They stay inside LTO and in COLD_LAST. This
+# block must stay above the OS_SRCS rule (the target-specific -Os append
+# further down), which expands OS_SRCS when it is read.
+# Why: flash. Measured on the S108 logging build: 735,640 -> 693,828 B
+# (-41,812 B; menu.c alone -43 KB, its inlined copies in buttonHandler.c and
+# MidiIn.c shrink too). UI_OS=0 builds today's image byte for byte.
+# DSP gate (measured): of 178 gated loops, 157 exact, 9 renamed, 12 changed:
+# three mixer loops one instruction shorter (entry code, the per-sample body
+# identical) and the CrumpBit grain function re-laid out with its worst
+# sub-type unchanged (grn 183.6, cap 184; dly +0.1, pit +0.06 a frame).
+# Katran, the Space types and every voice's async path unchanged;
+# Snare_triggerVoice +20 on its longest path; seq_processSchedulerTick +1.
+# These sources do run on hot paths: TIM3 (Follow repaint), the render loop's
+# front-panel service and per MIDI message (menu_commitTargetEdit(),
+# midiLearn_applySource()). That is accepted on a device timing test (the
+# 'p' TIM3 maximum, the mixer and outside-mixer maxima, the 'f' main-loop gap
+# and underruns), not on the S097 call-graph rule.
+# Not used, measured: per-function optimize("O2") pins on the hot functions
+# (they moved SVF_calcBlockZDF's per-sample loops +3 / +5 and CrumpBit to
+# 186.1), and these sources outside LTO (CrumpBit 186.1, Drum async +7 a
+# block): both change DSP code outside the menu.
+# Changing UI_OS needs `make clean` (compiler flags are not object
+# prerequisites), as FS_OS does.
+# Affiliates: OS_SRCS, COLD_LAST, tools/dsp_test ui_os_snapshot / ui_os_check.
+UI_OS ?= 1
+UI_OS_SRCS = \
+  Core/Hardware/SD/storageTypes.c \
+  Core/Hardware/SD/asyncfatfs/fat_standard.c \
+  Core/Menu/menu.c \
+  Core/Menu/menuEffects.c \
+  Core/Menu/CopyClear/copyClearSession.c \
+  Core/Menu/CopyClear/copyOps.c \
+  Core/Menu/CopyClear/clearOps.c \
+  Core/Menu/CopyClear/copyClearService.c \
+  Core/MIDI/MidiLearn.c
+ifeq ($(UI_OS),1)
+OS_SRCS += $(UI_OS_SRCS)
+endif
+
 # S097 P2: cold UI/storage objects are linked after the DSP objects.
 #
 # What: COLD_LAST sources move from their SRCS position to the end of the link.
@@ -254,6 +301,10 @@ endif
 # filesystem.c at -Os then leaves every loop exact (S097_P2_UI_STORAGE_
 # IMPLEMENTATION.md). Keep new cold UI/storage sources in this list.
 # S106 P7 (R-2): Core/MIDI/MidiLearn.c moved here after a linked trial: -160 B, hot bodies unchanged.
+# S108 P0: with the UI / storage sources at -Os as well (UI_OS), linked last
+# keeps the oscillator, engine and Space loops exact; the mixer loses one
+# instruction in three loop entries and CrumpBit's grain function is re-laid
+# out with its worst sub-type unchanged. Keep them here.
 COLD_LAST = \
   Core/Hardware/SD/filesystem.c \
   Core/Hardware/SD/storageTypes.c \

@@ -48,6 +48,12 @@
 #include "MidiTransport.h"
 #include "sequencer.h"
 #include "triggerJacks.h"
+/* S108 P0: DEV_MODE_LOGGING (the TIM3 execution probe) and, in a logging
+ * build, the CMSIS interrupt-mask intrinsics its reader uses. */
+#include "config.h"
+#if DEV_MODE_LOGGING
+#include "stm32f4xx.h"
+#endif
 #include <stdint.h>
 
 /* TIM3 is an APB1 general-purpose timer. PCLK1=54MHz with APB1 prescaler != 1,
@@ -88,8 +94,46 @@ void sequencerTimer_init(void)
 	TIM3_CR1 = 1;               /* CEN */
 }
 
+#if DEV_MODE_LOGGING
+/*
+ * The TIM3 execution probe's state and reader (S108 P0, logging only).
+ *
+ * What:       SEQTIMER_PROBE_CYCCNT is the DWT cycle counter (the address
+ *             mixer.c's MIXER_PROBE_CYCCNT and GeneratorEngine.c's
+ *             GEN_PROBE_CYCCNT read). sequencerTimer_probeMax is TIM3's
+ *             longest execution since the last read, in cycles (4 B, SRAM1,
+ *             logging builds only). sequencerTimer_probeTakeMax() returns it
+ *             and clears it with interrupts masked, so a TIM3 that ends
+ *             between the read and the clear is not lost.
+ * Why:        the -Os UI sources (Makefile UI_OS) are reachable from TIM3;
+ *             the device gate compares this maximum with and without them.
+ * Accessors:  TIM3_IRQHandler() (writer), mixer_probeEnd() (reader, main
+ *             loop, once per probe window).
+ * Affiliates: AUTOSAVE_TRACE_STAGE_CPU_PROBE ('p' code 6 | 29 << 3),
+ *             decode_devlogs.py.
+ */
+#define SEQTIMER_PROBE_CYCCNT  (*(volatile uint32_t *)0xE0001004u)
+static volatile uint32_t sequencerTimer_probeMax;
+
+uint32_t sequencerTimer_probeTakeMax(void)
+{
+	const uint32_t primask = __get_PRIMASK();
+	uint32_t v;
+
+	__disable_irq();
+	v = sequencerTimer_probeMax;
+	sequencerTimer_probeMax = 0u;
+	__set_PRIMASK(primask);
+	return v;
+}
+#endif
+
 void TIM3_IRQHandler(void)
 {
+#if DEV_MODE_LOGGING
+	/* S108 P0: the entry time for the TIM3 execution probe (below). */
+	const uint32_t probeStart = SEQTIMER_PROBE_CYCCNT;
+#endif
 	if (TIM3_SR & 1u) {
 		TIM3_SR = 0;
 
@@ -101,4 +145,28 @@ void TIM3_IRQHandler(void)
 		triggerJacks_tick();
 		seq_tick();
 	}
+#if DEV_MODE_LOGGING
+	/*
+	 * TIM3 execution time, the window's maximum (S108 P0, logging only).
+	 *
+	 * What:       cycles from this handler's entry to here, any preemption by
+	 *             a higher-priority interrupt included; the largest of the
+	 *             window is kept for mixer_probeEnd() ('p' code 6 | 29 << 3).
+	 * Why:        TIM3 runs the Follow Scene-change repaint
+	 *             (led_notifyPatternChanged() -> menu_setShownPattern() ->
+	 *             menu_repaint()), which UI_OS compiles at -Os; this is the
+	 *             measure that shows whether TIM3's worst case moved. A
+	 *             diagnostic: it never changes what TIM3 does.
+	 * Inputs:     probeStart (entry), the DWT cycle counter (enabled by
+	 *             audioCodec_initCycleCounter() in every build).
+	 * Outputs:    sequencerTimer_probeMax.
+	 * Accessors:  sequencerTimer_probeTakeMax().
+	 */
+	{
+		const uint32_t probeCycles = SEQTIMER_PROBE_CYCCNT - probeStart;
+
+		if (probeCycles > sequencerTimer_probeMax)
+			sequencerTimer_probeMax = probeCycles;
+	}
+#endif
 }

@@ -74,7 +74,7 @@ GEN_HOST_INC := -I. -I$(GEN) -I$(ROOT) -I$(ROOT)/Core \
         stock_tables voicefold fold_tables pwm_tables crumpbit crumpbit_tables \
         crumpbit_elf_check crumpbit_cpu_check alkaline alkaline_tables \
         elf_p4_snapshot elf_p4_check seq_steplen seq_conditions seq_tempo seq_rollclass lfo lfo_rate_table alk_post_tables \
-        elf_s099_snapshot elf_s099_check \
+        elf_s099_snapshot elf_s099_check ui_os_snapshot ui_os_check \
         space space_cpu_check colloid colloid_tables colloid_cpu_check \
         tetrakt tetrakt_tables tetrakt_cpu_check katran katran_tables katran_cpu_check \
         distortion dist_makeup_table scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space \
@@ -2434,6 +2434,63 @@ elf_s099_check:
 	python3 elf_loopdump.py --elf $(FW_ELF) $(foreach s,$(S099_SYMS),--sym $(s)) \
 	  --out build/s099_engines_now.txt
 	python3 elf_loopdump.py --compare $(S099BASE)/engines.txt build/s099_engines_now.txt
+
+# ---------------------------------------------------------------------------
+# S108 P0: the UI_OS gate (the cold UI / storage sources at -Os, root Makefile).
+#
+# What:       ui_os_snapshot records, from $(FW_ELF), every loop of
+#             UI_OS_LOOP_SYMS (the oscillator set, the engines' set, the
+#             mixer, the Katran wrappers, the Spc spatializer, CrumpBit's grain
+#             function and the Space delay) and the longest straight path
+#             (elf_blockpath.py) of UI_OS_PATH_SYMS (every interrupt handler
+#             that reaches the sequencer, MIDI, USB or the front panel; the
+#             render function; TIM3's scheduler; the MIDI dispatch; the
+#             front-panel service; every voice's async and trigger) into
+#             $(UIOSBASE). ui_os_check takes the same from the current
+#             $(FW_ELF) into $(UIOSNOW) and prints both comparisons.
+# Why:        -Os on code that LTO shares partitions with can move DSP code
+#             anywhere; the S108 P0 measurement found a fixed, small set of
+#             differences, and this target shows any departure from it. The
+#             comparisons do not stop the target (a leading '-'): the
+#             expected report is a known, non-empty difference, and the step
+#             compares it by eye (one summary line, three path lines).
+# Inputs:     FW_ELF (default the root build); UIOSBASE, UIOSNOW (overridable,
+#             so a trial can write outside the tree).
+# Accessors:  make -C tools/dsp_test ui_os_snapshot | ui_os_check
+# Affiliates: root Makefile UI_OS; elf_loopdump.py, elf_blockpath.py;
+#             crumpbit_cpu_check, katran_cpu_check, space_cpu_check (run them
+#             beside it).
+UIOSBASE ?= baselines/s108p0/ui_os
+UIOSNOW ?= build
+UI_OS_LOOP_SYMS := $(P4_OSC_SYMS) $(S099_SYMS) mixer_calcNextSampleBlock \
+  kat_delayReadA kat_delayReadB kat_coreRenderA kat_coreRenderB kat_coreRenderAD \
+  kat_coreRenderBD kat_outRender voiceSpace_process voiceSpace_processMix voiceSpace_lp1 \
+  crumpBit_runGrain space_delayRun
+UI_OS_PATH_SYMS := TIM3_IRQHandler SysTick_Handler TIM6_DAC_IRQHandler TIM7_IRQHandler \
+  USART3_IRQHandler OTG_FS_IRQHandler audio_check_and_render seq_processSchedulerTick \
+  midiIn_dispatch timebase_serviceFrontPanelInput Drum_calcVoiceAsync Snare_calcAsyncVoice \
+  Cymbal_calcAsyncVoice HiHat_calcAsyncVoice Alkaline_calcVoiceAsync Colloid_calcVoiceAsync \
+  Tetrakt_calcVoiceAsync Katran_calcVoiceAsync Drum_triggerVoice Snare_triggerVoice \
+  Cymbal_triggerVoice HiHat_triggerVoice Alkaline_triggerVoice Colloid_triggerVoice \
+  Tetrakt_triggerVoice Katran_triggerVoice
+
+ui_os_snapshot:
+	mkdir -p $(UIOSBASE)
+	python3 elf_loopdump.py --elf $(FW_ELF) $(foreach s,$(UI_OS_LOOP_SYMS),--sym $(s)) \
+	  --out $(UIOSBASE)/loops.txt
+	for s in $(UI_OS_PATH_SYMS); do \
+	  python3 elf_blockpath.py --elf $(FW_ELF) --sym $$s | tail -1 | sed 's/; calls.*//'; \
+	done > $(UIOSBASE)/paths.txt
+
+ui_os_check:
+	mkdir -p $(UIOSNOW)
+	python3 elf_loopdump.py --elf $(FW_ELF) $(foreach s,$(UI_OS_LOOP_SYMS),--sym $(s)) \
+	  --out $(UIOSNOW)/ui_os_loops_now.txt
+	-python3 elf_loopdump.py --compare $(UIOSBASE)/loops.txt $(UIOSNOW)/ui_os_loops_now.txt
+	for s in $(UI_OS_PATH_SYMS); do \
+	  python3 elf_blockpath.py --elf $(FW_ELF) --sym $$s | tail -1 | sed 's/; calls.*//'; \
+	done > $(UIOSNOW)/ui_os_paths_now.txt
+	-diff $(UIOSBASE)/paths.txt $(UIOSNOW)/ui_os_paths_now.txt
 
 fold_tables:
 	cd $(ROOT) && python3 tools/plots/gen_fold_tables.py --check

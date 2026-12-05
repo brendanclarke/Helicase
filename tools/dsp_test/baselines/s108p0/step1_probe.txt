@@ -1,0 +1,21 @@
+S108 P0 step 1: TIM3 execution probe landed (C6-C14), UI_OS still absent,
+DEV_MODE_LOGGING 1.
+Build: make all.
+
+Flash : 735,600 / 753,664 B used, headroom 18,064 B
+ITCM  : 15,424 / 16,384 B
+DTCM  : statics 4,396 B
+FXBUF : 126,656 B at 0x20001140 (min 122,880, margin 3,776)
+size: text 735144  data 456  bss 428028
+sequencerTimer_probeMax.lto_priv.0: 4 B in .bss (SRAM1)
+
+ui_os_check (against baselines/s108p0/ui_os, step 0)
+elf_loops: 178 baseline loops, 178 exact, 0 renamed, 0 missing; 178 loops now
+paths.txt: only
+  TIM3_IRQHandler: per-block longest 236 -> 249
+
+crumpbit_cpu_check: dly 159.2, cmb 155.2, pit 155.5, grn 183.6, rvb 181.8;
+feed worst 203.6 (unchanged). katran_cpu_check: 379.9 (unchanged).
+space_cpu_check: dly 234.5, rvb 189.5, ech 205.5 (unchanged).
+
+Image P kept: P_lxr02.elf, P_lxr02.bin, P_LXRV2_lxr02.img.

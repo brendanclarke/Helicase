@@ -228,6 +228,21 @@ static volatile uint16_t autosave_pattern_dirty_mask;
 static volatile uint32_t autosave_last_pattern_semantic_us;
 
 /*
+ * TIM2 timestamp of the latest accepted scalar mutation (S108).
+ *
+ * What: stamped by both scalar dirty funnels for every mark that passed their
+ * tracking/range guards ((t - 1) | 1: 0 means "never", and the value is
+ * never later than the TIM2 time it was taken at); read through
+ * autosave_lastScalarMutationUs(). Why: the parameter writer's quiet window
+ * (AUTOSAVE_SCALAR_QUIET_WINDOW_MS) must see every edit, whatever its source,
+ * and the two funnels are the only user-edit producers of scalar bits.
+ * Lifetime: static SRAM1 .bss, reset by autosave_discardDirtyMask().
+ * RAM: 4 bytes (S108 sign-off). Affiliate:
+ * filesystem_autosaveWriterSchedule_tick().
+ */
+static volatile uint32_t autosave_last_scalar_mutation_us;
+
+/*
  * Per-Scene eligibility indicator for non-semantic Pattern AutoSave.
  *
  * What: one bit per Scene, set when a physical pool relocation completes,
@@ -346,6 +361,12 @@ uint32_t autosave_lastPatternSemanticUs(void)
     return autosave_last_pattern_semantic_us;
 }
 
+/* Contract in Autosave.h (S108). */
+uint32_t autosave_lastScalarMutationUs(void)
+{
+    return autosave_last_scalar_mutation_us;
+}
+
 /*
  * Record one completed physical pool relocation in the non-semantic mask.
  *
@@ -456,6 +477,19 @@ static uint8_t autosave_markPayloadOffsetDirty(uint16_t payload_offset)
      */
     autosave_boot_hold = 0u;
     /*
+     * S108: stamp the scalar quiet window. Every accepted per-cell mark reaches
+     * here: menu and pot edits, MIDI CC / NRPN / Learn / program change, Morph
+     * and global Morph, generator and source changes, all through the typed
+     * markers above. A re-mark of an already dirty cell still restamps (a sweep
+     * keeps the window open). The drain's error restore and the winner merge
+     * use autosave_maskByteOr() directly and do not restamp. One TIM2 read and
+     * one aligned 32-bit store: atomic when a mark comes from TIM3 context.
+     * The stamp is (t - 1) | 1: never 0 ("never"), and never after t. A plain
+     * t | 1 is t + 1 when t is even, so a reader in the same microsecond saw
+     * now - stamp wrap to 2^32 - 1 and took the edit as long past.
+     */
+    autosave_last_scalar_mutation_us = (timebase_tim2Now() - 1u) | 1u;
+    /*
      * Record only dirty bits that passed this helper's tracking/range guard.
      * Input is the canonical payload offset just ORed into the retained mask;
      * output is a RAM-only trace point with no scheduler or filesystem side
@@ -533,6 +567,13 @@ static uint16_t autosave_maskPayloadRangeDirty(uint16_t first, uint16_t count)
     /* S090 P2: an accepted range mark (Scene/Bank replacement by a load) is a
      * user action; release the boot-settle hold, as the per-cell funnel does. */
     autosave_boot_hold = 0u;
+    /*
+     * S108: an accepted range mark (a Scene or Bank replaced by a load) is an
+     * edit for the scalar quiet window too; the parameter writer waits for
+     * AUTOSAVE_SCALAR_QUIET_WINDOW_MS after the latest one. (t - 1) | 1 keeps
+     * 0 meaning "never" and never lands after t (see the per-cell funnel).
+     */
+    autosave_last_scalar_mutation_us = (timebase_tim2Now() - 1u) | 1u;
     return fresh_total;
 }
 
@@ -1934,6 +1975,8 @@ void autosave_discardDirtyMask(void)
     memset((void *)autosave_dirty_mask, 0, sizeof(autosave_dirty_mask));
     autosave_dirty_count = 0u;
     autosave_last_pattern_semantic_us = 0u;
+    /* S108: the scalar quiet-window stamp goes with its dirty record. */
+    autosave_last_scalar_mutation_us = 0u;
     autosave_pattern_dirty_mask = 0u;
     autosave_nonsemantic_pattern_dirty_mask = 0u;
 }

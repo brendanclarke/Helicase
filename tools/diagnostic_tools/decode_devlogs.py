@@ -1170,6 +1170,15 @@ def trace_record_text(index: int, stage: int, flags: int, tick: int,
                           f"(voiceControl_processPending + seq_rampService) "
                           f"{what} {value} cycles/block "
                           f"({100.0 * value / budget:.1f}% CPU)")
+            elif n == 29:
+                # S108 P0: the TIM3 sequencer interrupt's longest single
+                # execution in the window (DWT cycles, entry to exit, any
+                # preemption included), sequencerTimer.c. TIM3 fires at
+                # 4 kHz: 54,000 cycles between interrupts.
+                detail = (f"{enum_name} via {producer}: TIM3 interrupt "
+                          f"maximum {value} cycles ({value / 216.0:.1f} us, "
+                          f"{100.0 * value / 54000.0:.1f}% of its 250 us "
+                          f"period)")
             elif n in (26, 27, 28):
                 # S106 P8 (SD-6): generator build probe, GeneratorEngine.c
                 if n == 28:

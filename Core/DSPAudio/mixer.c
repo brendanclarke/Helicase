@@ -64,6 +64,7 @@
 #include "BusCompressor.h"
 #if DEV_MODE_LOGGING
 #include "AutosaveTrace.h"
+#include "sequencerTimer.h"   /* S108 P0: sequencerTimer_probeTakeMax() (code 29) */
 #endif
 // TODO DSP_PORT
 // #include "../Hardware/TriggerOut.h"
@@ -1391,6 +1392,13 @@ static __attribute__((noinline)) void mixer_probeEnd(void)
 			mixer_probe_outside_sum / MIXER_PROBE_WINDOW);
 	autosaveTrace_record(AUTOSAVE_TRACE_STAGE_CPU_PROBE, (uint8_t)(6u | (25u << 3)),
 			mixer_probe_outside_max);
+	/*
+	 * S108 P0: TIM3's longest execution in the window (code 29), read and
+	 * cleared from sequencerTimer.c; the device gate for the -Os UI sources
+	 * reachable from TIM3 (Makefile UI_OS).
+	 */
+	autosaveTrace_record(AUTOSAVE_TRACE_STAGE_CPU_PROBE, (uint8_t)(6u | (29u << 3)),
+			sequencerTimer_probeTakeMax());
 	mixer_probe_outside_sum = 0u;
 	mixer_probe_outside_max = 0u;
 	mixer_probe_total = 0u;

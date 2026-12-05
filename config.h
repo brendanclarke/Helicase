@@ -597,6 +597,9 @@
  * leaves. S101_P1_CPU_INVESTIGATION.md §3.4.
  */
 #define AUTOSAVE_WRITER_INTERVAL_MS 1000u
+/* S108: after this interval comes due, a drain also waits for the scalar quiet
+ * window (AUTOSAVE_SCALAR_QUIET_WINDOW_MS, at most AUTOSAVE_SCALAR_MAX_LATENCY_MS
+ * from the epoch's first edit). */
 
 /*
  * Lower-layer SD poll time per main-loop pass for core AutoSave storage work.
@@ -618,6 +621,15 @@
  * Outputs: SD progress only. RAM: none (compile-time).
  */
 #define AUTOSAVE_DRAIN_POLL_BUDGET_US 1000u
+/*
+ * S108: the burst yields to audio. While audio runs (initialised, not
+ * suspended), filesystem_tick() ends the burst as soon as the audio queue has
+ * a free slot, so SD polling uses only time the render does not need; the
+ * pass's first poll still runs. Before audio (the boot settle) and while audio
+ * is suspended (sample install) the full budget applies as before. Why: the
+ * burst is outside the background CPU budget, and at an 88 % render load a run
+ * of 1 ms bursts emptied the 2-slot queue during a Morph sweep.
+ */
 
 /*
  * Short pause between bounded writes while a durable backlog still exists.
@@ -756,6 +768,29 @@
  */
 #define AUTOSAVE_PATTERN_QUIET_WINDOW_MS  250u
 #define AUTOSAVE_PATTERN_MAX_LATENCY_MS  5000u
+
+/*
+ * Scalar (parameter record) AutoSave quiet window and ceiling (S108).
+ *
+ * What: QUIET_WINDOW_MS is the silence required after the latest accepted
+ * scalar edit before the parameter writer may start a drain; MAX_LATENCY_MS
+ * is the ceiling from the first edit of the epoch, after which a drain starts
+ * even while edits continue. Both are tested after the writer's own interval
+ * (AUTOSAVE_WRITER_INTERVAL_MS / _CONTINUATION_INTERVAL_MS) has come due.
+ * Why: a Morph, MIDI or knob sweep edits a saved value many times a second.
+ * Without a quiet window the writer copied the 34,768-byte record back to back
+ * for the whole sweep; on a heavy Scene those drains starved the render (13
+ * underruns in a 2.3-minute CC1 sweep, SD_CARD_S108_3). With it, a sweep saves
+ * once, 500 ms after it ends, and every 5 s while it lasts. One edit is saved
+ * as before (the 1 s interval already exceeds the window).
+ * Inputs: autosave_lastScalarMutationUs() (stamped by both scalar dirty
+ * funnels, so every menu, MIDI, Morph or load edit counts), TIM2.
+ * Outputs: parameter-drain admission only. No RAM (compile time).
+ * Affiliates: filesystem_autosaveWriterSchedule_tick(),
+ * filesystem_settleMakeDue(), AUTOSAVE_PATTERN_* (the Pattern drain's twin).
+ */
+#define AUTOSAVE_SCALAR_QUIET_WINDOW_MS  500u
+#define AUTOSAVE_SCALAR_MAX_LATENCY_MS  5000u
 
 /*
  * Background CPU budget for AutoSave drain and Pattern repair work.

@@ -48,4 +48,15 @@
 
 void sequencerTimer_init(void);
 
+/*
+ * sequencerTimer_probeTakeMax() (S108 P0, logging builds only): TIM3's longest
+ * execution in DWT cycles since the last call, then cleared. Called by
+ * mixer_probeEnd() once per probe window. Absent when DEV_MODE_LOGGING is 0.
+ */
+#include "config.h"
+#if DEV_MODE_LOGGING
+#include <stdint.h>
+uint32_t sequencerTimer_probeTakeMax(void);
+#endif
+
 #endif /* SEQUENCER_TIMER_H_ */

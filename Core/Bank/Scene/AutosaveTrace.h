@@ -357,6 +357,10 @@ typedef enum {
      * (cycles); n = 28: generator builds in the window. Producer:
      * gen_service() (GeneratorEngine.c), every 2,048 passes, independent of
      * the mixer window.
+     * S108 P0: n = 29: the TIM3 interrupt's longest single execution in the
+     * mixer window, in DWT cycles from entry to exit, any preemption by a
+     * higher-priority interrupt included (TIM3 fires every 54,000 cycles).
+     * Producer: mixer_probeEnd(), read from sequencerTimer_probeTakeMax().
      * Consumer: tools/diagnostic_tools/decode_devlogs.py ('p' branch).
      */
     AUTOSAVE_TRACE_STAGE_CPU_PROBE = 'p',

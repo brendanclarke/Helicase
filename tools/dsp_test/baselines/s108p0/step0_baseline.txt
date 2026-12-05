@@ -1,0 +1,34 @@
+S108 P0 step 0 baseline: clean tree, UI_OS absent, DEV_MODE_LOGGING 1.
+Build: make clean && make all (ARM GNU Toolchain 14.2.1).
+
+link_budget.py arm-none-eabi-nm build/lxr02.elf
+Flash : 735,640 / 753,664 B used, headroom 18,024 B
+ITCM  : 15,424 / 16,384 B
+DTCM  : statics 4,396 B
+FXBUF : 126,656 B at 0x20001140 (min 122,880, margin 3,776)
+
+size: text 735184  data 456  bss 428028
+
+crumpbit_cpu_check (cap 184, feed cap 204)
+feed: mix 16 + per block 127 / 32 = 20.0
+dly: loop 109 + filter 31 + (engine 145 + process 259 + manager 212) / 32 = 159.2; with the feed 179.2
+cmb: loop 109 + filter 31 + (engine 105 + process 259 + manager 123) / 32 = 155.2; with the feed 175.2
+pit: loop 106 + filter 31 + (engine 211 + process 259 + manager 123) / 32 = 155.5; with the feed 175.5
+grn: loop 114 + filter 31 + (engine 854 + process 259 + manager 123) / 32 = 183.6; with the feed 203.6
+rvb: loop 131 + filter 31 + (engine 250 + process 259 + manager 123) / 32 = 181.8; with the feed 201.7
+crumpbit cpu: worst 183.6 <= cap 184
+crumpbit cpu: feed worst 203.6 <= feed cap 204
+
+katran_cpu_check
+katran: loops 297.0 + per block 2654/32 = 379.9
+  OSC B 19/35/27/24  OSC A core A 31/45/42/35  OSC A core B 34/49/46/38  (plain/pwmD/warp/arena)
+  delay A/B 21/21  core A/B 82/88  out 35  (per iteration)
+
+space_cpu_check
+dly: delayRun 211x1 + per block 689/32 + idle 2.0 = 234.5 (cap 252.0); with the feed 254.5 (cap 272.0)
+rvb: hbDown 18x0.5 + hbDown 9x1 + reverbProcess 25x0.5 + plateRun 219x0.5 + shimmerRun 77x0.0625 + rvbOut 41x0.5 + per block 712.25/32 + idle 2.0 = 189.5 (cap 191.8); with the feed 209.5 (cap 211.8)
+ech: monoPeak 9x1 + echoTapeRun 100x1 + echoProcess 14x0.25 + plateRun 149x0.25 + echoOut 91x0.25 + per block 992.25/32 + idle 2.0 = 205.5 (cap 210.5); with the feed 225.4 (cap 230.5)
+
+ui_os_snapshot: 178 loops in 87 symbols (baselines/s108p0/ui_os/loops.txt);
+paths.txt 26 lines, TIM3_IRQHandler 236, seq_processSchedulerTick 859,
+Snare_triggerVoice 188, TIM6_DAC_IRQHandler 20.

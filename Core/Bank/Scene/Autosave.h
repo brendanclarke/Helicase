@@ -726,6 +726,21 @@ void autosave_clearPatternDirty(uint8_t scene_index);
 uint32_t autosave_lastPatternSemanticUs(void);
 
 /*
+ * Read the latest accepted scalar (parameter record) mutation timestamp (S108).
+ *
+ * What: the TIM2 microsecond value ((t - 1) | 1: never 0 once set, never later
+ * than the mark's TIM2 time, so now - stamp cannot wrap) stamped by the
+ * latest mark accepted by either scalar dirty funnel
+ * (autosave_markPayloadOffsetDirty(), autosave_maskPayloadRangeDirty()), or 0
+ * before any mark and after autosave_discardDirtyMask(). Why: filesystem.c's
+ * parameter writer waits for AUTOSAVE_SCALAR_QUIET_WINDOW_MS of silence, and
+ * every Scene / Kit / Instrument / Effect / Bank / source edit, whatever its
+ * origin (menu, MIDI, Morph, load), passes one of the two funnels.
+ * Affiliate: filesystem_autosaveWriterSchedule_tick().
+ */
+uint32_t autosave_lastScalarMutationUs(void);
+
+/*
  * Non-semantic Pattern dirty mask: one bit per Scene for physical-relocation-
  * only changes that do not represent musical edits.
  *
