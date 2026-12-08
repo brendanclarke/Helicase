@@ -1,0 +1,17 @@
+# S109 step 1: K3 rename and K1 soft start.
+
+make all: links. Flash 692,668 / 753,664 B, headroom 60,996 B.
+make -C tools/dsp_test katran: ./build/katran -> "katran: all laws pass"
+  (including the new KA-SOFT). Every break build still caught.
+
+grep gate (the old shaper name):
+  git grep -n -i torcido -- ':!knowledge_files' ':!MEMORY.md' ':!S109_P1_*' ':!*.img'
+  -> empty. Generated tools/dsp_test/build/ also clean after the host build.
+
+ui_os_check UIOSBASE=baselines/s109/ui_os:
+  elf_loops: 178 baseline loops, 178 exact, 0 renamed, 0 missing.
+  paths diff:
+    audio_check_and_render 211 -> 250
+    HiHat_triggerVoice     264 -> 277
+  No loop moved. The two path lines are LTO placement churn from the unit's
+  recompilation; the Katran loops are unchanged.

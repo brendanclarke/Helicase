@@ -2,16 +2,16 @@
  * KatranVoice.h - the Katran drone / noise voice (S103 P1).
  *
  * What:       the eighth instrument type: a dual feedback core after the
- *             TORCIDO noise-synth patch (D§1). Per core: an exciter (Osc 1,
- *             a table or the arena: its type, KAT_TYPE_*) -> TORCIDO (two
- *             shaped channels) -> the band filter (S105 P1 A4: a one-pole
+ *             noise-synth patch (D§1). Per core: an exciter (Osc 1, a table
+ *             or the arena: its type, KAT_TYPE_*) -> the loop distortion
+ *             (two shaped channels) -> the band filter (S105 P1 A4: a one-pole
  *             high-pass then a one-pole low-pass, their corners from cutoff /
  *             width / offset, with a resonance feedback that rises as the
  *             band narrows; it replaced the F1 TPT SVF and the F2 low-cut) ->
  *             a 2,048-sample delay ring in one FxBuffer voice unit, whose
  *             output re-clocks the exciter (hard sync on a threshold
  *             crossing). Osc 2 (its own type and wave since S105 P1 A8) rings
- *             each core's TORCIDO channel 1; the VCA pair gives the patch's
+ *             each core's distortion channel 1; the VCA pair gives the patch's
  *             asymmetric pair (core A = ring + AMP2(loop), core B = ring +
  *             AMP1(ring)). Then F3 (one coefficient set for both sides, after
  *             the stereo matrix) and the stereo matrix: the rotation, the
@@ -51,15 +51,31 @@
  * is a mask. */
 #define KAT_RING            2048u
 #define KAT_RING_MASK       (KAT_RING - 1u)
-/* The dry tap: one block back (K-D5, the delay's second read). */
-#define KAT_TAP_DRY         32u
+/*
+ * The delay read is the timed tap alone (S109).
+ *
+ * What:       each core's delay output D is the interpolated tap at T; the
+ *             second, fixed tap one block back (the dry tap, D = (timed +
+ *             dry) / 2 since S103 P1) is gone.
+ * Why:        the fixed tap laid a 1,378 Hz comb (0.73 ms) under the tim comb
+ *             in every feedback path, so the loop resonated at tim's pitch at
+ *             half strength at most. Without it the loop is one comb at tim
+ *             (dtk tracks it to Osc 2), the "more comb" request. It also
+ *             removes 5 instructions a sample from core A's read and 4 per
+ *             half-rate sample from core B's, which pays for the slew, SRR
+ *             and polarity rows. Every Katran patch changes (an audible
+ *             change; no migration).
+ * Level:      content above ~700 Hz is up to 3 dB louder in D than the mean
+ *             of two taps gave; tools/dsp_test/baselines/s109/kat_level.txt
+ *             records the --level print before and after.
+ */
 /*
  * The half-rate core (S103 P2, S103_P2_KATRAN_DUAL_FULL-HALF_IMPLEMENTATION.md).
  *
  * What:       core A runs at the full rate (32 samples a block); core B at
  *             half rate (KAT_HALF_N = 16 samples a block at fs / 2). Core B's
- *             ring, delay time (tNow[1], tStep[1]), dry tap (KAT_TAP_DRY_H,
- *             one half-rate block back) and loop filter run in half-rate
+ *             ring, delay time (tNow[1], tStep[1]) and loop filter run in
+ *             half-rate
  *             samples; its output is interpolated to the full rate into
  *             right[] (the core B block, before the stereo matrix). Its delay
  *             time is pitch-matched: tNow[1] = tNow[0]'s
@@ -71,7 +87,6 @@
  *             (your decision, 2026-11-24). Core B's loop band stops at 11 kHz.
  */
 #define KAT_HALF_N          (OUTPUT_DMA_SIZE / 2u)
-#define KAT_TAP_DRY_H       16u
 #define KAT_TIME_MIN_H      16.0f
 /* The tim law's ends in samples (KatranTables.c katTimeSamples[]). The top
  * plus spread and drift stays inside the 2,048 ring (C3). */
@@ -162,26 +177,57 @@
 #define KAT_PLFO_PULL       0.01f
 #define KAT_PLFO_TPS_BPM    1.6f
 /*
- * Osc 2's action on each core (S105 P1 A6; kat_ring_mode).
+ * Osc 2's action on each core (S105 P1 A6; S109: sample-rate reduction).
  *
- * What:       KAT_RM_RING both cores ring (Osc 2 x Torcido ch 1 at the
+ * What:       KAT_RM_RING both cores ring (Osc 2 x Distortion ch 1 at the
  *             output, the crossfade of kat_outGains()); KAT_RM_FMA core A's
  *             loop is phase-modulated by Osc 2 (its delay read displaced by
  *             k x B[n]) and core B rings; KAT_RM_FMB the reverse; KAT_RM_FAB
  *             both cores FM. A core in FM has no ring (its b = 0) and
  *             ringDepth is its FM depth: k = (ringDepth / 127)^2 x
  *             KAT_PM_MAX samples (core B half, in its half-rate samples).
+ *             S109: KAT_RM_SRA / _SRB / _SAB put core A, core B or both in
+ *             sample-rate reduction: the core's delay read is held between
+ *             Osc 2's wraps (the LSB of every blkB sample), a sample-and-hold
+ *             clocked at Osc 2's pitch inside the loop, so the aliasing
+ *             builds with the feedback. An SRR core keeps ringing by
+ *             ringDepth (its b is kept; ringDepth 0 is pure SRR) and has no
+ *             PM (pmQ 0, so the delay keeps its full time range).
  * Why:        your point P6: the ring switches to FM per core. Phase-
  *             modulating the loop acts where the ring acts (on the core's
- *             own signal, Torcido ch 1 being the delay output) and builds up
- *             with feedback; it leaves the Osc 1 loops untouched.
+ *             own signal, Distortion ch 1 being the delay output) and builds
+ *             up with feedback; it leaves the Osc 1 loops untouched. S109:
+ *             "srr in katran added alongside ringmod/fm", per core like FM
+ *             (D3).
+ * Hold:       a hold longer than 2,048 - T samples (Osc 2 below about
+ *             fs / (2,048 - T)) reads what the ring has since written at the
+ *             held index: a jump, part of the sound; Osc 2 is not floored.
  */
 #define KAT_RM_RING         0u
 #define KAT_RM_FMA          1u
 #define KAT_RM_FMB          2u
 #define KAT_RM_FAB          3u
-#define KAT_RM_COUNT        4u
+#define KAT_RM_SRA          4u
+#define KAT_RM_SRB          5u
+#define KAT_RM_SAB          6u
+#define KAT_RM_COUNT        7u
 #define KAT_PM_MAX          8.0f      /* full-rate samples at depth 127 (by ear) */
+/*
+ * The loop polarity (S109, kat_polarity).
+ *
+ * What:       KAT_POL_POS 0 (today) or KAT_POL_NEG 1: every ring write of both
+ *             cores is negated, so each core is a negative loop: the comb's
+ *             peaks move to the odd multiples of 1 / (2 T), the hollow,
+ *             octave-down comb. KAT_POL_COUNT names the list (katPolarityNames).
+ * Why:        "more comb type stuff in katran's delay line feedback" (S109).
+ *             Negating the ring-write gain negates both returns (fb x D and the
+ *             band's sL) at once, which the negative comb needs; a sign on fb
+ *             alone left the band's return positive and the two partly
+ *             cancelled.
+ */
+#define KAT_POL_POS         0u
+#define KAT_POL_NEG         1u
+#define KAT_POL_COUNT       2u
 /* S105 P1 A7: Osc 2's self-feedback is scaled down above this pitch (Hz),
  * against aliasing of the harmonics it adds. */
 #define KAT_SDB_FMAX        2000.0f
@@ -326,10 +372,26 @@ typedef struct KatranVoiceStruct
 	float    tNow[2], tStep[2], drift[2], driftTgt[2];   /* delay times: [0] core A, full-rate samples; [1] core B, half-rate samples (S103 P2) */
 	KatBand  band[2];             /* S105 P1 A4: the loop band filters ([0] A, [1] B) */
 	KatSvf   f3;                  /* output filter: shared coefficients; ic1 L's state, ic2 R's (S105 P1: F3 after the matrix) */
-	float    tGain, tGain2, tTube, tWet;   /* TORCIDO, this block */
+	float    tGain, tGain2, tTube, tWet;   /* the loop distortion, this block */
 	float    tExc, tNse;          /* the kick's effective exciter level / noise mix */
 	float    kickSwell;           /* the kick's feedback swell, this block */
 	float    gr, grStep;          /* run gain, now / per-sample step */
+	/*
+	 * The signed ring-write gain (S109, the loop polarity).
+	 *
+	 * What:       grQ: 32,768 x gr x the previous block's sign (the loops'
+	 *             start value); grQStep: its per-sample step to 32,768 x the
+	 *             block's end gain x this block's sign; polNow: the sign the
+	 *             last block ended on (+1 / -1). Formed once a block by
+	 *             Katran_calcVoiceAsync() after kat_runControl(); the core
+	 *             loops read these in place of gr / grStep.
+	 * Why:        a polarity change ramps through 0 over one block (no click,
+	 *             so pol is automatable) at no per-sample cost. gr / grStep keep
+	 *             the magnitude, which the run law, the fade and the quiet test
+	 *             read. At pol + both are today's values exactly.
+	 * RAM:        12 B, inside the slot reserve (the 1,200 B assert).
+	 */
+	float    grQ, grQStep, polNow;
 	float    kE;                  /* kick level */
 	float    fb, fbStep, xfb;     /* feedback now / step; cross-feedback */
 	/*
@@ -370,6 +432,18 @@ typedef struct KatranVoiceStruct
 	/* S105 P1 A6: each core's loop-PM depth in Q8 of the Q16 read position
 	 * per B LSB (0 for a ringing core): the read moves by (pmQ x B) >> 8. */
 	int32_t  pmQ[2];
+	/*
+	 * The SRR holds (S109).
+	 *
+	 * What:       srrQ[c]: core c's held Q16 read position (the timed tap's
+	 *             position at Osc 2's last wrap), in the coordinates of
+	 *             kat_delayBody()'s posq; srrMask: bit c set while core c is in
+	 *             SRR (kat_ringControl()). A core entering SRR starts its hold at
+	 *             the block's own read position.
+	 * Why:        the hold must survive the block edge: Osc 2 may wrap once in
+	 *             many blocks. RAM: 9 B.
+	 */
+	uint32_t srrQ[2];
 	/* S105 P1 A7: Osc 2's self-feedback: the phase offset per output LSB
 	 * (0 .. 32768, a quarter turn at full scale) and the last output. */
 	int32_t  bFbK, bFbPrev;
@@ -382,6 +456,15 @@ typedef struct KatranVoiceStruct
 	 * static assert in InstrumentManager.c still gates the size).
 	 */
 	float    hPrev;
+	/*
+	 * The slewed note pitch (S109, kat_slew).
+	 *
+	 * What:       pitchCur: the pitch both oscillators play, log2 Hz, before
+	 *             osc.modNodeValue; it moves toward the note's pitch (base) by
+	 *             katSlewStep[slew] octaves a block, or lands at once (slew 0,
+	 *             or pitchJump set). RAM: 4 B.
+	 */
+	float    pitchCur;
 	/* --- row bytes (KatranParameters.c binds them; converted in the async).
 	 * S105 P1: bType / bWave (Osc 2's type and wave, A8); chaosCycle,
 	 * chaosSkew, chaosImod with chaos (A3); ringDepth (was bLevel),
@@ -392,10 +475,16 @@ typedef struct KatranVoiceStruct
 	         bFine, bPos, ringDepth, ringMode, ringSideband, outDrive, levelA,
 	         noise, sync, drive, wet, time, feedback, drift_, track, fltCut,
 	         fltWidth, fltOffset, outCut, spread, width, pan,
-	         rotate;              /* S103 P4: kat_rotate (index 37 since S105 P1) */
+	         rotate,              /* S103 P4: kat_rotate (index 37 since S105 P1) */
+	         slew,                /* S109: kat_slew (58), the pitch slew */
+	         polarity;            /* S109: kat_polarity (59), KAT_POL_* */
 	uint8_t  fxReserved[4];       /* the later insert effect's rows (P§9); not bound */
 	/* --- control --- */
 	uint8_t  slot, note, wasRunning, armed, fadeReq, stopDecay, rearm, driftTick;
+	/* S109: pitchJump (the Colloid's rule: 1 from init until the first trigger,
+	 * 2 for that trigger's block: the pitch lands, then it slews); srrMask
+	 * (bit c: core c in SRR) */
+	uint8_t  pitchJump, srrMask;
 	uint16_t silentBlocks;
 } KatranVoice;
 

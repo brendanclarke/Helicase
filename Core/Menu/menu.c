@@ -3615,7 +3615,8 @@ menu_formatDtype3(uint8_t dtype, uint8_t value, char *out)
                            value, out);
             return 1u;
         }
-        /* S106 P9: the type's aux field cell (the arp's Step Multiple). */
+        /* The type's aux field cell (the arp's velocity pattern since S109;
+         * its Step Multiple before). */
         if ((uint8_t)(dtype >> 4) == DTYPE_TAG_GEN_AUX) {
             gen_fieldText3(gen_auxDesc(menu_getViewedPattern(),
                                        menu_getActiveVoice()), value, out);
@@ -13615,7 +13616,9 @@ static uint8_t menu_cellIsFoldWave(const menu_cell_t *cell)
  * What:       menu_spaceRole() names the role a descriptor plays on a slot
  *             whose chain is Spc (VOICE_CHAIN_SPACE): transient_wave = spread,
  *             transient_vol = feedback, transient_freq = time,
- *             instrument_decimation = tone (`spt`), instrument_drive = level
+ *             spc_tone = tone (`spt`; S109: its own row, bipolar, on the mix
+ *             page's screen 2; the srt cell shows "---" under Spc),
+ *             instrument_drive = level
  *             (`spc`); MENU_SPC_NONE for every other row, chain or type
  *             (instrumentManager_slotVoiceChain() is T+D for non-drum types).
  *             menu_cellSpaceRole() is the same for a cell.
@@ -13629,8 +13632,8 @@ static uint8_t menu_cellIsFoldWave(const menu_cell_t *cell)
  * Why:        the stored rows and their bytes are unchanged in every chain
  *             (switching back restores the transient, the drive and the
  *             SRR); only the labels and two value texts follow the chain, as
- *             under WFd. The mix-page cells read spt and spc, never empty
- *             (your decision).
+ *             under WFd. S109: the mix page reads vol pan --- spc | spt under
+ *             Spc (the tone is its own row).
  * Accessors:  the page header, the cell and automation value painters, the
  *             single-parameter view, the value clamp and the automation max.
  */
@@ -13654,7 +13657,7 @@ static uint8_t menu_spaceRole(uint8_t slot, const ParamDescriptor *descriptor)
         return MENU_SPC_FEEDBACK;
     if (strcmp(descriptor->file_key, "transient_freq") == 0)
         return MENU_SPC_TIME;
-    if (strcmp(descriptor->file_key, "instrument_decimation") == 0)
+    if (strcmp(descriptor->file_key, "spc_tone") == 0)
         return MENU_SPC_TONE;
     if (strcmp(descriptor->file_key, "instrument_drive") == 0)
         return MENU_SPC_LEVEL;
@@ -13825,7 +13828,8 @@ static const char (*menu_onoffTagNames(uint8_t tag))[4]
     case ONOFF_TAG_TKT_LAYERS:     return tktLayerNames;      /* S096 P1 */
     case ONOFF_TAG_FX_TYPE:        return fxTypeNames;        /* S099 P1/P2 */
     case ONOFF_TAG_KAT_OSC_TYPE:   return katOscTypeNames;    /* S105 P1 A8 */
-    case ONOFF_TAG_KAT_RING_MODE: return katRingModeNames;   /* S105 P1 A6 */
+    case ONOFF_TAG_KAT_RING_MODE: return katRingModeNames;   /* S105 P1 A6; S109 SRR */
+    case ONOFF_TAG_KAT_POLARITY:  return katPolarityNames;   /* S109 */
     default:                    return oscRunNames;
     }
 }
@@ -14010,7 +14014,10 @@ _Static_assert((sizeof(tktLayerNames) / sizeof(tktLayerNames[0])) - 1u == TKT_LA
 _Static_assert((sizeof(katOscTypeNames) / sizeof(katOscTypeNames[0])) - 1u == KAT_TYPE_COUNT,
                "katOscTypeNames must list wav, wtb, pwm and buf");
 _Static_assert((sizeof(katRingModeNames) / sizeof(katRingModeNames[0])) - 1u == KAT_RM_COUNT,
-               "katRingModeNames must list rng, fmA, fmB and fAB");
+               "katRingModeNames must list rng, fmA, fmB, fAB, srA, srB and sAB");
+/* S109: the loop polarity names both values (KatranVoice.h KAT_POL_*). */
+_Static_assert((sizeof(katPolarityNames) / sizeof(katPolarityNames[0])) - 1u == KAT_POL_COUNT,
+               "katPolarityNames must list + and -");
 /* S099 P1: the chorus lists name every stored value (BbdChorus.h). */
 _Static_assert((sizeof(fxTypeNames) / sizeof(fxTypeNames[0])) - 1u == ADV_FX_COUNT,
                "fxTypeNames must list off and chr (ADV_FX_*)");

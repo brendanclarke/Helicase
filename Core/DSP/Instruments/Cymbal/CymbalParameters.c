@@ -225,11 +225,14 @@ typedef enum {
     CYMBAL_PARAM_OSC1_TYPE, /* S087 B: appended; preserve all prior IDs. */
     CYMBAL_PARAM_OSC1_RUN, /* S088: appended; preserve all prior IDs. */
     CYMBAL_PARAM_VOICE_CHAIN, /* S089 P2: appended; preserve all prior IDs. */
+    CYMBAL_PARAM_SPC_TONE,        /* S109: appended (43) */
     CYMBAL_PARAM_COUNT
 } cymbal_param_index_t;
 
 _Static_assert(CYMBAL_PARAM_VOICE_CHAIN == CYMBAL_IDX_VOICE_CHAIN,
                "CYMBAL_IDX_VOICE_CHAIN must name the voice_chain row (S101 P3)");
+_Static_assert(CYMBAL_PARAM_SPC_TONE == CYMBAL_IDX_SPC_TONE,
+               "CYMBAL_IDX_SPC_TONE must name the spc_tone row (S109)");
 _Static_assert(CYMBAL_PARAM_DESCRIPTOR_COUNT == CYMBAL_PARAM_COUNT,
                "CYMBAL_PARAM_DESCRIPTOR_COUNT must match cymbal_param_index_t");
 
@@ -380,6 +383,11 @@ const ParamDescriptor cymbal_param_descriptors[] = {
      */
     /* S101 P3: a fixed selector (no step automation; the unit claim is foreground). */
     ROW_SELECT_ONOFF_FIXED_SPECIAL("voice_chain", CAT_VOICE, LONG_CHAIN, SHORT_CHN, ONOFF_TAG_VOICE_CHAIN, chainType, TYPE_UINT8, IM_SPECIAL_VOICE_CHAIN),
+    /* spc_tone: the Spc chain's tone, bipolar (S109; the Drum's row has the
+     * full description): 63 the open tone, below a low-pass, above a
+     * high-pass (voiceSpace.c vs_block()). Plain row on space.tone; a file
+     * without the key loads 63 (the per-row seed). */
+    ROW("spc_tone", CAT_SPACE, LONG_TONE, SHORT_TON, DTYPE_PM63, MOD_PM63, space.tone, TYPE_UINT8),
 };
 
 /* Runtime registry count used by InstrumentManager bounds checks. */
@@ -410,7 +418,7 @@ const instrument_menu_page_t cymbal_menu_pages[] = {
      * below remains accessible.
      */
     {{ CYMBAL_PARAM_LFO_RATE, CYMBAL_PARAM_LFO_SYNC, CYMBAL_PARAM_LFO_WAVE, CYMBAL_PARAM_LFO_OFFSET, CYMBAL_PARAM_LFO_RETRIGGER_VOICE, CYMBAL_PARAM_LFO_POLARITY, CYMBAL_PARAM_LFO_AMOUNT, CYMBAL_PARAM_LFO_AMOUNT_2, CYMBAL_PARAM_LFO_TARGET_VOICE, CYMBAL_PARAM_LFO_TARGET_PARAM, CYMBAL_PARAM_LFO_TARGET_VOICE_2, CYMBAL_PARAM_LFO_TARGET_PARAM_2, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
-    {{ CYMBAL_PARAM_INSTRUMENT_VOL, CYMBAL_PARAM_INSTRUMENT_PAN, CYMBAL_PARAM_INSTRUMENT_DECIMATION, CYMBAL_PARAM_INSTRUMENT_DRIVE, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
+    {{ CYMBAL_PARAM_INSTRUMENT_VOL, CYMBAL_PARAM_INSTRUMENT_PAN, CYMBAL_PARAM_INSTRUMENT_DECIMATION, CYMBAL_PARAM_INSTRUMENT_DRIVE, CYMBAL_PARAM_SPC_TONE, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
 };
 
 /* Number of instrument-owned subpages exposed for the Cymbal voice page. */

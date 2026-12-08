@@ -11,7 +11,7 @@
  * diagnostics. Keep these macros aligned with the descriptor/page arrays in
  * CymbalParameters.c whenever rows/pages are added.
  */
-#define CYMBAL_PARAM_DESCRIPTOR_COUNT 43u /* S088: + osc1_run. S089 P2: + voice_chain. */
+#define CYMBAL_PARAM_DESCRIPTOR_COUNT 44u /* S088: + osc1_run. S089 P2: + voice_chain. S109: + spc_tone. */
 #define CYMBAL_MENU_PAGE_COUNT       8u
 /* S094 P2 (user): Basic. The Advanced class (two per Scene,
 ** instrumentManager_typeSelectableForSceneSlot()) is kept for future types. */
@@ -27,5 +27,8 @@ extern const uint8_t cymbal_instrument_type_flags;
  * claim at a slot reset (instrumentManager_unitsWanted()); asserted against
  * CYMBAL_PARAM_VOICE_CHAIN in CymbalParameters.c. */
 #define CYMBAL_IDX_VOICE_CHAIN 42u
+/* S109: the Spc tone row's index, for its reset seed
+ * (InstrumentManager.c instrumentManager_rowSeeds[]); asserted against the enum. */
+#define CYMBAL_IDX_SPC_TONE 43u
 
 #endif

@@ -192,14 +192,14 @@ def core(y0, name, rate, out_label, vca_text, vca_pill):
         "dry tap: 1 block back",
         "D = (timed + dry) / 2",
     ], fill="#fde7ef", stroke="#ad1457", tfill="#ad1457")
-    box(X0 + 200, y0 + 45, 175, 115, "TORCIDO ch 1 (loop)", [
+    box(X0 + 200, y0 + 45, 175, 115, "Distortion ch 1 (loop)", [
         "x = D × tGain (drv: ×1..×32)",
         "y = x' − 4/27 x'³ + tube·x'²",
         "  (x' = clamp ±1.5)",
         "t1 = LV1 (wet·y + (1−wet)·D)",
         "  LV1 = 60/127 fixed",
     ], fill="#fff8e6", stroke="#ef6c00", tfill="#ef6c00")
-    box(X0 + 200, y0 + 175, 175, 100, "TORCIDO ch 2 (exciter)", [
+    box(X0 + 200, y0 + 175, 175, 100, "Distortion ch 2 (exciter)", [
         "e = exc·((1−nse)·A + nse·noise)",
         "t2 = LV2 · cubic(tGain · e)",
         "  LV2 = 64/127 fixed",
@@ -376,7 +376,7 @@ pill(1330, MY + 208, "velo_mod_* · dst amt")
 
 # =================================================================== PATCH
 PX, PY = 1810, 100
-text(PX, 84, "The source patch (AIRA Modular, TORCIDO_Noise_Synth) — numbered controls ↔ Katran rows", 15, "bold")
+text(PX, 84, "The source patch (AIRA Modular noise synth patch) — numbered controls ↔ Katran rows", 15, "bold")
 with open(f"{ROOT}/knowledge_files/drafts/patch.png", "rb") as fh:
     b64 = base64.b64encode(fh.read()).decode()
 add(f'<image x="{PX}" y="{PY}" width="600" height="823" xlink:href="data:image/png;base64,{b64}"'
@@ -384,7 +384,7 @@ add(f'<image x="{PX}" y="{PY}" width="600" height="823" xlink:href="data:image/p
 
 marks = [
     (1, 75, 125, "Ring ON/OFF", "lvB 0 = ring off (carrier passes, 1-block xfade)  [GRF6]"),
-    (2, 50, 210, "Ring IN (carrier)", "t1 = TORCIDO ch 1 out of each core"),
+    (2, 50, 210, "Ring IN (carrier)", "t1 = Distortion ch 1 out of each core"),
     (3, 100, 210, "Ring MOD IN", "B = OSC B"),
     (4, 75, 340, "Ring OUT", "r → both outputs (+AMP1); ringPrev → LFO rate (lfm)"),
     (5, 255, 117, "SQR range", "OSC B coa (kat_b_coarse, range+coarse in one row)"),
@@ -407,13 +407,13 @@ marks = [
     (22, 45, 530, "SAW COLOR", "OSC A pos (osc1_position)  [GRF5]"),
     (23, 105, 530, "SAW FINE", "OSC A fin (osc1_pitch_fine)"),
     (24, 45, 645, "SAW LEVEL", "lvA (kat_level_a): exciter level into ch 2"),
-    (25, 257, 465, "TORCIDO DIST", "drv (kat_drive) ×1..×32, both channels"),
-    (26, 340, 467, "TORCIDO TONE", "the band: cut / wid / ofs (kat_flt_*)  [GRF3]"),
+    (25, 257, 465, "DISTORTION", "drv (kat_drive) ×1..×32, both channels"),
+    (26, 340, 467, "DISTORTION TONE", "the band: cut / wid / ofs (kat_flt_*)  [GRF3]"),
     (27, 195, 500, "LO BOOST", "not carried (F2 lct low-cut instead)"),
     (28, 407, 500, "BYPASS", "not carried"),
     (29, 300, 570, "LEVEL ×4", "fixed: LV1 60/127 (ch 1), LV2 64/127 (ch 2)"),
     (30, 260, 672, "TUBE WARM", "follows drv: 0.25·drv' (+ LFO cv·lfl·0.15)"),
-    (31, 340, 672, "TORCIDO DRY/WET", "bln (kat_wet)  [GRF4]"),
+    (31, 340, 672, "DISTORTION DRY/WET", "bln (kat_wet)  [GRF4]"),
     (32, 545, 465, "DELAY TIME", "tim (kat_time) 32..1792 smp (0.7..41 ms)"),
     (33, 545, 542, "DELAY FEEDBACK", "fbk (kat_feedback) 0..0.95 + LFO + kick swell"),
     (34, 545, 620, "DELAY DRY/WET", "fixed 50/50 (timed tap + 1-block dry tap)"),
@@ -462,7 +462,7 @@ box(1810, RY, 1170, 230, "Review flags (details and suggestions: KATRAN_BLOCK_DI
     ("6  dtn couples A's detune (to ±25 cents, squared law) and its pos spread (±16 steps): two effects on one knob.", WARN),
     ("7  CE2 moves F1 by ±48 semitones at full depth — four octaves; most of the range is extreme.", WARN),
     ("8  bal (vca) mixes two products with 0.42 offsets; its centre is the patch balance, but its ends are not obvious levers.", WARN),
-    ("9  Several fixed laws hide levers the patch had (AMP offsets, TORCIDO levels, delay dry/wet, tube vs drive).", WARN),
+    ("9  Several fixed laws hide levers the patch had (AMP offsets, distortion levels, delay dry/wet, tube vs drive).", WARN),
     ("10 Page order: OSC A's controls on osc, OSC B and the exciter on fm, the patch LFO on mod, the delay on click, the", WARN),
     ("    loop filter on filter, run/kick + both CEs on aeg — the signal chain is split across six pages.", WARN),
     "",

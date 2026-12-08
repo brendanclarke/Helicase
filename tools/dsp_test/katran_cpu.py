@@ -6,7 +6,8 @@ full-rate core and the half-rate core; S103 P4: named core A and core B).
 What:       from the linked ELF (the tetrakt_cpu.py / colloid_cpu.py method):
               per-sample loops, each at its longest path, per full-rate
               output sample:
-                kat_delayReadA + kat_delayReadB / 2
+                max(kat_delayReadA, kat_delayReadAS)
+                + max(kat_delayReadB, kat_delayReadBS) / 2
                 + max(kat_coreRenderA, kat_coreRenderAD)
                 + max(kat_coreRenderB, kat_coreRenderBD) / 2
                 + kat_outRender
@@ -30,7 +31,9 @@ Why:        the schedule's gate G-CPU1 and G-CPU2 (the arena form is never
             holds exactly one per-sample loop, so a count is one sample of one
             core (the P1 two-core kat_delayRead left that open, review M1);
             and the per-block sum no longer adds the entries of forms that do
-            not run (review §16.4).
+            not run (review §16.4). S109: each core's delay read is charged
+            for its dearer form (the plain or the SRR wrapper, chosen per
+            block).
 Inputs:     --elf PATH; --baseline FILE (optional: fail on a growth > 0.5).
 Outputs:    one line "katran: loops L + per block B/32 = T"; exit 1 on a
             missing symbol, a growth, a failed gate, or an arena form over
@@ -50,7 +53,8 @@ B_FORMS = ('kat_bPlain', 'kat_bPwmD', 'kat_bWarp', 'kat_bArena')
 # S103 P4: the cores are A (full rate) and B (half rate); formerly *L / *H
 AL_FORMS = ('kat_aPlainCoreA', 'kat_aPwmDCoreA', 'kat_aWarpCoreA', 'kat_aArenaCoreA')
 AH_FORMS = ('kat_aPlainCoreB', 'kat_aPwmDCoreB', 'kat_aWarpCoreB', 'kat_aArenaCoreB')
-CORE = ('kat_delayReadA', 'kat_delayReadB', 'kat_coreRenderA', 'kat_coreRenderAD',
+CORE = ('kat_delayReadA', 'kat_delayReadAS', 'kat_delayReadB', 'kat_delayReadBS',
+        'kat_coreRenderA', 'kat_coreRenderAD',
         'kat_coreRenderB', 'kat_coreRenderBD', 'kat_outRender')
 PER_SAMPLE = CORE + B_FORMS + AL_FORMS + AH_FORMS
 
@@ -112,8 +116,10 @@ def main():
                  longest(a.elf, 'kat_coreRenderAD'))
     core_b = max(longest(a.elf, 'kat_coreRenderB'),
                  longest(a.elf, 'kat_coreRenderBD'))
-    per_sample = (longest(a.elf, 'kat_delayReadA')
-                  + longest(a.elf, 'kat_delayReadB') / 2.0
+    per_sample = (max(longest(a.elf, 'kat_delayReadA'),
+                      longest(a.elf, 'kat_delayReadAS'))
+                  + max(longest(a.elf, 'kat_delayReadB'),
+                        longest(a.elf, 'kat_delayReadBS')) / 2.0
                   + core_a + core_b / 2.0
                   + longest(a.elf, 'kat_outRender')
                   + b_max + al_max + ah_max / 2.0)
@@ -138,8 +144,10 @@ def main():
             elif s == 'kat_oscControl':
                 if loops(a.elf, s):
                     blk += 3 * longest(a.elf, s)
-    blk += (B.block_path(a.elf, 'kat_delayReadA')[0]
-            + B.block_path(a.elf, 'kat_delayReadB')[0]
+    blk += (max(B.block_path(a.elf, 'kat_delayReadA')[0],
+                B.block_path(a.elf, 'kat_delayReadAS')[0])
+            + max(B.block_path(a.elf, 'kat_delayReadB')[0],
+                  B.block_path(a.elf, 'kat_delayReadBS')[0])
             + max(B.block_path(a.elf, 'kat_coreRenderA')[0],
                   B.block_path(a.elf, 'kat_coreRenderAD')[0])
             + max(B.block_path(a.elf, 'kat_coreRenderB')[0],
@@ -167,7 +175,8 @@ def main():
     print(f'  OSC B {b[0]}/{b[1]}/{b[2]}/{b[3]}  '
           f'OSC A core A {al[0]}/{al[1]}/{al[2]}/{al[3]}  '
           f'OSC A core B {ah[0]}/{ah[1]}/{ah[2]}/{ah[3]}  (plain/pwmD/warp/arena)')
-    print(f'  delay A/B {longest(a.elf, "kat_delayReadA")}/{longest(a.elf, "kat_delayReadB")}  '
+    print(f'  delay A/B {longest(a.elf, "kat_delayReadA")}/{longest(a.elf, "kat_delayReadAS")} '
+          f'{longest(a.elf, "kat_delayReadB")}/{longest(a.elf, "kat_delayReadBS")}  '
           f'core A/B {core_a}/{core_b}  '
           f'out {longest(a.elf, "kat_outRender")}  (per iteration)')
     sys.exit(1 if fail else 0)

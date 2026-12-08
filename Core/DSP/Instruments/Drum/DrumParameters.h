@@ -11,7 +11,7 @@
  * diagnostics. Keep these macros aligned with the descriptor/page arrays in
  * DrumParameters.c whenever rows/pages are added.
  */
-#define DRUM_PARAM_DESCRIPTOR_COUNT 43u /* S088: + osc1_run. S089 P2: + voice_chain. */
+#define DRUM_PARAM_DESCRIPTOR_COUNT 46u /* S088: + osc1_run. S089 P2: + voice_chain. S109: + osc2_mod_base, filter_env_amount, spc_tone. */
 #define DRUM_MENU_PAGE_COUNT       8u
 #define DRUM_INSTRUMENT_TYPE_FLAGS INSTRUMENT_FLAG_BASIC
 
@@ -25,5 +25,8 @@ extern const uint8_t drum_instrument_type_flags;
  * claim at a slot reset (instrumentManager_unitsWanted()); asserted against
  * DRUM_PARAM_VOICE_CHAIN in DrumParameters.c. */
 #define DRUM_IDX_VOICE_CHAIN 42u
+/* S109: the Spc tone row's index, for its reset seed (InstrumentManager.c
+ * instrumentManager_rowSeeds[]); asserted against DRUM_PARAM_SPC_TONE. */
+#define DRUM_IDX_SPC_TONE 45u
 
 #endif

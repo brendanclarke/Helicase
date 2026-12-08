@@ -42,19 +42,51 @@ _Static_assert(sizeof(VoiceSpace) == 80u, "VoiceSpace is 80 B (S101 P3 §6.8)");
  * The DSP primitives (S101 P3 §4.2).
  *
  * What:       VS_SMULWB(a, b) = (a x (int16)b) >> 16 and VS_SMULWT(a, b) =
- *             (a x (int16)(b >> 16)) >> 16 (the SMLAWB / SMLAWT products with
- *             a zero accumulator), VS_SSAT16 the 16-bit saturation, VS_SMMUL
- *             the high word of a 32 x 32 product.
+ *             (a x (int16)(b >> 16)) >> 16, VS_SMLAWT(a, b, c) = c +
+ *             VS_SMULWT(a, b), VS_SSAT16 the 16-bit saturation, VS_SMMUL the
+ *             high word of a 32 x 32 product.
  * Why:        packed Q15 coefficient pairs and the DSP multiplies keep the
  *             loop in integer registers with no float conversion (measured:
  *             the float forms cost 51-63 a sample). The portable forms give
  *             the same values on the host (tools/dsp_test), bit for bit.
+ * S109:       on the device SMULWB / SMULWT / SMMUL are one instruction each
+ *             (inline asm: this toolchain's arm_acle.h has no __smulwb /
+ *             __smulwt, and (int64) a x b >> 32 compiles to SMULL). They were
+ *             __smlawb / __smlawt with a zero accumulator and SMULL, which held
+ *             a register at 0 and needed two destination registers; the loop
+ *             ran out of registers and reloaded 7 values from the stack every
+ *             sample. Same bits by the architecture's definitions (SMLAWx with
+ *             a zero accumulator is SMULWx, both product bits [47:16]; SMMUL is
+ *             SMULL's high word): voiceSpace_process 47 -> 38,
+ *             voiceSpace_processMix 53 -> 45, which pays for the tone's high-
+ *             pass side (vs_block()).
  */
 #if defined(__ARM_FEATURE_DSP)
 #include <arm_acle.h>
-#define VS_SMULWB(a, b) __smlawb((a), (b), 0)
-#define VS_SMULWT(a, b) __smlawt((a), (b), 0)
+static inline __attribute__((always_inline)) int32_t VS_SMULWB(int32_t a, int32_t b)
+{
+	int32_t r;
+
+	__asm ("smulwb %0, %1, %2" : "=r" (r) : "r" (a), "r" (b));
+	return r;
+}
+static inline __attribute__((always_inline)) int32_t VS_SMULWT(int32_t a, int32_t b)
+{
+	int32_t r;
+
+	__asm ("smulwt %0, %1, %2" : "=r" (r) : "r" (a), "r" (b));
+	return r;
+}
+static inline __attribute__((always_inline)) int32_t vs_smmul(int32_t a, int32_t b)
+{
+	int32_t r;
+
+	__asm ("smmul %0, %1, %2" : "=r" (r) : "r" (a), "r" (b));
+	return r;
+}
+#define VS_SMLAWT(a, b, c) __smlawt((a), (b), (c))
 #define VS_SSAT16(x)    __ssat((x), 16)
+#define VS_SMMUL(a, b)  vs_smmul((a), (b))
 #else
 static inline int32_t VS_SMULWB(int32_t a, int32_t b)
 {
@@ -64,12 +96,16 @@ static inline int32_t VS_SMULWT(int32_t a, int32_t b)
 {
 	return (int32_t)(((int64_t)a * (int16_t)((uint32_t)b >> 16)) >> 16);
 }
+static inline int32_t VS_SMLAWT(int32_t a, int32_t b, int32_t c)
+{
+	return c + VS_SMULWT(a, b);
+}
 static inline int32_t VS_SSAT16(int32_t x)
 {
 	return (x > 32767) ? 32767 : ((x < -32768) ? -32768 : x);
 }
-#endif
 #define VS_SMMUL(a, b) ((int32_t)(((int64_t)(a) * (int64_t)(b)) >> 32))
+#endif
 
 /*
  * The time law (S101 P3 Q3, decided: exponential).
@@ -118,19 +154,68 @@ static const float vspaceTime[128] = {
 };
 
 /*
- * The block's coefficients (S101 P3 §6.3).
+ * The high-pass side of the tone (S109, spc_tone 64..127).
  *
- * What:       tL = vspaceTime[time]; tR = max(tL x (1 - 0.5 spread / 127), 32)
- *             (the Tetrakt's TKT_SDT_SPAN); the integer delays dL, dR and the
- *             Q15 fractions packed fL | fR << 16; fb = (feedback x 127 - 63) x
- *             0.97 / 64, clamped to +-0.97, packed with slv = level / 127 as
- *             fb | slv << 16 (Q15 each); fbK = tktFbLpK[tone] in Q15; the
- *             ramp g (Q30) and its step (g1 - g0) / 31 (Q30, a multiply).
+ * What:       vspaceHpK[i], i = 0..63 for spc_tone 64..127: the one-pole's
+ *             k = 1 - exp(-2 pi f / fs) for f = 30 Hz x 100^(i / 63) (30 Hz ..
+ *             3 kHz, log), REAL_FS 44,108 Hz; the feedback then takes the time
+ *             tap minus the one-pole's low-pass (a first-order high-pass).
+ * Why:        the low-pass side reuses tktFbLpK[] (600 Hz .. 16 kHz, the
+ *             Tetrakt's S1 law) at twice the distance from 63; a high-pass
+ *             needs its corner low next to the centre and no higher than
+ *             ~3 kHz at the far end, or the feedback empties (by ear).
+ * Source:     python3 -c "import math;print([1-math.exp(-2*math.pi*30*100**(i/63)
+ *             /44108.07291666667) for i in range(64)])" (values to 6 decimals).
+ */
+static const float vspaceHpK[64] = {
+    0.004264f, 0.004587f, 0.004934f, 0.005307f,
+    0.005709f, 0.006140f, 0.006604f, 0.007103f,
+    0.007640f, 0.008217f, 0.008837f, 0.009504f,
+    0.010221f, 0.010992f, 0.011821f, 0.012712f,
+    0.013669f, 0.014698f, 0.015804f, 0.016992f,
+    0.018269f, 0.019640f, 0.021114f, 0.022697f,
+    0.024397f, 0.026223f, 0.028183f, 0.030288f,
+    0.032547f, 0.034971f, 0.037573f, 0.040364f,
+    0.043358f, 0.046568f, 0.050010f, 0.053699f,
+    0.057651f, 0.061885f, 0.066419f, 0.071272f,
+    0.076465f, 0.082020f, 0.087958f, 0.094304f,
+    0.101082f, 0.108317f, 0.116036f, 0.124266f,
+    0.133034f, 0.142369f, 0.152300f, 0.162856f,
+    0.174065f, 0.185957f, 0.198559f, 0.211900f,
+    0.226004f, 0.240897f, 0.256599f, 0.273129f,
+    0.290502f, 0.308730f, 0.327817f, 0.347764f,
+};
+
+/*
+ * The block's coefficients (S101 P3 §6.3; S109: the bipolar tone and the
+ * single-tap feedback).
+ *
+ * What:       tL = vspaceTime[time]; tR = max(tL x (1 - 0.5 spread / 127), 32);
+ *             the integer delays dL, dR and the Q15 fractions packed fL | fR
+ *             << 16; fb = (feedback x 127 - 63) x 0.97 / 64, clamped to +-0.97.
+ *             S109, the tone t = spc_tone (bipolar, 63 the centre):
+ *               t < 63:  low-pass,  k = tktFbLpK[1 + 2t], alpha 0, beta 1;
+ *               t = 63:  open,      k = tktFbLpK[127],    alpha 0, beta 1
+ *                        (the pre-S109 open tone exactly);
+ *               t > 63:  high-pass, k = vspaceHpK[t - 64], alpha 1, beta -1;
+ *             the feedback is fb (alpha m + beta lp), m the time tap and lp its
+ *             one-pole (lp += k (m - lp)). Packed Q15 pairs:
+ *               ab   = alpha fb | beta fb << 16,
+ *               kslv = k | slv << 16 (slv = level / 127);
+ *             the ramp g (Q30) and its step (g1 - g0) / 31.
  *             The read starts rl, rr in [1, VSPACE_RING] (voiceSpace.h).
+ * Why:        S109 ("bipolar tone control for spatialize ... instead of
+ *             unipolar low pass"; "more comb"): the feedback takes the time
+ *             tap alone (the spread tap only widens the output), so the loop
+ *             is one comb at tim at every spread; the two taps' mean blurred
+ *             two combs whose peaks did not line up. The three tone forms are
+ *             one loop, the same instructions at every value (constant CPU):
+ *             41 / 48 against the 48 / 54 gate, paid for by the one-
+ *             instruction multiplies (the DSP primitives above).
  */
 typedef struct {
 	const int16_t *rl, *rr;
-	int32_t fLR, fbslv, fbK, g, dg;
+	int32_t fLR, ab, kslv, g, dg;
 } VsBlock;
 
 static inline void vs_block(const VoiceSpace *sp, uint8_t spread, float feedback,
@@ -153,10 +238,21 @@ static inline void vs_block(const VoiceSpace *sp, uint8_t spread, float feedback
 #endif
 	       ;
 	fb = (fb > 0.97f) ? 0.97f : ((fb < -0.97f) ? -0.97f : fb);
-	fbq = (int32_t)(fb * 32767.0f);
 	slv = (int32_t)((float)((sp->level > 127u) ? 127u : sp->level) * (32767.0f / 127.0f));
-	b->fbslv = (fbq & 0xFFFF) | (slv << 16);
-	b->fbK = (int32_t)(tktFbLpK[sp->tone & 127u] * 32767.0f);
+	{
+		/* S109: the tone's form (see What); 63 and below take the low-pass
+		 * term alone, so the centre is the pre-S109 open tone bit for bit */
+		const uint8_t t = (uint8_t)(sp->tone & 127u);
+		const float k = (t < 63u) ? tktFbLpK[1u + 2u * t]
+		              : ((t == 63u) ? tktFbLpK[127] : vspaceHpK[t - 64u]);
+		const float al = (t <= 63u) ? 0.0f : 1.0f;
+		const float be = (t <= 63u) ? 1.0f : -1.0f;
+
+		fbq = (int32_t)(al * fb * 32767.0f);
+		b->ab = (int32_t)(((uint32_t)fbq & 0xFFFFu) |
+		                  ((uint32_t)(int32_t)(be * fb * 32767.0f) << 16));
+		b->kslv = ((int32_t)(k * 32767.0f) & 0xFFFF) | (slv << 16);
+	}
 	g0 = (g0 < 0.0f) ? 0.0f : ((g0 > 1.999f) ? 1.999f : g0);
 	g1 = (g1 < 0.0f) ? 0.0f : ((g1 > 1.999f) ? 1.999f : g1);
 	b->g = (int32_t)(g0 * 1073741824.0f);
@@ -207,7 +303,7 @@ void voiceSpace_init(VoiceSpace *sp)
 		return;
 	memset(sp, 0, sizeof(*sp));
 	sp->time = 64u;
-	sp->tone = 127u;
+	sp->tone = 63u;   /* S109: the bipolar tone's centre (open) */
 	sp->level = 0u;
 }
 
@@ -231,10 +327,11 @@ void voiceSpace_process(VoiceSpace *sp, int16_t *buf, float g0, float g1,
 	 * The one-input frame (S101 P3 §4.2 form E; prototype loop 46).
 	 *
 	 * Per sample: x = buf x g (Q30); the taps a + f (b - a), b the older
-	 * sample; lp += fbK ((tL + tR)/2 - lp) in Q15 x 2 (the taps' sum << 14);
-	 * ring = sat16(x + fb lp); L = sat16(x + slv tL), R = sat16(x + slv
-	 * tR). Reads before the write in each frame, so a tap of the longest
-	 * delay reads the old sample of the slot this frame overwrites.
+	 * sample; S109: m = the time tap; lp += k (m - lp) in Q15 x 2 (m << 15);
+	 * ring = sat16(x + fb (alpha m + beta lp)) (one SMULWB and one SMLAWT on
+	 * the packed ab); L = sat16(x + slv tL), R = sat16(x + slv tR). Reads
+	 * before the write in each frame, so a tap of the longest delay reads the
+	 * old sample of the slot this frame overwrites.
 	 */
 	VsBlock b;
 
@@ -247,7 +344,7 @@ void voiceSpace_process(VoiceSpace *sp, int16_t *buf, float g0, float g1,
 	}
 	{
 		const int16_t *rl = b.rl, *rr = b.rr;
-		const int32_t fLR = b.fLR, fbslv = b.fbslv, fbK = b.fbK, dg = b.dg;
+		const int32_t fLR = b.fLR, ab = b.ab, kslv = b.kslv, dg = b.dg;
 		int32_t g = b.g, lp = sp->lp;
 		int16_t *ww = sp->line + sp->wi;
 		int16_t *p = buf;
@@ -263,14 +360,15 @@ void voiceSpace_process(VoiceSpace *sp, int16_t *buf, float g0, float g1,
 #else
 			const int32_t tr = ar;   /* form H: whole-sample spread tap */
 #endif
+			const int32_t m15 = tl << 15;   /* S109: the time tap alone */
 
 			rl++;
 			rr++;
 			g += dg;
-			lp += VS_SMULWB(((tl + tr) << 14) - lp, fbK) << 1;
-			*ww++ = (int16_t)VS_SSAT16(x + (VS_SMULWB(lp, fbslv) >> 14));
-			*p++ = (int16_t)VS_SSAT16(x + VS_SMULWT(tl << 1, fbslv));
-			*q++ = (int16_t)VS_SSAT16(x + VS_SMULWT(tr << 1, fbslv));
+			*p++ = (int16_t)VS_SSAT16(x + VS_SMULWT(tl << 1, kslv));
+			*q++ = (int16_t)VS_SSAT16(x + VS_SMULWT(tr << 1, kslv));
+			lp += VS_SMULWB(m15 - lp, kslv) << 1;
+			*ww++ = (int16_t)VS_SSAT16(x + (VS_SMLAWT(lp, ab, VS_SMULWB(m15, ab)) >> 14));
 		} while (p != end);
 		sp->lp = lp;
 	}
@@ -305,7 +403,7 @@ void voiceSpace_processMix(VoiceSpace *sp, int16_t *buf, const int16_t *add,
 	{
 		const int16_t *rl = b.rl, *rr = b.rr;
 		const int16_t *tp = add;
-		const int32_t fLR = b.fLR, fbslv = b.fbslv, fbK = b.fbK, dg = b.dg;
+		const int32_t fLR = b.fLR, ab = b.ab, kslv = b.kslv, dg = b.dg;
 		int32_t g = b.g, lp = sp->lp;
 		int16_t *ww = sp->line + sp->wi;
 		int16_t *p = buf;
@@ -321,14 +419,15 @@ void voiceSpace_processMix(VoiceSpace *sp, int16_t *buf, const int16_t *add,
 #else
 			const int32_t tr = ar;   /* form H: whole-sample spread tap */
 #endif
+			const int32_t m15 = tl << 15;   /* S109: the time tap alone */
 
 			rl++;
 			rr++;
 			g += dg;
-			lp += VS_SMULWB(((tl + tr) << 14) - lp, fbK) << 1;
-			*ww++ = (int16_t)VS_SSAT16(x + (VS_SMULWB(lp, fbslv) >> 14));
-			*p++ = (int16_t)VS_SSAT16(x + VS_SMULWT(tl << 1, fbslv));
-			*q++ = (int16_t)VS_SSAT16(x + VS_SMULWT(tr << 1, fbslv));
+			*p++ = (int16_t)VS_SSAT16(x + VS_SMULWT(tl << 1, kslv));
+			*q++ = (int16_t)VS_SSAT16(x + VS_SMULWT(tr << 1, kslv));
+			lp += VS_SMULWB(m15 - lp, kslv) << 1;
+			*ww++ = (int16_t)VS_SSAT16(x + (VS_SMLAWT(lp, ab, VS_SMULWB(m15, ab)) >> 14));
 		} while (p != end);
 		sp->lp = lp;
 	}

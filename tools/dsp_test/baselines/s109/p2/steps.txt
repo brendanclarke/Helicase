@@ -1,0 +1,43 @@
+# S109 P2: the schedule's intermediate states, built (make -B all) and gated, 2026-12-08.
+# s1 = the tree + step 1 (BbdChorus.h/.c, modules/chorus.c from advfx_proto.patch; the two
+#      bbdChorus_control() calls in InstrumentManager.c without the tone argument).
+# s2 = s1 + step 2 (every file of advfx_proto.patch except menu.h, menu.c's hooks (its
+#      assert message only), InstrumentManager slotAdvFxType, and the comment-only voice /
+#      parameter edits). s3 = the whole patch (gates.txt).
+######## s1
+elf_loops: 178 baseline loops, 178 exact, 0 renamed, 0 missing; 178 loops now
+ui_os paths identical to base
+elf_loops: 84 baseline loops, 84 exact, 0 renamed, 0 missing; 84 loops now
+elf_hotloops: 37 hot loops equal, 0 shrank, 0 grew (12 other fragments not compared)
+elf_loops: 16 baseline loops, 16 exact, 0 renamed, 0 missing; 16 loops now
+clx-pwm6-par: 400.8 + 46.8 = 447.6
+katran: loops 291.0 + per block 2726/32 = 376.2
+crumpbit cpu: worst 183.6 <= cap 184
+crumpbit cpu: feed worst 203.6 <= feed cap 204
+bbdChorus_control: per-block longest 137, loops 0; calls []
+Drum_calcVoiceAsync: per-block longest 79, loops 0; calls ['__osc_setFreq_veneer', 'slopeEg2_calc']
+Flash : 694,508 / 753,664 B used, headroom 59,156 B
+######## s2
+RENAMED mixer_calcNextSampleBlock x1 (16 instructions): cmp r0, r3 ; str.w r3, [fp, #80] @ 0x50 ; add r3, r7 ; bhi.w +EX
+elf_loops: 178 baseline loops, 177 exact, 1 renamed, 0 missing; 178 loops now
+ui_os paths identical to base
+elf_loops: 84 baseline loops, 84 exact, 0 renamed, 0 missing; 84 loops now
+elf_hotloops: 37 hot loops equal, 0 shrank, 0 grew (12 other fragments not compared)
+elf_loops: 16 baseline loops, 16 exact, 0 renamed, 0 missing; 16 loops now
+clx-pwm6-par: 400.8 + 46.8 = 447.6
+katran: loops 291.0 + per block 2726/32 = 376.2
+crumpbit cpu: worst 183.6 <= cap 184
+crumpbit cpu: feed worst 203.6 <= feed cap 204
+bbdChorus_control: per-block longest 137, loops 0; calls []
+Drum_calcVoiceAsync: per-block longest 79, loops 0; calls ['__osc_setFreq_veneer', 'slopeEg2_calc']
+Flash : 700,644 / 753,664 B used, headroom 53,020 B
+alx chr: loops 33+33+17 / 2 + (control 137 + render 58) / 32 = 47.59
+clx chr: loops max(52+29, 41+39) / 2 + (control 137 + render 63) / 32 = 46.75
+alx fld: loops 19 / 1 + (control 62 + render 11 + dispatch 33+11) / 32 + 1 VDIV x 14 / 32 = 23.09
+clx fld: loops 31 / 1 + (control 62 + render 12 + dispatch 33+15) / 32 + 1 VDIV x 14 / 32 = 35.25
+alx phs: loops 36 / 1 + (control 90 + render 21 + dispatch 33+11) / 32 + 0 VDIV x 14 / 32 = 40.84
+clx phs: loops 40 / 1 + (control 90 + render 22 + dispatch 33+15) / 32 + 0 VDIV x 14 / 32 = 45.00
+alx cmb: loops 33 / 1 + (control 185 + render 27 + dispatch 33+11) / 32 + 2 VDIV x 14 / 32 = 41.88
+clx cmb: loops 68 / 2 + (control 185 + render 34 + dispatch 33+15) / 32 + 2 VDIV x 14 / 32 = 43.22
+alx oct: loops 66 / 2 + (control 73 + render 22 + dispatch 33+11) / 32 + 0 VDIV x 14 / 32 = 37.34
+clx oct: loops 78 / 2 + (control 73 + render 23 + dispatch 33+15) / 32 + 0 VDIV x 14 / 32 = 43.50

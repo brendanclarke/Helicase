@@ -77,6 +77,7 @@ GEN_HOST_INC := -I. -I$(GEN) -I$(ROOT) -I$(ROOT)/Core \
         elf_s099_snapshot elf_s099_check ui_os_snapshot ui_os_check \
         space space_cpu_check colloid colloid_tables colloid_cpu_check \
         tetrakt tetrakt_tables tetrakt_cpu_check katran katran_tables katran_cpu_check \
+        drum \
         distortion dist_makeup_table scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space \
         seq_scenemask im_typeguard scene_targets scene_gen scene_replaced gen_engine menu_genfield \
         gen_arp host_metadata storage_family library_init
@@ -85,6 +86,7 @@ all: oscillator modulation voice_control vc_strip sequencer seq_steplen seq_cond
      crumpbit crumpbit_tables alkaline alkaline_tables alk_post_tables lfo lfo_rate_table \
      space colloid colloid_tables distortion dist_makeup_table tetrakt tetrakt_tables \
      katran katran_tables \
+     drum \
      buscomp scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space \
      seq_scenemask im_typeguard scene_targets scene_gen scene_replaced gen_engine menu_genfield \
      gen_arp host_metadata storage_family library_init
@@ -261,6 +263,18 @@ oscillator: $(GEN)/Oscillator.host.h $(GEN)/Oscillator.host.c \
 	@if ./build/oscillator_break_pwm3 >/dev/null 2>&1; then \
 	  echo "oscillator_break_pwm3: FAILED (Rec width table break not caught)"; exit 1; \
 	else echo "oscillator_break_pwm3: caught (laws PW2/PW10 fail as expected)"; fi
+	# S109: FR3's break: the in-loop phase not rebuilt from the relative
+	# phase (osc_slpFmRampBlock()'s register form) must fail FR3.
+	mkdir -p build/break_slp_rel
+	sed 's/^\t\tph = phr + loopStartPh;$$/\t\tph = phr;/' \
+	  $(GEN)/Oscillator.host.c > build/break_slp_rel/Oscillator.host.c
+	@grep -q '^		ph = phr;$$' build/break_slp_rel/Oscillator.host.c || \
+	  { echo "oscillator_break_slp_rel: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_slp_rel $(HOSTFLAGS) $(OSC_HOST_INC) modules/oscillator.c \
+	  $(CAT_HOST_SRC) -o build/oscillator_break_slp_rel -lm
+	@if ./build/oscillator_break_slp_rel 2>&1 | grep -q 'fmramp-slp failures: [1-9]'; then \
+	  echo "oscillator_break_slp_rel: caught (law FR3 fails as expected)"; \
+	else echo "oscillator_break_slp_rel: FAILED"; exit 1; fi
 
 # S101 P2 A1: also the staggered slot control (modNode_blockBegin(),
 # modNode_restoreAll(), modNode_controlBlock(), the MODNODE_CTL_* bits; laws
@@ -1314,7 +1328,9 @@ storage_family: | $(GEN)
 	  --func instrumentManager_descriptorIndexByKey \
 	  --func instrumentManager_typeFileFamily --func instrumentManager_storageRowCount \
 	  --func instrumentManager_storageDescriptorIndexByKey \
-	  --func instrumentManager_seedFamilyRows --func instrumentManager_resetSlot \
+	  --func instrumentManager_seedFamilyRows \
+	  --typedef instrument_row_seed_t --object instrumentManager_rowSeeds \
+	  --func instrumentManager_seedRows --func instrumentManager_resetSlot \
 	  --func instrumentManager_descriptorInEntry --out $(GEN)/sf_im.c
 	$(EX) --src $(ROOT)/Core/Hardware/SD/storageTypes.c \
 	  --macro STORAGE_SECTION_TOP --macro STORAGE_SECTION_PARAMS \
@@ -2173,7 +2189,7 @@ tetrakt_tables:
 #             katran_break_pwm stores the PWM D sum unhalved, the bug B2 form
 #             (law KA-RANGE must fail).
 #             S103 P4: two more: katran_break_fold drops the 1/32768 from the
-#             folded TORCIDO dry gain tw0 (a wrong folded scale: law KA-FOLD
+#             folded distortion dry gain tw0 (a wrong folded scale: law KA-FOLD
 #             must fail) and katran_break_rot (S103 P5) puts wid 0 on the
 #             collapsing law (k = +1: law KA-ROT must fail).
 #             S105 P1: four more: katran_break_pmclamp removes the FM read's
@@ -2183,6 +2199,8 @@ tetrakt_tables:
 #             (law KA-DLY's ramp case must fail; review R-2) and
 #             katran_break_warp puts the patch LFO's shape warp back on the
 #             rate table (law KT-RATE (f) must fail; review R-1).
+#             S109: katran_break_srr freezes the SRR hold at its entry value
+#             (law KA-SRR must fail).
 # Accessors:  make -C tools/dsp_test katran | katran_tables | katran_cpu_check.
 KAT := $(ROOT)/Core/DSP/Instruments/Katran
 katran: $(GEN)/Oscillator.host.h $(GEN)/Oscillator.host.c $(GEN)/oscPwmTables.host.h \
@@ -2290,12 +2308,77 @@ katran: $(GEN)/Oscillator.host.h $(GEN)/Oscillator.host.c $(GEN)/oscPwmTables.ho
 	@if ./build/katran_break_warp >/dev/null 2>&1; then \
 	  echo "katran_break_warp: FAILED (a warp off the inverted output not caught)"; exit 1; \
 	else echo "katran_break_warp: caught (law KT-RATE fails as expected)"; fi
+	# S109: the SRR hold frozen at its entry value; KA-SRR must catch it.
+	mkdir -p build/break_kat_srr
+	sed 's/hold = wrap ? posq : hold;/hold = hold;/' \
+	  $(GEN)/KatranVoice.host.c > build/break_kat_srr/KatranVoice.host.c
+	@grep -q 'hold = hold;' build/break_kat_srr/KatranVoice.host.c || \
+	  { echo "katran_break_srr: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_kat_srr $(HOSTFLAGS) $(OSC_HOST_INC) -DWAVETABLE_ROW_POINTS=1024u \
+	  modules/katran.c -o build/katran_break_srr -lm
+	@if ./build/katran_break_srr 2>&1 | grep -q 'KA-SRR'; then \
+	  echo "katran_break_srr: caught (law KA-SRR fails as expected)"; \
+	else echo "katran_break_srr: FAILED"; exit 1; fi
 
 katran_tables:
 	cd $(ROOT) && python3 tools/katran/gen_kat_tables.py --check
 
 katran_cpu_check:
 	python3 katran_cpu.py --elf $(FW_ELF) $(if $(KAT_BASE),--baseline $(KAT_BASE))
+
+# ---------------------------------------------------------------------------
+# S109: the Drum engine (modules/drum.c, laws DR-ZERO .. DR-MIXF). DR-ZERO
+# compares each configuration's CRC with baselines/s109/drum_zero.txt,
+# recorded at S109 step 3 before any Drum change; DRUM_RECORD=1 rewrites it
+# (only at that step). One break: osc2_mod_base read as 1/127 extra on the
+# fm path must fail DR-ZERO.
+drum: $(GEN)/Oscillator.host.h $(GEN)/Oscillator.host.c $(GEN)/oscPwmTables.host.h \
+	$(GEN)/oscPwmTables.host.c $(GEN)/oscPwmWarp.host.h | $(GEN)
+	$(EX) --src $(ROOT)/Core/DSPAudio/Decay.h --body --out $(GEN)/drum_decay_type.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/SlopeEg2.h --body --out $(GEN)/drum_slope_type.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/transientGenerator.h --body --out $(GEN)/vf_transient.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/snapEg.h --body --out $(GEN)/vf_snap.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/dither.h --body --out $(GEN)/drum_dither.h
+	$(EX) --src $(ROOT)/Core/DSPAudio/Decay.c --body --out $(GEN)/drum_decay.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/SlopeEg2.c --body --out $(GEN)/drum_slope.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/snapEg.c --body --out $(GEN)/drum_snap.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/transientGenerator.c --body --out $(GEN)/drum_transient.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/distortion.c --body --out $(GEN)/drum_distortion.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/distortion.h --func distortion_curveSampleF --out $(GEN)/drum_distcurve.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/distortion.h --func distortion_curveSample16 --out $(GEN)/drum_distcurve16.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/distortionMakeup.c --body --out $(GEN)/drum_distortion_makeup.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/dither.c --body --out $(GEN)/drum_dither.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/BufferTools.c --body --out $(GEN)/drum_buffertools.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/BufferTools.h --body --out $(GEN)/drum_buffertools.h
+	$(EX) --src $(ROOT)/Core/DSPAudio/1PoleLp.c --body --out $(GEN)/drum_onepole.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/1PoleLp.h --body --out $(GEN)/drum_onepole.h
+	$(EX) --src $(ROOT)/Core/DSPAudio/ResonantFilter.c --body --out $(GEN)/drum_resonantfilter.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/voicePostChain.h --body --out $(GEN)/drum_postchain.h
+	$(EX) --src $(ROOT)/Core/DSPAudio/voiceSpace.h --body --out $(GEN)/voiceSpace.host.h
+	$(EX) --src $(ROOT)/Core/DSPAudio/voiceSpace.c --body --out $(GEN)/voiceSpace.host.c
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/Tetrakt/TetraktTables.c --object tktFbLpK --out $(GEN)/vs_tables.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/voiceFold.h --body --out $(GEN)/voiceFold.host.h
+	$(EX) --src $(ROOT)/Core/DSPAudio/voiceFoldTables.c --body --out $(GEN)/voiceFoldTables.host.c
+	$(EX) --src $(ROOT)/Core/DSPAudio/voiceFold.c --body --out $(GEN)/voiceFold.host.c
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/Drum/DrumVoice.h --body --out $(GEN)/DrumVoice.host.h
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/Drum/DrumVoice.c --body --out $(GEN)/DrumVoice.host.c
+	for t in sine_table sawTable triTable recTable; do \
+	  src=$(STOCK_FULL); [ $$t = sine_table ] && src=$(ROOT)/Core/DSPAudio/wavetable.c; \
+	  $(EX) --src $$src --object $$t --out $(GEN)/drum_$$t.raw.c && \
+	  sed "s/const int16_t $$t/int16_t $$t/" $(GEN)/drum_$$t.raw.c > $(GEN)/drum_$$t.c || exit 1; \
+	done
+	$(HOSTCC) $(HOSTFLAGS) $(OSC_HOST_INC) -Wno-unknown-attributes modules/drum.c -o build/drum -lm
+	./build/drum $(if $(DRUM_RECORD),--record,--check) baselines/s109/drum_zero.txt
+	mkdir -p build/break_drum_base
+	sed 's/const float c = voice->fmModBase;/const float c = voice->fmModBase + (1.0f \/ 127.0f);/' \
+	  $(GEN)/DrumVoice.host.c > build/break_drum_base/DrumVoice.host.c
+	@grep -q 'voice->fmModBase + (1.0f / 127.0f)' build/break_drum_base/DrumVoice.host.c || \
+	  { echo "drum_break_base: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_drum_base $(HOSTFLAGS) $(OSC_HOST_INC) -Wno-unknown-attributes \
+	  modules/drum.c -o build/drum_break_base -lm
+	@if ./build/drum_break_base --check baselines/s109/drum_zero.txt >/dev/null 2>&1; then \
+	  echo "drum_break_base: FAILED (a base-depth misread not caught)"; exit 1; \
+	else echo "drum_break_base: caught (law DR-ZERO fails as expected)"; fi
 
 # S096 P2 F6: the bus compressor's sidechain duck (law BC-SC), and a break
 # build whose duck always lands in one block (it must fail BC-SC).
@@ -2364,7 +2447,11 @@ FW_ELF ?= $(ROOT)/build/lxr02.elf
 # B-1 of S106 P7 (c22a5607). The S096 P1 baseline no longer matched the tree
 # before P7 (89 loops, 68 exact at c22a5607), so the bare target failed and
 # every session passed P4BASE by hand. Pass P4BASE to compare another phase.
-P4BASE ?= baselines/s106p7/p4base
+# S109: the default moves to the S109 image (baselines/s109/p4base): S109
+# shortened osc_slpFmRampBlock's two loops (51 / 50 -> 49 / 48, the register
+# form, law FR3) and nothing else in the oscillator set; the mixer's hot loops
+# equal the S106 P7 / S108 ones (elf_hotloops: 38 equal, 0 grew).
+P4BASE ?= baselines/s109/p4base
 P4_OSC_SYMS := SVF_calcBlockZDF calcFmBlock calcNextOscSampleBlock \
   calcNextOscSampleRingBlock calcNextOscSampleSyncBlock calcNoiseRingBlock \
   calcSampleOscFmBlock calcSampleOscRingBlock calcSampleOscSyncBlock \

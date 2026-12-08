@@ -128,13 +128,14 @@ void fxbuf_arenaView(const int16_t **base, uint32_t *samples)
 enum { G_BOOT, G_RUN1, G_RUN2, G_STOP, G_KICK, G_SILENT, G_CE, G_CYC, G_SYNC,
        G_ARENA, G_GUARD, G_FADE, G_SPR, G_VCA, G_F3, G_QUIET, G_BND,
        G_DLY, G_RANGE, G_HALF, G_FOLD, G_ROT, G_BAND, G_TYPE, G_RING, G_OUT,
-       G_RATE, G_FM, G_SDB, G_N };
+       G_RATE, G_FM, G_SDB, G_SOFT, G_COMB, G_SLEW, G_SRR, G_POL, G_N };
 static const char *g_name[G_N] = {
 	"KA-BOOT", "KA-RUN1", "KA-RUN2", "KA-STOP", "KA-KICK", "KA-SILENT",
 	"KA-CE", "KA-CYC", "KA-SYNC", "KA-ARENA", "KA-GUARD", "KA-FADE",
 	"KA-SPR", "KA-VCA", "KA-F3", "KA-QUIET", "KA-BND",
 	"KA-DLY", "KA-RANGE", "KA-HALF", "KA-FOLD", "KA-ROT",
-	"KT-BAND", "KT-TYPE", "KT-RING", "KT-OUT", "KT-RATE", "KT-FM", "KT-SDB"
+	"KT-BAND", "KT-TYPE", "KT-RING", "KT-OUT", "KT-RATE", "KT-FM", "KT-SDB",
+	"KA-SOFT", "KA-COMB", "KA-SLEW", "KA-SRR", "KA-POL"
 };
 static unsigned g_fail[G_N];
 static void fail(int g, const char *what, double a, double b)
@@ -195,6 +196,47 @@ static void test_boot(void)
 	}
 	expect(G_BOOT, V.gr == 0.0f, "gr after init with no kick/start", V.gr, 0.0);
 	expect(G_BOOT, e == 0.0, "output before armed", e, 0.0);
+	host_running = 1u;
+}
+
+/*
+ * KA-SOFT (S109, the soft start after a runtime re-init).
+ *
+ * What:       1. The transport runs, the voice is initialised, run 127: the
+ *                first block arms (a start edge, exactly as a transport
+ *                start) and the run gain rises.
+ *             2. After 30 blocks gr > 0.9 (KAT_RUN_RISE is ~20 ms, 28 blocks).
+ *             3. With the transport stopped, an init leaves the voice silent
+ *                for 30 blocks: no edge, no sound until a start or a kick.
+ * Why:        a Katran re-initialised while the transport runs used to see
+ *             no start edge (wasRunning = seq_isRunning()) and stayed silent
+ *             until kicked (S109).
+ */
+static void test_soft(void)
+{
+	int n, i;
+	double e = 0.0;
+
+	host_running = 1u;
+	voice_init();
+	V.run = 127u;
+	block();
+	expect(G_SOFT, V.armed == 1u, "a running transport arms on the first block",
+	       V.armed, 1.0);
+	for (n = 0; n < 29; n++)
+		block();
+	expect(G_SOFT, V.gr > 0.9f, "run 127 rises without a kick", V.gr, 0.9);
+
+	host_running = 0u;
+	voice_init();
+	V.run = 127u;
+	for (n = 0; n < 30; n++) {
+		block();
+		for (i = 0; i < BLK; i++)
+			e += fabs((double)outL[i]);
+	}
+	expect(G_SOFT, V.armed == 0u, "a stopped transport stays unarmed", V.armed, 0.0);
+	expect(G_SOFT, e == 0.0, "a stopped transport stays silent", e, 0.0);
 	host_running = 1u;
 }
 
@@ -600,10 +642,10 @@ static void test_bounds(void)
  *             the write index behind the delay time (w = 10 < T: the case the
  *             P1 float read got wrong, its truncation toward zero), and a
  *             fixed T with a fraction. Every sample must equal the linear
- *             interpolation at the true position (w + n - T) plus the dry tap,
- *             halved, within 2 LSB (the 15-bit fraction and the >> 1). Both
- *             cores: core A full rate (32 samples, dry tap 32), core B half
- *             rate (16 samples, dry tap 16). S105 P1 review R-2: then the same
+ *             interpolation at the true position (w + n - T) within 2 LSB
+ *             (the 15-bit fraction; S109: the timed tap alone). Both cores:
+ *             core A full rate (32 samples), core B half rate (16 samples).
+ *             S105 P1 review R-2: then the same
  *             with T ramping per sample (tStep 0.75 / 0.5), the tape bend of
  *             D§5.3, which a block-held T fails.
  */
@@ -627,8 +669,7 @@ static void test_delay(void)
 		const double fr = p - floor(p);
 		const double a = ringA[i0 & KAT_RING_MASK];
 		const double b = ringA[(i0 + 1u) & KAT_RING_MASK];
-		const double dry = ringA[(10u + n - KAT_TAP_DRY) & KAT_RING_MASK];
-		const double want = 0.5 * (a + (b - a) * fr + dry);
+		const double want = a + (b - a) * fr;
 
 		if (fabs((double)V.blkD[0][n] - want) > 2.0)
 			bad++;
@@ -645,8 +686,7 @@ static void test_delay(void)
 		const double fr = p - floor(p);
 		const double a = ringB[i0 & KAT_RING_MASK];
 		const double b = ringB[(i0 + 1u) & KAT_RING_MASK];
-		const double dry = ringB[(5u + n - KAT_TAP_DRY_H) & KAT_RING_MASK];
-		const double want = 0.5 * (a + (b - a) * fr + dry);
+		const double want = a + (b - a) * fr;
 
 		if (fabs((double)V.blkD[1][n] - want) > 2.0)
 			bad++;
@@ -670,8 +710,7 @@ static void test_delay(void)
 		const double fr = p - floor(p);
 		const double a = ringA[i0 & KAT_RING_MASK];
 		const double b = ringA[(i0 + 1u) & KAT_RING_MASK];
-		const double dry = ringA[(10u + n - KAT_TAP_DRY) & KAT_RING_MASK];
-		const double want = 0.5 * (a + (b - a) * fr + dry);
+		const double want = a + (b - a) * fr;
 
 		if (fabs((double)V.blkD[0][n] - want) > 2.0)
 			bad++;
@@ -688,13 +727,328 @@ static void test_delay(void)
 		const double fr = p - floor(p);
 		const double a = ringB[i0 & KAT_RING_MASK];
 		const double b = ringB[(i0 + 1u) & KAT_RING_MASK];
-		const double dry = ringB[(5u + n - KAT_TAP_DRY_H) & KAT_RING_MASK];
-		const double want = 0.5 * (a + (b - a) * fr + dry);
+		const double want = a + (b - a) * fr;
 
 		if (fabs((double)V.blkD[1][n] - want) > 2.0)
 			bad++;
 	}
 	expect(G_DLY, bad == 0, "core B ramped read (T moves per sample)", bad, 0.0);
+}
+
+/*
+ * KA-COMB (S109): the loop's read is the timed tap alone.
+ *
+ * What:       an impulse in the ring at the timed tap's position, T = 200
+ *             samples (10 blocks), a zeroed ring otherwise: core A's block
+ *             holds the impulse on exactly the sample where the tap lands and
+ *             0 elsewhere. Under the S108 law every sample also carried half
+ *             of the fixed dry tap one block back (D = (timed + dry) / 2), so
+ *             the impulse alone is the proof that the dry tap has left.
+ * Why:        S109: one comb at tim in the feedback, not two
+ *             combs whose peaks do not line up.
+ */
+static void test_comb(void)
+{
+	uint32_t i, n;
+	int bad = 0, hits = 0;
+
+	voice_init();
+	for (i = 0u; i < KAT_RING; i++)
+		ringA[i] = 0;
+	V.w[0] = 100u;
+	V.tNow[0] = 200.0f;
+	V.tStep[0] = 0.0f;
+	ringA[(100u + 5u - 200u) & KAT_RING_MASK] = 30000;
+	kat_delayReadA(&V);
+	for (n = 0u; n < BLK; n++) {
+		if (V.blkD[0][n] == 30000)
+			hits++;
+		else if (V.blkD[0][n] != 0)
+			bad++;
+	}
+	expect(G_COMB, hits == 1, "the timed tap alone (one impulse)", hits, 1.0);
+	expect(G_COMB, bad == 0, "no dry tap anywhere else", bad, 0.0);
+}
+
+/*
+ * KA-SLEW (S109, kat_slew; the Colloid's law).
+ *
+ * What:       (a) slw 0: the pitch lands at once. After a trigger on note 63
+ *             (the default note) pitchCur is the note's base on every block
+ *             and incB is kat_inc(2^base), the law with no slew.
+ *             (b) slw 64, then a second trigger an octave up (note 75):
+ *             pitchCur moves by katSlewStep[64] a block until within one step
+ *             of the new base, then lands.
+ *             (c) The first trigger after an init lands (pitchJump 1 -> 2 ->
+ *             0): the first block's pitchCur is the base exactly.
+ * Why:        "katran pitch slew parameter like colloid" (S109); the first
+ *             note after a load must not glide from silence.
+ */
+static void test_slew(void)
+{
+	const double x = (double)midiPitch_detune(0u) - 1.0;
+	const double base = (double)KAT_LOG2_440 + (0.0 - 69.0) / 12.0
+	                  + x * ((double)ALK_LOG2E - 0.5 * (double)ALK_LOG2E * x);
+	const double base2 = base + 1.0;
+	const double step = (double)katSlewStep[64];
+	int n, bad = 0;
+
+	host_running = 1u;
+	voice_init();
+	V.osc.midiFreq = 0u;
+	V.bCoarse = 48u;
+	V.bFine = 63u;
+	V.spreadA = 0u;
+	V.plfoLevel = 0u;
+	V.cv = 0.0f;
+	V.slew = 0u;
+	V.run = 127u;
+	Katran_triggerVoice(&V, 0u, 100u, 63u);
+	for (n = 0; n < 20; n++) {
+		block();
+		if (fabs((double)V.pitchCur - base) > 1.0e-5)
+			bad++;
+	}
+	expect(G_SLEW, bad == 0, "slw 0 lands on every block", V.pitchCur, base);
+	expect(G_SLEW, V.incB == kat_inc((float)exp2(base)), "slw 0: incB from base",
+	       V.incB, kat_inc((float)exp2(base)));
+
+	/* (c) the first trigger after an init lands */
+	bad = 0;
+	voice_init();
+	V.osc.midiFreq = 0u;
+	V.bCoarse = 48u;
+	V.bFine = 63u;
+	V.spreadA = 0u;
+	V.plfoLevel = 0u;
+	V.cv = 0.0f;
+	V.slew = 64u;
+	V.run = 127u;
+	Katran_triggerVoice(&V, 0u, 100u, 63u);
+	block();
+	if (fabs((double)V.pitchCur - base) > 1.0e-5)
+		bad++;
+	expect(G_SLEW, bad == 0, "the first trigger lands", V.pitchCur, base);
+	expect(G_SLEW, V.pitchJump == 0u, "pitchJump clears after the landing block",
+	       V.pitchJump, 0.0);
+
+	/* (b) every later note glides by one table step a block */
+	bad = 0;
+	V.slew = 64u;
+	Katran_triggerVoice(&V, 0u, 100u, 75u);
+	for (n = 0; n < 400; n++) {
+		const double before = (double)V.pitchCur;
+
+		block();
+		if (V.pitchCur == (float)base2)
+			break;
+		if (fabs(((double)V.pitchCur - before) - step) > 1.0e-6)
+			bad++;
+	}
+	expect(G_SLEW, bad == 0, "a glide moves by katSlewStep[64] a block", bad, 0.0);
+	expect(G_SLEW, V.pitchCur == (float)base2, "the glide lands", V.pitchCur, base2);
+}
+
+/* The timed tap at an explicit Q16 position (the read's own arithmetic). */
+static double tap_at(const int16_t *ring, uint32_t pos)
+{
+	const uint32_t i0 = (pos >> 16) & KAT_RING_MASK;
+	const uint32_t i1 = (i0 + 1u) & KAT_RING_MASK;
+	const int32_t a = ring[i0];
+	const int32_t fr = (int32_t)((pos >> 1) & 0x7FFFu);
+
+	return (double)(a + (((ring[i1] - a) * fr) >> 15));
+}
+
+/*
+ * KA-SRR (S109, KAT_RM_SR*): a core's delay read is held between Osc 2's
+ * wraps.
+ *
+ * What:       (a) core A in srA: the read equals a sample-and-hold of the
+ *             plain timed tap, updated on the samples whose blkB LSB is set
+ *             (3 and 10), and holding its entry position before the first
+ *             flag, within 2 LSB.
+ *             (b) core B in srB: the 32-bit read catches a flag in either of
+ *             the two full-rate samples (even at half sample 4, odd at 6).
+ *             (c) entering SRR from rng starts the hold at the block's read
+ *             position.
+ *             (d) pmQ is 0 for an SRR core while b is kept (ringDepth); the
+ *             delay keeps its full range.
+ * Why:        "srr in katran added alongside ringmod/fm" (S109 D3); a frozen
+ *             hold (katran_break_srr) must fail this law.
+ */
+static void test_srr(void)
+{
+	uint32_t i, n, posq;
+	float bOut[2];
+	uint32_t hold;
+	int bad = 0;
+
+	voice_init();
+	for (i = 0u; i < KAT_RING; i++) {
+		ringA[i] = (int16_t)((int32_t)((i * 7919u) % 20001u) - 10000);
+		ringB[i] = ringA[i];
+	}
+	V.ringMode = KAT_RM_SRA;
+	V.ringDepth = 127u;
+	V.srrMask = 0u;
+	V.w[0] = 10u;
+	V.tNow[0] = 100.37f;
+	V.tStep[0] = 0.0f;
+	kat_ringControl(&V, bOut);
+	expect(G_SRR, V.srrMask == 1u && V.pmQ[0] == 0 && V.pmQ[1] == 0,
+	       "srA: core A only, no PM", V.srrMask, 1.0);
+	expect(G_SRR, bOut[0] == 1.0f && bOut[1] == 1.0f, "srA keeps both rings",
+	       bOut[0], 1.0);
+	for (n = 0u; n < BLK; n++)
+		V.blkB[n] = 0;
+	V.blkB[3] = 1;
+	V.blkB[10] = 1;
+	kat_delayReadAS(&V);
+	posq = ((10u + KAT_RING) << 16) - (uint32_t)(100.37f * 65536.0f);
+	hold = posq;
+	for (n = 0u; n < BLK; n++) {
+		if (V.blkB[n] & 1)
+			hold = posq;
+		if (fabs((double)V.blkD[0][n] - tap_at(ringA, hold)) > 2.0)
+			bad++;
+		posq += 65536u;
+	}
+	expect(G_SRR, bad == 0, "srA holds the timed tap between wraps", bad, 0.0);
+
+	bad = 0;
+	V.ringMode = KAT_RM_SRB;
+	V.w[1] = 5u;
+	V.tNow[1] = 60.5f;
+	V.tStep[1] = 0.0f;
+	kat_ringControl(&V, bOut);
+	expect(G_SRR, V.srrMask == 2u, "srB: core B only", V.srrMask, 2.0);
+	for (n = 0u; n < BLK; n++)
+		V.blkB[n] = 0;
+	V.blkB[8] = 1;      /* half sample 4, even full-rate sample */
+	V.blkB[13] = 1;     /* half sample 6, odd full-rate sample */
+	kat_delayReadBS(&V);
+	posq = ((5u + KAT_RING) << 16) - (uint32_t)(60.5f * 65536.0f);
+	hold = posq;
+	for (n = 0u; n < KAT_HALF_N; n++) {
+		const uint32_t pair = ((uint32_t)(uint16_t)V.blkB[n << 1])
+		                    | ((uint32_t)(uint16_t)V.blkB[(n << 1) + 1u] << 16);
+
+		if (pair & 0x00010001u)
+			hold = posq;
+		if (fabs((double)V.blkD[1][n] - tap_at(ringB, hold)) > 2.0)
+			bad++;
+		posq += 65536u;
+	}
+	expect(G_SRR, bad == 0, "srB reads both full-rate wrap flags", bad, 0.0);
+
+	/* (c) a core entering SRR starts at the block's own read position */
+	bad = 0;
+	V.ringMode = KAT_RM_SAB;
+	kat_ringControl(&V, bOut);
+	expect(G_SRR, V.srrMask == 3u && V.pmQ[0] == 0 && V.pmQ[1] == 0,
+	       "sAB: both cores, no PM", V.srrMask, 3.0);
+	for (n = 0u; n < BLK; n++)
+		V.blkB[n] = 0;
+	kat_delayReadAS(&V);
+	posq = ((10u + KAT_RING) << 16) - (uint32_t)(100.37f * 65536.0f);
+	/* no flag in the block: the read stays at the entry position */
+	for (n = 0u; n < BLK; n++) {
+		if (fabs((double)V.blkD[0][n] - tap_at(ringA, posq)) > 2.0)
+			bad++;
+	}
+	expect(G_SRR, bad == 0, "entry reads the plain tap until the first wrap", bad, 0.0);
+}
+
+/*
+ * KA-POL (S109, kat_polarity; the signed ring-write gain grQ).
+ *
+ * What:       (a) pol +: grQ and grQStep are 32,768 x gr and 32,768 x grStep
+ *             bit for bit (today's values).
+ *             (b) one impulse in each core's ring, the exciter off, xfb 0
+ *             (spr 63), gr held at 1, the sign settled: the block written
+ *             under pol - is the exact negation of the block under pol +.
+ *             (c) a + -> - switch ramps the write gain through 0 inside one
+ *             block: grQ + 16 x grQStep is 0.
+ * Why:        negating the ring-write gain negates both returns (fb x D and
+ *             the band's sL), the odd-harmonic comb.
+ */
+static void test_pol(void)
+{
+	static int16_t ringPosA[KAT_RING], ringPosB[KAT_RING];
+	uint32_t i, posq;
+	int pol, bad = 0;
+
+	/* (a) */
+	host_running = 1u;
+	voice_init();
+	V.run = 127u;
+	V.armed = 1u;
+	V.gr = 1.0f;
+	V.polarity = KAT_POL_POS;
+	Katran_calcVoiceAsync(&V);
+	expect(G_POL, V.grQ == 32768.0f * V.gr && V.grQStep == 32768.0f * V.grStep,
+	       "pol +: q = 32,768 g", V.grQ, 32768.0 * (double)V.gr);
+
+	/* (b) */
+	for (pol = 0; pol < 2; pol++) {
+		voice_init();
+		host_running = 1u;
+		for (i = 0u; i < KAT_RING; i++) {
+			ringA[i] = 0;
+			ringB[i] = 0;
+		}
+		V.run = 127u;
+		V.armed = 1u;
+		V.gr = 1.0f;
+		V.polarity = (uint8_t)pol;
+		V.drive = 0u;
+		V.wet = 0u;
+		V.levelA = 0u;
+		V.noise = 0u;
+		V.kick = 0u;
+		V.plfoLevel = 0u;
+		V.spread = 63u;
+		V.ringMode = KAT_RM_RING;
+		V.ringDepth = 0u;
+		V.w[0] = V.w[1] = 0u;
+		Katran_calcVoiceAsync(&V);   /* settle polNow */
+		V.gr = 1.0f;
+		Katran_calcVoiceAsync(&V);   /* grQ at the settled sign */
+		posq = ((V.w[0] + KAT_RING) << 16) - (uint32_t)(V.tNow[0] * 65536.0f);
+		ringA[(posq >> 16) & KAT_RING_MASK] = 30000;
+		posq = ((V.w[1] + KAT_RING) << 16) - (uint32_t)(V.tNow[1] * 65536.0f);
+		ringB[(posq >> 16) & KAT_RING_MASK] = 20000;
+		Katran_calcVoiceSyncBlock(&V, outL, BLK);
+		if (pol == 0) {
+			memcpy(ringPosA, ringA, sizeof(ringPosA));
+			memcpy(ringPosB, ringB, sizeof(ringPosB));
+		} else {
+			for (i = 0u; i < BLK; i++) {
+				if ((int32_t)ringA[i] != -(int32_t)ringPosA[i])
+					bad++;
+			}
+			for (i = 0u; i < KAT_HALF_N; i++) {
+				if ((int32_t)ringB[i] != -(int32_t)ringPosB[i])
+					bad++;
+			}
+		}
+	}
+	expect(G_POL, bad == 0, "pol - writes the exact negation", bad, 0.0);
+	/* (c) a switch + -> - passes through 0 at sample 16 */
+	voice_init();
+	host_running = 1u;
+	V.run = 127u;
+	V.armed = 1u;
+	V.gr = 1.0f;
+	V.polarity = KAT_POL_POS;
+	Katran_calcVoiceAsync(&V);
+	V.polarity = KAT_POL_NEG;
+	V.gr = 1.0f;
+	Katran_calcVoiceAsync(&V);
+	expect(G_POL, fabs((double)(V.grQ + 16.0f * V.grQStep)) <= 1.0,
+	       "the switch ramps through 0 at sample 16",
+	       V.grQ + 16.0f * V.grQStep, 0.0);
 }
 
 /*
@@ -1408,7 +1762,7 @@ static void test_types(void)
  *             output RMS in dBFS (L and R together), the peak, and the share
  *             of samples at full scale (+-32,767 / -32,768, the output's hard
  *             clip). Two cases: init.kat's values, and a hot dry patch (ring
- *             depth 0, fbk 127, Torcido drive 127, drv 0).
+ *             depth 0, fbk 127, distortion drive 127, drv 0).
  * Why:        C2.12 set KAT_OUT_NORM from the RMS alone; review R-3 found the
  *             hot dry patch at the full scale for about 5 % of its samples.
  *             Step 5 sets the level and the drive's make-up by ear with this
@@ -1781,8 +2135,7 @@ static void test_fm(void)
 		const double fr = p - floor(p);
 		const double a = ringA[i0 & KAT_RING_MASK];
 		const double b = ringA[(i0 + 1u) & KAT_RING_MASK];
-		const double dry = ringA[(10u + n - KAT_TAP_DRY) & KAT_RING_MASK];
-		const double want = 0.5 * (a + (b - a) * fr + dry);
+		const double want = a + (b - a) * fr;
 
 		if (fabs((double)V.blkD[0][n] - want) > 2.0)
 			bad++;
@@ -1903,6 +2256,10 @@ int main(int argc, char **argv)
 	test_f3();
 	test_bounds();
 	test_delay();
+	test_comb();        /* S109: the timed tap alone */
+	test_slew();        /* S109: the pitch slew */
+	test_srr();         /* S109: the SRR modes */
+	test_pol();         /* S109: the loop polarity */
 	test_range();
 	test_half_interp();
 	test_fold();        /* S103 P4 */
@@ -1915,6 +2272,7 @@ int main(int argc, char **argv)
 	test_rate();        /* S105 P1 A2 */
 	test_fm();          /* S105 P1 A6 */
 	test_sdb();         /* S105 P1 A7 */
+	test_soft();        /* S109: the soft start */
 	/* S103 P2: every group counts (the P1 form listed the groups by hand) */
 	for (g = 0; g < G_N; g++) {
 		if (g_fail[g]) {

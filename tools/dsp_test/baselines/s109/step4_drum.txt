@@ -1,0 +1,24 @@
+# S109 step 4: Drum D1, D2, D3 and the funding gate.
+
+make all: Flash 694,172 B (headroom 59,492).
+make -C tools/dsp_test drum: DR-ZERO OK (all 144 step-3 CRCs reproduce with
+  osc2_mod_base and filter_env_amount at 0), DR-CLAMP, DR-ENV, DR-BASE,
+  DR-MIXF pass; drum_break_base caught (a base-depth misread fails DR-ZERO).
+special_tags: rows classify as plain; make_init_kat 60 rows.
+crumpbit_cpu_check: 183.6 <= 184; feed 203.6 <= 204.
+
+FUNDING GATE (plan D6 (a)): FAILS. Measured on the linked image:
+  - Drum_calcVoiceAsync per-block path 65 -> 79 (+14 instructions, +0.44 a
+    sample).
+  - The fm branch's two per-block `(size - 1u)` divisions were already
+    constant-propagated in the S108 image (LTO clones Drum_calcVoiceSyncBlock
+    with size = OUTPUT_DMA_SIZE), so the binary had no VDIV for them: the
+    VDIV count in Drum_calcVoiceSyncBlock is 3 before and 3 after, and the
+    loop set (29 / 25 vdiv1 / 13 / 10) is unchanged. There is no saving.
+  - Drum_recalcFilter adds its own per-block work beside the fastTan call.
+  Net: > 0 per block with Delta VDIV = 0. The plan's stop condition applies.
+
+ui_os_check: 7 expected Katran loops plus 11 mixer loops and the busComp loop
+moved; the bus compressor loop (71) is now inlined into
+mixer_calcNextSampleBlock, an LTO partition shift caused by the Drum unit's
+change (S108 P0's measured hazard). crumpbit remains 183.6.

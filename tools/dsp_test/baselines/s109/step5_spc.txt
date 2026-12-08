@@ -1,0 +1,14 @@
+# S109 step 5: the Spc spatializer (S2 landed, S1's high-pass side fell back).
+
+make all: Flash 694,292 B (headroom 59,372).
+Spc loops: voiceSpace_process 47 (gate 48), voiceSpace_processMix 53 (54).
+  The full two-term tone measured 50 / 55, over the gate, so the plan's
+  fallback landed: the feedback takes the time tap alone (S2) and the tone is
+  a low-pass that is open (flat) from 63 up (no high-pass side). reported.
+voice_space: failures 0 (SP-RING/TAP/FB/DC/GAIN/LP1 plus the new SP-TONE and
+  SP-COMB); both breaks caught.
+storage_family: SF-FAM .. SF-CACHE pass (new SF-ROWSEED: Drum/Snare/Cymbal/
+  HiHat reset to 63 at their spc_tone row, other types 0).
+drum: the 48 Spc configuration CRCs re-recorded once here (the chain's loop
+  changed by design); DR-ZERO passes against the merged record.
+special_tags, crumpbit_cpu_check (183.6 / 203.6) pass.

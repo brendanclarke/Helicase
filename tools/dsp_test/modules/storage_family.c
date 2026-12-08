@@ -101,6 +101,11 @@ SF_STUB(tetrakt) SF_STUB(katran)
 #define KATRAN_INSTRUMENT_TYPE_FLAGS   1u
 #define KATRAN_PARAM_DESCRIPTOR_COUNT  SF_OTHER_ROWS
 #define KATRAN_MENU_PAGE_COUNT         1u
+/* S109: the Spc tone rows' real firmware indices (the reset seed table). */
+#define DRUM_IDX_SPC_TONE    45u
+#define SNARE_IDX_SPC_TONE   42u
+#define CYMBAL_IDX_SPC_TONE  43u
+#define HIHAT_IDX_SPC_TONE   43u
 
 /* The two families' shared tables: the real row counts (extracted), keys
  * filled in main(): own rows "c00".. / "a00".., then the four fx_* rows. */
@@ -348,7 +353,27 @@ int main(void)
         }
         instrumentManager_resetSlot(&slot, INSTRUMENT_TYPE_DRM);
         for (i = 0u; i < INSTRUMENT_PARAM_COUNT; i++)
-            CHECK("SF-SEED", slot.parameter_images.instrument_parameters[i] == 0u);
+            CHECK("SF-SEED", slot.parameter_images.instrument_parameters[i] ==
+                              ((i == DRUM_IDX_SPC_TONE) ? 63u : 0u));
+    }
+
+    /* SF-ROWSEED (S109): a reset of a drum-family type writes 63 at its
+     * spc_tone row in all three images; other types keep 0 there. */
+    {
+        const instrument_type_t fams[4] = { INSTRUMENT_TYPE_DRM, INSTRUMENT_TYPE_SNR,
+                                            INSTRUMENT_TYPE_CYM, INSTRUMENT_TYPE_HAT };
+        const uint8_t rows[4] = { DRUM_IDX_SPC_TONE, SNARE_IDX_SPC_TONE,
+                                  CYMBAL_IDX_SPC_TONE, HIHAT_IDX_SPC_TONE };
+
+        for (i = 0u; i < 4u; i++) {
+            instrumentManager_resetSlot(&slot, fams[i]);
+            CHECK("SF-ROWSEED", slot.parameter_images.instrument_parameters[rows[i]] == 63u);
+            CHECK("SF-ROWSEED",
+                  slot.parameter_images.morph_instrument_parameters[rows[i]] == 63u);
+            CHECK("SF-ROWSEED", slot.parameter_images.morph_interpolation[rows[i]] == 63u);
+        }
+        instrumentManager_resetSlot(&slot, INSTRUMENT_TYPE_DRM);
+        CHECK("SF-ROWSEED", slot.parameter_images.instrument_parameters[SNARE_IDX_SPC_TONE] == 0u);
     }
 
     /* SF-HOLD-LOAD: an Advanced file (effect 1/77/2/99, Morph rate 50) into

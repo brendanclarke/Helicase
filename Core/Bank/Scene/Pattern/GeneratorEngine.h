@@ -175,6 +175,18 @@ typedef struct {
      * default; lane GEN_LANE_AUX), or NULL. The Generator page shows it on
      * sub-page 1 beside ato (PAR_GEN_AUX). */
     const gen_field_desc_t *aux;
+    /*
+     * The lane bits the build seed ignores (S109).
+     *
+     * What:  one mask per lane; gen_buildSeed() hashes lane[i] &
+     *        ~seed_ignore[i]. 0 everywhere (every type row that does not set
+     *        it, gen_typeOff included) is the S106 seed, bit for bit.
+     * Why:   a field whose change should not reshuffle the seeded draws (the
+     *        arp's Step Multiple, now a lane field: automating it must not
+     *        reorder rnd / shf) is masked by data, not by an engine branch
+     *        per type (the S106 rule).
+     */
+    uint8_t seed_ignore[GEN_LANES];
 } gen_type_desc_t;
 
 /* One input step as a build reads it (S106 P7, the shared scan). */
@@ -239,6 +251,18 @@ uint8_t gen_auxGet(uint8_t scene, uint8_t track);
 void gen_auxSet(uint8_t scene, uint8_t track, uint8_t value);
 uint8_t gen_laneInUse(uint8_t track, uint8_t lane);
 /*
+ * The build seed (S106 P6 AQ5 (a); S109: one function, with the type's mask).
+ * What:  (track << 24) ^ (scene << 16) ^ (l0 << 8) ^ l1 ^ (l2 << 4) ^
+ *        (l3 << 12) ^ (l4 << 20), each li = lane[i] & ~d->seed_ignore[i]
+ *        (d NULL: no mask). The S106 form when the mask is 0.
+ * Why:   the Pattern build (gen_rebuildTrack()) and the live arp
+ *        (gen_arpLiveNote()) must form the same seed from the same lanes,
+ *        so a recorded hold plays back the same (S106 P9 W6).
+ * Context: any (no state).
+ */
+uint32_t gen_buildSeed(const gen_type_desc_t *d, uint8_t track, uint8_t scene,
+                       const uint8_t lane[GEN_LANES]);
+/*
  * A lane target's stored Normal lane byte (S106 P8, W2). *value receives
  * scene's lane[track][lane] (7-bit) and 1 is returned for a GEN_LANE ID;
  * any other target returns 0 and leaves *value alone. Reads the Normal
@@ -283,8 +307,8 @@ uint8_t gen_takeUiChanged(void);
  * position p for the held keys (internal notes, press order): one key =
  * root + the lane intervals (0 returned when they are all off: pass, G22);
  * two or more = the first four keys as the notes (root = the lowest); oct,
- * dir, vel (per retrigger, S106 P9 F1) and nln from the effective lanes;
- * mul6 (S106 P9 Step Multiple) from the aux field. 1 and *out on success.
+ * dir, mul (S109) and nln from the effective lanes; vel (per retrigger) from
+ * the aux field (S109). 1 and *out on success.
  */
 typedef struct {
     uint8_t note;       /* internal note 0..127 */

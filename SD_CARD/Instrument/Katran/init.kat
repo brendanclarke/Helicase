@@ -61,6 +61,8 @@ lfo_target_param=255
 lfo_target_voice_2=self
 lfo_target_param_2=255
 kat_b_wave=2
+kat_slew=0
+kat_polarity=0
 
 [morph]
 osc1_pitch_coarse=36
@@ -113,4 +115,5 @@ lfo_sync=0
 lfo_offset=0
 velo_mod_amount=0
 kat_b_wave=2
+kat_slew=0
 

@@ -1,0 +1,37 @@
+# S109 P2: the four types in a drum chain's form, against the drum chains' stages.
+# Measured 2026-12-08. Images: the base (the tree with the S109 P1 fix pass, make -B all) and
+# three ablation builds of it: X1 the post distortion out (distortion.h), X2 the transient out
+# (Drum/Cymbal/HiHat/Snare renders), X3 the SRR out (mixer.c); loop dumps by elf_loopdump.py.
+
+## The chain stages (per output sample)
+transient click   transient_calcUserBlock: loop 20, per block 56 (/32 = 1.75)      elf_looppath / elf_blockpath, base
+transient add     Drum, Snare: the unrolled QADD16 in the render: 2.0
+                  Cymbal, HiHat: the post loop with the add (addGainDist) 25 against without (gainDist) 21: 4.0
+post distortion   distortion_curveSampleF, inlined: Drum post loop 25 -> 18 with it out (X1): 7 + 1 VDIV
+SRR               mixer_decimateBlock, inlined: the hold loop, 10 (vadd vcmpe vmrs blt ldrsh vsub strh strh cmp bne)
+
+B_T   (the transient alone)                    Drum, Snare 23.75     Cymbal, HiHat 25.75
+B_TDS (transient + post distortion + SRR)      Drum, Snare 40.75 + 1 VDIV     Cymbal, HiHat 42.75 + 1 VDIV
+(a VDIV is about 14 cycles; it is counted beside the instructions, not in them)
+
+## The types in a chain's form (scratch file chain.c: mono, in place on the engine's block,
+## no right copy, no table dispatch; AdvFx.c's kernels as built in advfx_proto.patch;
+## the firmware's DSP flags, -Ofast -fno-lto; measured on the object)
+## cost = loop / samples per pass + (control + render entry) / 32 + VDIVs (beside)
+fld   loop 17 / 1 + (62 + 10) / 32            = 19.25 + 1 VDIV
+phs   loop 30 / 1 + (90 + 19) / 32            = 33.41
+cmb   loop 30 / 1 + (185 + 26) / 32           = 36.59 + 2 VDIV
+oct   loop 59 / 2 + (73 + 26) / 32            = 32.59
+(check of the method: the object's adv_cmbRenderMono / adv_octRenderMono / adv_phsRenderMono /
+ adv_fldRenderMono measure 33 / 66 / 36 / 19, per block 27 / 22 / 21 / 11: the linked image's)
+
+## Against the stages they would replace
+                 B_T D/S 23.75   B_T C/H 25.75   B_TDS D/S 40.75+VDIV   B_TDS C/H 42.75+VDIV
+fld   19.25+V    fits            fits            fits                   fits
+phs   33.41      over (+9.66)    over (+7.66)    fits                   fits
+cmb   36.59+2V   over (+12.84)   over (+10.84)   fits (1 VDIV more)     fits (1 VDIV more)
+oct   32.59      over (+8.84)    over (+6.84)    fits                   fits
+
+## The existing chain fold (WFd, voiceFold.c, ITCM) for comparison
+voiceFold_triLoop 12, voiceFold_sinLoop 22, voiceFold_fd2Loop 20; voiceFold_process per block 124
+WFd Tri 12 + (124 + 6) / 32 = 16.06; WFd Sin (its dearest) 22 + (124 + 7) / 32 = 26.09

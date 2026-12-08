@@ -22,6 +22,16 @@
 
 
 
+/*
+ * Core B's SRR clock read (S109): one 32-bit load reads blkB[2n] and
+ * blkB[2n + 1], the two full-rate Osc 2 samples of half-rate sample n, and a
+ * test against 0x00010001 is their wrap flags' OR. blkB must be 4-byte
+ * aligned in the voice for that load (452 at S109; the voice itself is
+ * word aligned in its runtime slot).
+ */
+_Static_assert((offsetof(KatranVoice, blkB) % 4u) == 0u,
+               "KatranVoice.blkB must be 4-byte aligned (the SRR clock read)");
+
 /* Control constants (S103 P1). Values marked "by ear" are set in the host
  * model (P§15 step 1) and recorded in tools/dsp_test/baselines/s103/.
  *
@@ -140,7 +150,7 @@ static inline float kat_tanf(const float x)
 	return x * (15.0f - x2) / (15.0f - 6.0f * x2);
 }
 
-/* The bare cubic: c = clamp(x, +-1.5), y = c - (4/27) c^3 (TORCIDO ch2). */
+/* The bare cubic: c = clamp(x, +-1.5), y = c - (4/27) c^3 (Distortion ch 2). */
 static inline float kat_cubic(const float x)
 {
 	const float c = fminf(fmaxf(x, -KAT_CLIP), KAT_CLIP);
@@ -148,7 +158,7 @@ static inline float kat_cubic(const float x)
 	return c - KAT_CUBIC * c * c * c;
 }
 
-/* TORCIDO ch1: the cubic with the tube's even-order term folded in (C2):
+/* Distortion ch 1: the cubic with the tube's even-order term folded in (C2):
  * x' = clamp(x, +-1.5); y = x' - (4/27) x'^3 + tube x'^2. x'^2 is already
  * there for the cube, so the tube is one multiply-add. */
 static inline float kat_tube(const float x, const float tube)
@@ -742,6 +752,15 @@ static inline uint32_t kat_arenaStart(const KatranVoice *v, const float pos)
  *             4. PWM widths: the S094 P4 position law (oscPwmDRec/DSaw,
  *                oscPwmLevel*, oscPwmTriLift) from each oscillator's pos,
  *                slewed by OSC_PWM_SLEW_STEPS, glide start/end (pwD0/pwD).
+ *             5. S109, the pitch slew (kat_slew, the Colloid's law): pitchCur
+ *                moves toward the note's pitch base by katSlewStep[slw]
+ *                octaves a block, or lands when within one step, when slw is
+ *                0 (step 1e9) or while pitchJump is set (from init to the
+ *                first trigger's block). Both oscillators read pitchCur, so
+ *                Osc 2 glides with Osc 1 and keeps its offset; the delay
+ *                time does not glide (kat_delayControl() tracks Osc 2's
+ *                offset only). slw 0 is today's pitch bit for bit. Cost:
+ *                a load, a subtract, an abs, a compare and a select a block.
  * Why:        the loops only read rows, phases and increments; every choice
  *             is made here once per block. The row is swapped at the cycle
  *             start so a moving pos never cuts a cycle (K-D10), for frames
@@ -795,10 +814,23 @@ static __attribute__((noinline)) void kat_oscControl(KatranVoice *v)
 	x = midiPitch_detune((uint8_t)(osc->midiFreq & 0xffu)) - 1.0f;
 	base = KAT_LOG2_440 + ((float)n - 69.0f) * (1.0f / 12.0f)
 	     + x * (ALK_LOG2E - 0.5f * ALK_LOG2E * x);
-	log2B = base + ((float)(v->bCoarse & 127u) - 48.0f
+	/* S109: the pitch slew (see What); slew 0 and a landing note are exact */
+	{
+		const float d = base - v->pitchCur;
+		const float step = katSlewStep[v->slew & 127u];
+
+		if (v->pitchJump || fabsf(d) <= step)
+			v->pitchCur = base;
+		else
+			v->pitchCur += (d > 0.0f) ? step : -step;
+	}
+	/* S109: the trigger's landing block is done; from here the pitch slews */
+	if (v->pitchJump == 2u)
+		v->pitchJump = 0u;
+	log2B = v->pitchCur + ((float)(v->bCoarse & 127u) - 48.0f
 	              + ((float)(v->bFine & 127u) - 63.0f) * (0.5f / 63.0f)
 	              + v->cv * lfl * 0.3f) * (1.0f / 12.0f);
-	fA = alk_exp2f(base) * osc->modNodeValue;
+	fA = alk_exp2f(v->pitchCur) * osc->modNodeValue;
 	fB = alk_exp2f(log2B) * osc->modNodeValue;
 	if (!aArena)
 		fA = fminf(fA, KAT_F_MAX);
@@ -932,52 +964,47 @@ static __attribute__((noinline)) void kat_oscControl(KatranVoice *v)
 }
 
 /*
- * Osc 2's action on the cores for this block (S105 P1 A6).
+ * Osc 2's action on the cores for this block (S105 P1 A6; S109 SRR).
  *
  * What:       from kat_ring_mode and ringDepth: per core, the ring depth b
- *             (ringDepth / 127 for a ringing core, 0 for an FM one) into
- *             bOut[2], and the loop-PM depth pmQ[c] = k x 512 (k = (ringDepth
- *             / 127)^2 x KAT_PM_MAX samples for core A, half for core B in its
- *             half-rate samples; 0 for a ringing core).
+ *             (ringDepth / 127 for a ringing or SRR core, 0 for an FM one)
+ *             into bOut[2]; the loop-PM depth pmQ[c] = k x 512 (k =
+ *             (ringDepth / 127)^2 x KAT_PM_MAX samples for core A, half for
+ *             core B in its half-rate samples; 0 for a ringing or SRR core);
+ *             S109: srrMask (bit c: core c in SRR). A core entering SRR this
+ *             block (its bit newly set) starts its hold at this block's read
+ *             position, ((w + KAT_RING) << 16) - tNow x 65,536, so its first
+ *             block reads the timed tap until Osc 2's first wrap.
+ *             The mode byte is clamped to KAT_RM_COUNT - 1 (an automated or
+ *             loaded value past the list reads as the last mode).
  * Why:        kat_delayControl() needs k to keep the read behind the block's
- *             writes (T >= one block + k), so this runs first;
- *             kat_outGains() takes b. In ring mode pmQ is 0 and the delay
- *             read is today's integer read exactly.
+ *             writes (T >= one block + k), so this runs first; kat_outGains()
+ *             takes b; the sync picks each core's delay-read wrapper from
+ *             srrMask (the plain or the SRR one, equal cost class).
  * Accessors:  Katran_calcVoiceAsync().
  */
 static void kat_ringControl(KatranVoice *v, float bOut[2])
 {
+	static const uint8_t srrOf[KAT_RM_COUNT] = { 0u, 0u, 0u, 0u, 1u, 2u, 3u };
+	static const uint8_t fmOf[KAT_RM_COUNT]  = { 0u, 1u, 2u, 3u, 0u, 0u, 0u };
+	const uint8_t m = ((v->ringMode & 127u) < KAT_RM_COUNT)
+	                ? (uint8_t)(v->ringMode & 127u) : (uint8_t)(KAT_RM_COUNT - 1u);
+	const uint8_t fm = fmOf[m];
+	const uint8_t srr = srrOf[m];
 	const float b = (float)(v->ringDepth & 127u) * (1.0f / 127.0f);
 	const float k = b * b * KAT_PM_MAX;
-	const int32_t qA = (int32_t)(k * 512.0f);
-	const int32_t qB = (int32_t)(0.5f * k * 512.0f);
+	uint32_t c;
 
-	switch (v->ringMode & 3u) {
-	case KAT_RM_FMA:
-		bOut[0] = 0.0f;
-		bOut[1] = b;
-		v->pmQ[0] = qA;
-		v->pmQ[1] = 0;
-		break;
-	case KAT_RM_FMB:
-		bOut[0] = b;
-		bOut[1] = 0.0f;
-		v->pmQ[0] = 0;
-		v->pmQ[1] = qB;
-		break;
-	case KAT_RM_FAB:
-		bOut[0] = 0.0f;
-		bOut[1] = 0.0f;
-		v->pmQ[0] = qA;
-		v->pmQ[1] = qB;
-		break;
-	default:                        /* KAT_RM_RING */
-		bOut[0] = b;
-		bOut[1] = b;
-		v->pmQ[0] = 0;
-		v->pmQ[1] = 0;
-		break;
+	bOut[0] = (fm & 1u) ? 0.0f : b;
+	bOut[1] = (fm & 2u) ? 0.0f : b;
+	v->pmQ[0] = (fm & 1u) ? (int32_t)(k * 512.0f) : 0;
+	v->pmQ[1] = (fm & 2u) ? (int32_t)(0.5f * k * 512.0f) : 0;
+	for (c = 0u; c < 2u; c++) {
+		if ((srr >> c) & ~(v->srrMask >> c) & 1u)
+			v->srrQ[c] = ((v->w[c] + KAT_RING) << 16)
+			           - (uint32_t)(v->tNow[c] * 65536.0f);
 	}
+	v->srrMask = srr;
 }
 
 /*
@@ -1049,14 +1076,14 @@ static void kat_delayControl(KatranVoice *v, float loopSt[2])
 
 /*
  * One core's delay outputs for the block (S103 P1, D§4 L1; S103 P2: the
- * fixed-point read, bug B1, and the full / half-rate pair).
+ * fixed-point read, bug B1, and the full / half-rate pair; S109: the timed
+ * tap alone).
  *
  * What:       per sample n of `count` (32 for core A, 16 for core B): the
- *             timed tap at w + n - T(n), linearly interpolated, and the dry
- *             tap one block back (KAT_TAP_DRY full rate, KAT_TAP_DRY_H half
- *             rate); D = (timed + dry) / 2 (dmx fixed at 64, P§8.3), stored as
- *             int16 into blkD[c]. T ramps by tStep per sample; tNow then
- *             advances by one block's ramp.
+ *             timed tap at w + n - T(n), linearly interpolated, stored as
+ *             int16 into blkD[c] (S109: D is the timed tap; the dry tap one
+ *             block back is gone, KatranVoice.h). T ramps by tStep per
+ *             sample; tNow then advances by one block's ramp.
  *             The read position is Q16 fixed point:
  *               pos = ((w + n + KAT_RING) << 16) - Tq,  Tq = T x 65,536;
  *               i0 = (pos >> 16) & mask, frac = the top 15 bits of pos's
@@ -1082,17 +1109,29 @@ static void kat_delayControl(KatranVoice *v, float loopSt[2])
  *             2 (this block's, rendered first) displaces the timed tap by up
  *             to k samples, a phase modulation of everything in the loop
  *             whose index rises with each partial's frequency (2 pi f k /
- *             fs). Core B reads B at 2n, in half-rate samples. The dry tap is
- *             not moved. pmQ 0 (ring) is today's read exactly. Cost: a load,
- *             a multiply and a shifted subtract, 3 a sample (core B 1.5).
- * Inputs:     v, c, half (constants per wrapper).
- * Outputs:    blkD[c][0..count-1]; tNow[c].
+ *             fs). Core B reads B at 2n, in half-rate samples. pmQ 0 (ring)
+ *             is today's read exactly. Cost: a load, a multiply and a shifted
+ *             subtract, 3 a sample (core B 1.5).
+ *             S109: srr 1 (the SRR form): the read position is held: on a
+ *             sample where Osc 2 wrapped (blkB's LSB; core B: either of its
+ *             two full-rate samples, one 32-bit load) the hold takes this
+ *             sample's position, otherwise it keeps the last; the tap reads
+ *             at the hold. srrQ[c] carries the hold across blocks. The two
+ *             forms are one body with a compile-time srr flag (as
+ *             kat_coreBody()'s drive), so a change to the shared read reaches
+ *             both and katran_cpu.py counts each wrapper by name.
+ * Cost:       plain: 16 a sample core A, 16 per core B half-rate sample;
+ *             SRR: the PM's load, multiply and shifted subtract become a
+ *             load, a test, an IT and a move (+1 a sample on each form;
+ *             katran_cpu.py charges the dearer wrapper per core).
+ * Inputs:     v, c, half, srr (constants per wrapper).
+ * Outputs:    blkD[c][0..count-1]; tNow[c]; srrQ[c] (SRR form).
  */
 static inline __attribute__((always_inline)) void kat_delayBody(KatranVoice *v, const uint32_t c,
-                                                                const uint32_t half)
+                                                                const uint32_t half,
+                                                                const uint32_t srr)
 {
 	const uint32_t count = half ? KAT_HALF_N : OUTPUT_DMA_SIZE;
-	const uint32_t dry = half ? KAT_TAP_DRY_H : KAT_TAP_DRY;
 	const int16_t *const ring = v->ring[c];
 	int16_t *const out = v->blkD[c];
 	const uint32_t w = v->w[c];
@@ -1101,6 +1140,7 @@ static inline __attribute__((always_inline)) void kat_delayBody(KatranVoice *v, 
 	/* S105 P1 A6: the loop PM (0 in ring mode) */
 	const int32_t pq = v->pmQ[c];
 	const int16_t *const bB = v->blkB;
+	const uint32_t *const b32 = (const uint32_t *)(const void *)v->blkB;
 	/*
 	 * The read position, advanced instead of rebuilt (S105 P1 step 4; review
 	 * R-2). What: posq(n) = ((w + n + KAT_RING) << 16) - tq(n), the S103 P2
@@ -1116,38 +1156,60 @@ static inline __attribute__((always_inline)) void kat_delayBody(KatranVoice *v, 
 	 */
 	const uint32_t stepq = 65536u;
 	uint32_t posq = ((w + KAT_RING) << 16) - tq;
-	const uint32_t dryBase = w - dry;
+	uint32_t hold = v->srrQ[c];
 	uint32_t n;
 
 	for (n = 0u; n < count; n++) {
-		/* pmQ <= KAT_PM_MAX x 512 = 4,096: a 16 x 16 multiply */
-		const int32_t pm = (int32_t)(int16_t)pq * (int32_t)bB[half ? (n << 1) : n];
-		const uint32_t pos = posq - (uint32_t)(pm >> 8);
+		uint32_t pos;
+
+		if (srr) {
+			const uint32_t wrap = half ? (b32[n] & 0x00010001u)
+			                           : ((uint32_t)bB[n] & 1u);
+
+			hold = wrap ? posq : hold;
+			pos = hold;
+		} else {
+			/* pmQ <= KAT_PM_MAX x 512 = 4,096: a 16 x 16 multiply */
+			const int32_t pm = (int32_t)(int16_t)pq * (int32_t)bB[half ? (n << 1) : n];
+
+			pos = posq - (uint32_t)(pm >> 8);
+		}
 		const uint32_t i0 = (pos >> 16) & KAT_RING_MASK;
 		const uint32_t i1 = (i0 + 1u) & KAT_RING_MASK;
 		const int32_t a = ring[i0];
 		const int32_t fr = (int32_t)((pos >> 1) & 0x7FFFu);
 		const int32_t y = a + (((ring[i1] - a) * fr) >> 15);
-		const int32_t dr = ring[(dryBase + n) & KAT_RING_MASK];
 
-		out[n] = (int16_t)((y + dr) >> 1);
+		out[n] = (int16_t)y;
 		posq += stepq;
 	}
+	if (srr)
+		v->srrQ[c] = hold;
 	v->tNow[c] += (float)count * v->tStep[c];
 }
 
-/* Core A's delay read (full rate) and core B's (half rate): one noinline
- * wrapper each, so katran_cpu.py counts each by name (the P1 two-core outer
- * loop left it unclear whether the count was one core's sample or both).
- * S103 P4: named for the core (formerly kat_delayReadL / kat_delayReadH). */
+/* The delay reads, one noinline wrapper per core and form, so katran_cpu.py
+ * counts each by name (S103 P2 review M1): core A full rate, core B half rate;
+ * S109: the *S wrappers are the SRR form (KatranVoice.h KAT_RM_SR*), chosen per
+ * core per block from srrMask; the gate charges each core its dearer form. */
 static __attribute__((noinline)) void kat_delayReadA(KatranVoice *v)
 {
-	kat_delayBody(v, 0u, 0u);
+	kat_delayBody(v, 0u, 0u, 0u);
 }
 
 static __attribute__((noinline)) void kat_delayReadB(KatranVoice *v)
 {
-	kat_delayBody(v, 1u, 1u);
+	kat_delayBody(v, 1u, 1u, 0u);
+}
+
+static __attribute__((noinline)) void kat_delayReadAS(KatranVoice *v)
+{
+	kat_delayBody(v, 0u, 0u, 1u);
+}
+
+static __attribute__((noinline)) void kat_delayReadBS(KatranVoice *v)
+{
+	kat_delayBody(v, 1u, 1u, 1u);
 }
 
 /*
@@ -1214,6 +1276,11 @@ static __attribute__((noinline)) void kat_delayReadB(KatranVoice *v)
  *             loop keeps the same arithmetic in fewer multiplies. The same
  *             ramps as P2 (seven a core). The B LSB (OSC B's wrap flag) is no
  *             longer masked off: it is one LSB of the modulator, -90 dB.
+ *             S109 (the loop polarity): the ring-write gain is the signed grQ
+ *             / grQStep (Katran_calcVoiceAsync()), 32,768 x gr x the sign,
+ *             ramping from the previous block's sign to this block's. At pol
+ *             + they are 32,768 x gr and 32,768 x grStep exactly (rs is a
+ *             power of 2), so the loop is today's bit for bit.
  * Inputs:     v, c (0 core A, 1 core B), out (buf for A, right for B), half
  *             (0 / 1, compile-time per wrapper), drive (S105 P1 A5).
  */
@@ -1238,7 +1305,7 @@ static inline __attribute__((always_inline)) void kat_coreBody(KatranVoice *v, c
 	const float eA = eG * (1.0f - v->tNse);
 	const float eN = eG * v->tNse;
 	const float xfbS = v->xfb * KAT_INV_32768;
-	const float grS = rs * 32768.0f * v->grStep;
+	const float grS = rs * v->grQStep;
 	const float fbS = rs * KAT_INV_32768 * v->fbStep;
 	const float o0S = rs * (half ? v->cB0Step : v->cA0Step);
 	const float o1S = rs * (half ? v->cB1Step : v->cA1Step);
@@ -1247,7 +1314,7 @@ static inline __attribute__((always_inline)) void kat_coreBody(KatranVoice *v, c
 	KatBand *const bd = &v->band[c];
 	const float rres = bd->r, mk = bd->mk;
 	const float dgH = bd->dgH, dgL = bd->dgL;
-	float gr = 32768.0f * v->gr;
+	float gr = v->grQ;
 	float fb = KAT_INV_32768 * v->fb;
 	float o0 = half ? v->cB0 : v->cA0;
 	float o1 = half ? v->cB1 : v->cA1;
@@ -1654,9 +1721,45 @@ void Katran_initVoice(KatranVoice *voice, const uint8_t slot,
 	voice->pan = 63u;
 	/* S103 P4: kat_rotate 34, one turn in about 21 s (KAT_ROT_HZ_MIN law) */
 	voice->rotate = 34u;
+	/* S109: the pitch lands until the first trigger (pitchJump 1) and the
+	 * slew is instant (kat_slew 0; the row byte is init.kat's). */
+	voice->slew = 0u;
+	voice->pitchJump = 1u;
+	voice->pitchCur = 0.0f;
+	/* S109: no core in SRR (the ring mode is init.kat's rng). */
+	voice->srrMask = 0u;
+	voice->srrQ[0] = voice->srrQ[1] = 0u;
+	/* S109: pol +, the signed write gain at rest (gr 0). */
+	voice->polarity = KAT_POL_POS;
+	voice->polNow = 1.0f;
+	voice->grQ = 0.0f;
+	voice->grQStep = 0.0f;
 	voice->vol = 100.0f / 127.0f;
 	voice->note = MIDI_DEFAULT_TRIGGER_NOTE;
-	voice->wasRunning = seq_isRunning();
+	/*
+	 * Soft start after a re-init (S109).
+	 *
+	 * What:       wasRunning starts at 0, so the first control block after any
+	 *             init sees a transport start edge while the transport runs
+	 *             (kat_runControl(): armed = 1, stopDecay = 0) and run 127
+	 *             rises over ~20 ms (KAT_RUN_RISE), exactly as a transport
+	 *             start does. With the transport stopped (boot, or a load while
+	 *             stopped) there is no edge and the voice stays silent until a
+	 *             start or a kick (Q3, unchanged).
+	 * Why:        every runtime re-init goes through Katran_initVoice(): a
+	 *             changed track's Scene switch, a per-track Scene assignment, a
+	 *             Kit or an Instrument load (instrumentManager_resetRuntime-
+	 *             SlotFromScene() / _resetRuntimeSlot()). With wasRunning =
+	 *             seq_isRunning() a drone loaded while playing saw no edge and
+	 *             stayed silent until kicked (user, 2026-12-02: "soft-start on
+	 *             perf switches ... the same way as transport start").
+	 *             A deferred Scene / Kit apply still fades the old voice first
+	 *             (Katran_requestFade()); an Instrument load cuts it (it has no fade).
+	 *             run 0..126 behaves as after a transport start: armed, gr 0,
+	 *             a kick still needed.
+	 * Affiliates: kat_runControl(); KA-SOFT (tools/dsp_test/modules/katran.c).
+	 */
+	voice->wasRunning = 0u;
 	voice->armed = 0u;          /* silent until a kick or a start (Q3) */
 	voice->fadeReq = 0u;
 	voice->stopDecay = 0u;
@@ -1772,7 +1875,8 @@ void Katran_initVoice(KatranVoice *voice, const uint8_t slot,
 /*
  * The block's control (S103 P1). Contract: KatranVoice.h.
  *
- * What:       in order: the transport edges and kat_runControl();
+ * What:       in order: the transport edges and kat_runControl(); S109: then
+ *             the signed ring-write gain (grQ, the loop polarity);
  *             kat_kickControl(); kat_plfoStep(); kat_ceStep() x2;
  *             the wtb bind checks (Osc 1's, and Osc 2's own, S105 P1 A8);
  *             kat_oscControl(); kat_ringControl() (S105 P1 A6: bOut and the
@@ -1785,7 +1889,7 @@ void Katran_initVoice(KatranVoice *voice, const uint8_t slot,
  *             one-pole LP / HP tilt for c = (cut - 63) / 63: c < 0 LP at
  *             115.7 + c x 77 semitones, c > 0 HP at c x 80 semitones, c = 0 LP
  *             fully open; + 24 d_s (L_s - 0.5) (it runs after the matrix);
- *             TORCIDO: tGain =
+ *             the loop distortion: tGain =
  *             katDriveGain[drv], tTube = 0.25 drv' + 0.15 cv x lfl', tWet =
  *             wet', tGain2 = tGain; the feedback target fb = min(fbk' x 0.95 +
  *             0.2 x inv x lfl' + swell, KAT_FB_CLAMP) with xfb from spr below
@@ -1818,6 +1922,30 @@ void Katran_calcVoiceAsync(KatranVoice *voice)
 	uint32_t c;
 
 	kat_runControl(voice);
+	/*
+	 * The signed ring-write gain (S109, kat_polarity; KatranVoice.h grQ).
+	 *
+	 * What:       pB = +1 (pol +) or -1 (pol -); pA = polNow, the sign the last
+	 *             block ended on. grQ = 32,768 gr pA; grQStep = 32,768 (pB
+	 *             grStep + (pB - pA) gr / 32), so the loops run from 32,768 pA
+	 *             gr to 32,768 pB (gr + 32 grStep), the block's end gain with
+	 *             the new sign: a polarity change passes through 0 inside one
+	 *             block. polNow = pB.
+	 * Why:        a per-block sign on the loops' existing gain ramp: no
+	 *             per-sample work and no click, so pol is automatable.
+	 *             At pol + (pA = pB = 1): grQ = 32,768 gr and grQStep = 32,768
+	 *             grStep exactly (x 1.0f, + 0.0f), today's values.
+	 * Cost:       about 8 instructions a block (+0.25 a sample).
+	 */
+	{
+		const float pB = (voice->polarity & 1u) ? -1.0f : 1.0f;
+		const float pA = voice->polNow;
+
+		voice->grQ = 32768.0f * voice->gr * pA;
+		voice->grQStep = 32768.0f * (pB * voice->grStep
+		                             + (pB - pA) * voice->gr * (1.0f / (float)OUTPUT_DMA_SIZE));
+		voice->polNow = pB;
+	}
 	kat_kickControl(voice);
 	kat_plfoStep(voice);
 	kat_ceStep(voice, 0u);
@@ -1936,8 +2064,9 @@ void Katran_calcVoiceAsync(KatranVoice *voice)
  *             1. OSC B's loop for its form into blkB (full rate), its guard
  *                (S105 P1 A6: first, so a core in FM reads this block's Osc 2
  *                in its delay read; Osc 2's loops read only their own state);
- *             2. kat_delayReadA() (32 samples into blkD[0]) and
- *                kat_delayReadB() (16 half-rate samples into blkD[1]): both
+ *             2. kat_delayReadA() / _AS() (32 samples into blkD[0]) and
+ *                kat_delayReadB() / _BS() (16 half-rate samples into blkD[1];
+ *                the *S forms while the core is in SRR, S109): both
  *                before any ring write, so each core's cross-feedback can read
  *                the other's output;
  *             3. core A: OSC A's full-rate copy (kat_a*CoreA) into blkA,
@@ -1999,8 +2128,16 @@ void Katran_calcVoiceSyncBlock(KatranVoice *voice, int16_t *buf, uint8_t size)
 		kat_bPlain(voice);
 	}
 	kat_guardUpdate(voice, 2u, voice->blkB, OUTPUT_DMA_SIZE);
-	kat_delayReadA(voice);
-	kat_delayReadB(voice);
+	/* S109: each core's delay read in its form (srrMask: the SRR wrapper,
+	 * an equal-cost choice per block; the gate counts the dearer) */
+	if (voice->srrMask & 1u)
+		kat_delayReadAS(voice);
+	else
+		kat_delayReadA(voice);
+	if (voice->srrMask & 2u)
+		kat_delayReadBS(voice);
+	else
+		kat_delayReadB(voice);
 
 	/* core A: full rate (into buf, before the stereo matrix) */
 	if (aArena)
@@ -2094,6 +2231,11 @@ void Katran_triggerVoice(KatranVoice *voice, const uint8_t source_slot,
 	modNode_updateValue(&velocityModulators[source_slot], vel);
 	instrumentManager_applyVelocityModulationTarget(source_slot, vel);
 	voice->note = note;
+	/* S109: the first trigger after an init lands its pitch (pitchJump 1 ->
+	 * 2: this note's first block jumps, kat_oscControl() then clears it);
+	 * every later note glides at kat_slew (the Colloid's rule) */
+	if (voice->pitchJump)
+		voice->pitchJump = 2u;
 	voice->armed = 1u;
 	voice->stopDecay = 0u;
 	voice->rearm = KAT_KICK_REARM;

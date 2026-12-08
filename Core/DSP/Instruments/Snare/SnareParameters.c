@@ -226,11 +226,14 @@ typedef enum {
     SNARE_PARAM_OSC1_TYPE, /* S087 B: appended; preserve all prior IDs. */
     SNARE_PARAM_OSC1_RUN, /* S088: appended; preserve all prior IDs. */
     SNARE_PARAM_VOICE_CHAIN, /* S089 P2: appended; preserve all prior IDs. */
+    SNARE_PARAM_SPC_TONE,         /* S109: appended (42) */
     SNARE_PARAM_COUNT
 } snare_param_index_t;
 
 _Static_assert(SNARE_PARAM_VOICE_CHAIN == SNARE_IDX_VOICE_CHAIN,
                "SNARE_IDX_VOICE_CHAIN must name the voice_chain row (S101 P3)");
+_Static_assert(SNARE_PARAM_SPC_TONE == SNARE_IDX_SPC_TONE,
+               "SNARE_IDX_SPC_TONE must name the spc_tone row (S109)");
 _Static_assert(SNARE_PARAM_DESCRIPTOR_COUNT == SNARE_PARAM_COUNT,
                "SNARE_PARAM_DESCRIPTOR_COUNT must match snare_param_index_t");
 
@@ -381,6 +384,21 @@ const ParamDescriptor snare_param_descriptors[] = {
      */
     /* S101 P3: a fixed selector (no step automation; the unit claim is foreground). */
     ROW_SELECT_ONOFF_FIXED_SPECIAL("voice_chain", CAT_VOICE, LONG_CHAIN, SHORT_CHN, ONOFF_TAG_VOICE_CHAIN, chainType, TYPE_UINT8, IM_SPECIAL_VOICE_CHAIN),
+    /*
+     * spc_tone: the Spc chain's tone (S109).
+     *
+     * What:       stored 63 = the open tone; below 63 a low-pass closing
+     *             toward ~600 Hz, above 63 a high-pass opening toward ~3 kHz
+     *             (voiceSpace.c vs_block()). Shown as spt
+     *             (DTYPE_PM63) while the chain is Spc, "---" in T+D / WFd.
+     *             A plain row bound to the engine's space.tone byte.
+     * Why:        "bipolar tone control for spatialize" (S109); the
+     *             instrument_decimation byte could not be a bipolar centre.
+     *             Appended; a file without the key loads 63 (the per-row
+     *             seed), so every older patch starts at the open tone.
+     * Accessors:  vs_block(); menu.c menu_spaceRole().
+     */
+    ROW("spc_tone", CAT_SPACE, LONG_TONE, SHORT_TON, DTYPE_PM63, MOD_PM63, space.tone, TYPE_UINT8),
 };
 
 /* Runtime registry count used by InstrumentManager bounds checks. */
@@ -412,7 +430,8 @@ const instrument_menu_page_t snare_menu_pages[] = {
      * below remains accessible.
      */
     {{ SNARE_PARAM_LFO_RATE, SNARE_PARAM_LFO_SYNC, SNARE_PARAM_LFO_WAVE, SNARE_PARAM_LFO_OFFSET, SNARE_PARAM_LFO_RETRIGGER_VOICE, SNARE_PARAM_LFO_POLARITY, SNARE_PARAM_LFO_AMOUNT, SNARE_PARAM_LFO_AMOUNT_2, SNARE_PARAM_LFO_TARGET_VOICE, SNARE_PARAM_LFO_TARGET_PARAM, SNARE_PARAM_LFO_TARGET_VOICE_2, SNARE_PARAM_LFO_TARGET_PARAM_2, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
-    {{ SNARE_PARAM_INSTRUMENT_VOL, SNARE_PARAM_INSTRUMENT_PAN, SNARE_PARAM_INSTRUMENT_DECIMATION, SNARE_PARAM_INSTRUMENT_DRIVE, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
+    /* S109: spc_tone on screen 2 (spt under Spc). */
+    {{ SNARE_PARAM_INSTRUMENT_VOL, SNARE_PARAM_INSTRUMENT_PAN, SNARE_PARAM_INSTRUMENT_DECIMATION, SNARE_PARAM_INSTRUMENT_DRIVE, SNARE_PARAM_SPC_TONE, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
 };
 
 /* Number of instrument-owned subpages exposed for the Snare voice page. */

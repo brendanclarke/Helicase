@@ -325,6 +325,30 @@ typedef struct VoiceStruct
 	 *             osc_renderTypedFmRamp().
 	 */
 	float lastFmDepth;
+	/*
+	 * The constant FM depth and the filter envelope (S109).
+	 *
+	 * What:       fmModBase: osc2_mod_base / 127 (c), the row's float.
+	 *             fltEnvAmount: filter_env_amount / 127 (a), the row's float.
+	 *             fmModGain: this block's modulator gain for fm and mix
+	 *             (fm: amt, or 1 while c > 0; mix: amt, or min(1, amt + c)).
+	 *             fmC2: c^2, added to snc and rng's depth.
+	 *             modEnv: this block's mod (pitch / FM decay) envelope value,
+	 *             which the next block's filter recalc reads.
+	 * Why:        an LFO or velocity overlay writes the row floats directly
+	 *             (modNode_updateValuePolarity()), so the derived values are
+	 *             formed every block in Drum_calcVoiceAsync() and stored here
+	 *             (nothing is kept live across a render call: MEMORY.md, S086
+	 *             P3).
+	 * RAM:        20 B (712 -> 732), inside the 1,264 B slot reserve.
+	 * Accessors:  Drum_calcVoiceAsync(), Drum_calcVoiceSyncBlock(),
+	 *             Drum_modEnvDepth(), Drum_recalcFilter().
+	 */
+	float fmModBase;
+	float fltEnvAmount;
+	float fmModGain;
+	float fmC2;
+	float modEnv;
 
 	Dither dither;
 
@@ -366,5 +390,31 @@ void Drum_triggerVoice(DrumVoice *voice, const uint8_t source_slot,
 void Drum_calcVoiceSyncBlock(DrumVoice *voice, int16_t* buf,
                              const uint8_t size);
 void Drum_calcVoiceAsync(DrumVoice *voice, const uint8_t amp_eg_sync);
+
+/*
+ * The Drum's filter coefficient for the block (S109).
+ *
+ * What:       fe = f + min(a x 0.45 x modEnv, max(0, 0.4498 - f)), then
+ *             g = fastTan(M_PI x fe) (rst) or g += 0.28 (fastTan(M_PI x fe) - g)
+ *             (fre / itp), the two forms of SVF_recalcFreq() /
+ *             SVF_recalcFreqSlew() on fe in place of filter.f. filter.f
+ *             itself is not changed (the writers and the ZDF's stability rule
+ *             keep reading the knob).
+ * Why:        the mod envelope to cutoff (filter_env_amount). At a = 0 the
+ *             addition is +0.0f, so fe == f and g has today's bits (DR-ZERO,
+ *             DR-CLAMP: f reaches 0.45 at cutoff 127, so the clamp acts on the
+ *             addition only). modEnv is the previous async's value: the recalc
+ *             runs before the asyncs (mixer.c:1459-1468), one block (0.73 ms)
+ *             late.
+ * Cost:       two loads, a multiply-add, a subtract, a max, a min and an add a
+ *             block, beside the fastTan() the recalc already made.
+ * Inlining:   not noinline (S109): LTO inlines it into the mixer's recalc
+ *             loop, as the S108 image inlined the SVF recalc it replaces. The
+ *             noinline form cost a call a block and moved LTO's partition (the
+ *             bus compressor's loop was inlined into the mixer); inlined, every
+ *             mixer and bus compressor loop matches the S109 step-0 image.
+ * Accessors:  instrumentManager_recalcSlotFilter() (the Drum case).
+ */
+void Drum_recalcFilter(DrumVoice *voice);
 
 #endif /* DRUMVOICE_H_ */

@@ -96,6 +96,8 @@ const char shortNames[][4] = {
     {"omn"},
     /* S106 P7: menu.h SHORT_GEN, SHORT_ATO. */
     {"gen"},{"ato"},
+    /* S109: menu.h SHORT_PIT, SHORT_FM. */
+    {"pit"},{"fm"},
 };
 
 /*
@@ -137,9 +139,9 @@ const char catNames[][9] = {
     {"Amp EG"},{"Pitch"},{"Unison"},{"Filt EG"},{"Pitch EG"},{"Sample"},
     {"Envelope"},{"Space"},{"Tone"},{"Effect"},{"Bits"},{"CrumpBit"},
     {"Grain"},{"Reverb"},{"Delay"},{"Shimmer"},{"Echo"},{"Plate"},
-    /* S105 P1 (A1): Katran's block categories (menu.h CAT_OSC1 .. CAT_TORCIDO) */
+    /* S105 P1 (A1): Katran's block categories (menu.h CAT_OSC1 .. CAT_DISTORTN) */
     {"Osc 1"},{"Osc 2"},{"Buffer"},{"Exciter"},{"Chaos"},{"Stereo"},{"VCA"},
-    {"Ring/FM"},{"Torcido"},
+    {"Ring/FM"},{"Distortn"},
 };
 
 const char longNames[][10] = {
@@ -211,6 +213,8 @@ const char longNames[][10] = {
     {"Omni Ch"},
     /* S106 P7: menu.h LONG_READ_AUTO. */
     {"ReadAuto"},
+    /* S109: menu.h LONG_CONSTANT. */
+    {"Constant"},
 };
 
 _Static_assert(sizeof(shortNames) / sizeof(shortNames[0]) == SHORT_LABEL_COUNT,

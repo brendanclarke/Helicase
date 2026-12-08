@@ -7,6 +7,13 @@ says otherwise. **Status:** plan, **adopted** (your answers, 2026-12-05: every d
 question as recommended; see §R3). No source is changed by this document. **Next:** the
 implementation schedule, `S109_P1_IMPLEMENTATION.md`.
 
+**Revision 4 (2026-12-08): F1 moved to S109 P2.** The Advanced FX item F1 (the `fld` `phs`
+`cmb` `oct` effect types) is now its own plan, `S109_P2_EXPANDED_ADV_FX.md`, with its
+schedule, `S109_P2_IMPLEMENTATION.md`. This plan's §6, D9–D12 and Q10 went with it, as did
+the F1 parts of §R3.1, §R3.2, §R3.3, §R3.7, §R3.8, §0, §1, §7, §8, §9, §10, §11 and §12.
+Each place now says so (**[R4]**). Your answers to D9–D12 and Q10 are recorded, and applied,
+in the P2 plan's §10.2. F1 was never built under this plan (`S109_P1_IMPLEMENTATION.md` §13).
+
 This plan was written as "S108 P1". S108 P1 became the AutoSave fix
 (`S108_P1_MORPH_MIDI_BURST_AUTOSAVE_FIX.md`, `S108_P1_IMPLEMENTATION.md`), so this work is
 S109 P1. Older text below that says "S108" for this plan's own files (the baseline folder,
@@ -23,7 +30,7 @@ the ITCM section, the grep gate) is replaced by §R3.1.
   - the S1 default (§4.1): `spt` is the `srt` byte, and 210 library Drums store 127;
   - the D3 clamp breaks bit-identity at cutoff 127 (§3.3);
   - K5b needs a second sign (§2.5);
-  - the `cmb` ring sizes do not fit a voice unit (§6.1);
+  - the `cmb` ring sizes do not fit a voice unit (§6.1; F1, moved to S109 P2 in revision 4);
   - D13 (b) cannot keep 16 KiB (§8);
   - the three S108 plans together exceed the flash (§13 Q1).
 
@@ -97,8 +104,8 @@ this one, this one holds. Inline **[R3]** markers point here.
 - **Dependency on S108:** the image this plan builds on is S108 P1's R2
   (`tools/dsp_test/baselines/s108p1/R2_lxr02.elf`; the current `build/lxr02.elf` matches it).
   Two S108 device checks are still open: P0's step 3 (the `UI_OS` A/B) and P1's §8.5 re-check.
-  The non-F1 work does not depend on them (§R3.2). F1 does: if `UI_OS` were rolled back,
-  flash returns to the revision 2 position (§8) and F1 waits.
+  This plan's work does not depend on them (§R3.2). **[R4]** F1 moved to S109 P2, which
+  measures its own flash.
 
 ### R3.2 Flash (replaces §8's conclusion; closes D13, Q1, Q2)
 
@@ -106,7 +113,8 @@ this one, this one holds. Inline **[R3]** markers point here.
   59,492 B** (S108 P0 saved 41.8 KB; S108 P1 added 272 B and 24 B). ITCM 15,424 B. FXBUF
   margin 3,776 B.
 - **This plan:** ≈ +8.6 KB (the §8 items, the K2 table back in, the Spc tone rows and seed
-  table, the phaser law table). Headroom after it ≈ 50.9 KB.
+  table, the phaser law table). Headroom after it ≈ 50.9 KB. **[R4]** F1's share (≈ 5.9 KB
+  and the phaser table) moved to S109 P2, which measured +6,528 B on its prototype.
 - **All three S108-era plans together:** this one (≈ 8.6), `DRAFT_GENERATORS_EXPANSION.md`
   (≈ 10–11) and `DRAFT_POLYPHONIC_MODE.md` (5–8): ≈ 24–28 KB, leaving ≈ 31–35 KB, above the
   16 KiB warning.
@@ -128,7 +136,7 @@ this one, this one holds. Inline **[R3]** markers point here.
 | D6 | (a): find the saving in the Drum's own control path or stop (§R3.5 names the candidate) |
 | D7 | S2 on all four Spc engines; S1 through Q5 (b) |
 | D8 | A1 as described (cells swap places; saved arp bytes reinterpret) |
-| D9–D12 | `fld phs cmb oct`; build order `fld cmb phs oct`; Colloid `cmb` two rings (half rate, §R3.7), the mid if that fails; `oct` the granular shifter, the octaver the fallback |
+| D9–D12 | **[R4]** moved with F1: `S109_P2_EXPANDED_ADV_FX.md` §10.2 records your answers and how each was applied |
 | D13 | closed (§R3.2) |
 | D14 | approved; the revised byte counts are in §R3.8 |
 | Q1, Q2 | closed (§R3.2) |
@@ -139,7 +147,7 @@ this one, this one holds. Inline **[R3]** markers point here.
 | Q7 | (a): build `tools/dsp_test/modules/drum.c` |
 | Q8 | (b): a per-type seed mask as type data; the arp masks `mul` |
 | Q9 | (a): accept the cut on an Instrument load |
-| Q10 | yes to the type table, `units` 0 allowed, half rate allowed per type, the root note |
+| Q10 | **[R4]** moved with F1: `S109_P2_EXPANDED_ADV_FX.md` §10.2 |
 | Q11 | (b): a per-row reset value table, introduced with Q5 |
 | Q12 | moot (K5c not scheduled) |
 
@@ -232,31 +240,15 @@ expression `SVF_recalcFreq()` uses (`fastTan(M_PI * fe)`, the ITCM `fastTan()`).
     reads `vol pan --- spc | spt`, not S101 P3's `vol pan spt spc`. Say if you want `spt`
     elsewhere; the transient page's screen 2 is the alternative.
 
-### R3.7 Arp and Advanced FX
+### R3.7 Arp
 
 - **A1 seed (Q8 (b)).** `gen_type_desc_t` gains `seed_ignore[GEN_LANES]`: the lane bits each
   type's seed ignores (0 by default, so `gen_typeOff` and any later type hash every bit, as
   today). One engine function, `gen_buildSeed()`, forms the seed for the build
   (`GeneratorEngine.c:655`) and the live arp (`GeneratorArp.c:712`), so both mask alike. The
   arp masks lane 4's bits 0..3 (`mul`).
-- **F1 units (Q10).** The table allows `units` 0, but **every new type claims one unit**:
-  - `phs`, `cmb` and `oct` need state or rings;
-  - `fld` keeps its ramped gains and a DC trim in the unit's tail. It has no ring, but the
-    Colloid's 16 B of slot reserve cannot hold its state.
-  - Because chr, fld, phs, cmb and oct all hold one unit, a type change between two "on"
-    types never releases and reclaims, so the bus Effect is not reseated. Only off ↔ on
-    reseats it, as today.
-- **F1 half rate.** The Colloid's `cmb` runs at half rate on two 1,024-sample rings (lowest
-  note ≈ 21.5 Hz). `phs` and `oct` start at full rate; either may take the half-rate form if
-  it misses its gate.
-- **F1 pitch.** `cmb` follows the note through one engine-agnostic helper:
-  `(osc.midiFreq >> 8) + note − MIDI_DEFAULT_TRIGGER_NOTE`, plus the fine detune, the formula
-  the Katran and the Alkaline use. On a paraphonic Colloid that is the root (`note`).
-- **F1 tails.**
-  - `cmb`'s tail is counted from its own feedback and loop length: T60 blocks from `|fb|` and
-    T, a per-block log.
-  - `phs` keeps 64 blocks; `oct` 64 blocks (two ring lengths); `fld` 1 block.
-  - The quiet test calls the type's own `tailDone()`.
+- **[R4] F1:** the units, the half rate, the pitch source and the tails moved to
+  `S109_P2_EXPANDED_ADV_FX.md` §3–§4.
 
 ### R3.8 RAM (replaces §7's figures; D14 approved)
 
@@ -265,8 +257,9 @@ expression `SVF_recalcFreq()` uses (`fastTan(M_PI * fe)`, the ITCM `fastTan()`).
 | `KatranVoice`: `pitchCur` 4, `slew` 1, `pitchJump` 1, `polarity` 1, `srrMask` 1, `srrQ[2]` 8, `grQ` 4, `grQStep` 4, `polNow` 4 | runtime slot (SRAM1) | +28 → **1,144 B** (gate 1,200, reserve 1,264) | yes |
 | `DrumVoice`: `fmModBase` 4, `fmModGain` 4, `fmC2` 4, `fltEnvAmount` 4, `modEnv` 4 | runtime slot | +20 → **732 B** | yes |
 | `VoiceSpace` | — | 0 (the tone byte stays; only its writer changes) | — |
-| Advanced FX state | the claimed FxBuffer voice unit (DTCM) | 0 new | yes |
-| `instrumentManager_rowSeeds[]`, `vspaceHpK[]`, `katSlewStep[]`, the phaser law table | flash | — | — |
+| `instrumentManager_rowSeeds[]`, `vspaceHpK[]`, `katSlewStep[]` | flash | — | — |
+
+**[R4]** The Advanced FX row moved to `S109_P2_EXPANDED_ADV_FX.md` §7 (0 new bytes).
 
 ---
 
@@ -285,9 +278,10 @@ expression `SVF_recalcFreq()` uses (`fastTan(M_PI * fe)`, the ITCM `fastTan()`).
 | S1 | Bipolar tone in the Spc spatializer's feedback | Drum, Snare, Cymbal, HiHat | +1 | ~0.1 KB | 0 | D7 |
 | S2 | Comb: the feedback takes the time tap only (spread only widens) | same | −1 | 0 | 0 | D7 |
 | A1 | Arp: Step Multiple `mul` becomes a lane field (automatable); velocity pattern `vel` becomes the aux field | Generators | 0 | ~0 | 0 | D8 |
-| F1 | Advanced FX types `fld` `phs` `cmb` `oct` after `chr` | Colloid / Alkaline Advanced | each type ≤ the chorus (charged as the dearest type) | ~6 KB | 0 (state in the claimed voice unit) | D9–D12 |
+| F1 | **[R4] moved to S109 P2** (`S109_P2_EXPANDED_ADV_FX.md`): the Advanced FX types `fld` `phs` `cmb` `oct` | — | — | — | — | — |
 
 Net flash ≈ +7.4 KB (§8): headroom 18,024 → ≈ 10.6 KB, **below the 16 KiB warning** (D13).
+**[R4]** F1's ≈ 5.9 KB of that moved to S109 P2; §R3.2 holds for the rest.
 
 **[R2] Changes to the rows above:**
 - **K2:** computing the step per block (the Colloid's form) instead of a table saves the
@@ -298,7 +292,6 @@ Net flash ≈ +7.4 KB (§8): headroom 18,024 → ≈ 10.6 KB, **below the 16 KiB
 - **D3:** the clamp must act on the addition only, or cutoff 127 changes at amount 0
   (+1 a block, §3.3).
 - **S1:** blocked on the default byte (§4.1, §13 Q5).
-- **F1 `cmb`:** two 1,024-sample rings, not two of ≈ 1,100 (§6.1).
 - **D2 / D3:** need a new host module to prove DR-ZERO (§3.4).
 
 ---
@@ -310,8 +303,6 @@ Net flash ≈ +7.4 KB (§8): headroom 18,024 → ≈ 10.6 KB, **below the 16 KiB
 | Katran | 380 instructions a sample (gate) | **379.94** (loops 297.0 + 2,654 / 32); margin 0.06 | `KATRAN_MODULE_REFERENCE.md` §11 |
 | Drum (all chains) | no increase over today's dearest | ≈ 261 a sample (frozen S093 P3, 3 VDIV) | `MEMORY.md` DSP; S089 P2 item 64 |
 | Spc spatializer (Drum family) | the Spc chain's ceiling 18.6k cycles a block (the Tetrakt as built) | loop 48 (one input), 54 (Snare mix) | S101 P3, `101_SESSION_HANDOFF_LOG.md` §7 |
-| Advanced FX slot | every FX type ≤ the chorus, so the Advanced worst case does not move | chorus: Colloid 47.0, Alkaline 47.8 a sample | `COLLOID_MODULE_REFERENCE.md` (clx 447.7), `ALKALINE_MODULE_REFERENCE.md` §7 |
-| Advanced share | 21,803 cycles a block | — | S094 P2 §21 |
 | Flash | 753,664 B | **735,640 B**, headroom **18,024 B** | `S107_P3_IMPLEMENTATION.md` final DEV figure |
 | ITCM | 16,384 B | 15,424 B (960 B free) | same |
 | Voice structs (slot reserve 1,264 B) | Katran ≤ 1,200 B (`InstrumentManager.c:484`) | Drum 712, Katran 1,116, Colloid 1,248, Alkaline 636 B | `sizeof` from a compile probe of `6c1f6b6e` headers with the firmware flags (2026-12-02) |
@@ -344,11 +335,8 @@ Net flash ≈ +7.4 KB (§8): headroom 18,024 → ≈ 10.6 KB, **below the 16 KiB
     and the Colloid objects;
   - inside it: `DrumVoice.c`, `AlkalineVoice.c` and `InstrumentManager.c`.
 
-The Advanced rule follows `InstrumentManager.h:328–340` ("more effects may follow: each
-takes the next value and gives the three rows its own meaning"). The slot is charged for
-its dearest FX type (`DRAFT_COLLOID_ALKALINE_ADVANCED_FX.md` §2.3). A new type that costs
-no more than `chr` leaves the Advanced worst case where it is. A dearer type would raise it,
-and needs a saving first.
+**[R4]** The Advanced FX budget (the chorus as every new type's ceiling) moved with F1:
+`S109_P2_EXPANDED_ADV_FX.md` §2.
 
 ---
 
@@ -967,107 +955,11 @@ migration. The reset / init value becomes 63, so a new patch starts flat (D7).
 
 ---
 
-## 6. Advanced Colloid / Alkaline FX
+## 6. Advanced Colloid / Alkaline FX (moved)
 
-### 6.1 The frame (unchanged)
-
-**[R3]** Every new type claims one unit; the Colloid `cmb` is half rate; tails per type
-(§R3.7).
-
-The Advanced effect screen stays `fx dpt rte mix` on both types (`InstrumentManager.h:328–340`).
-- **Type ids:** the new types take the next values: 0 `off`, 1 `chr`, **2 `fld`, 3 `phs`,
-  4 `cmb`, 5 `oct`**. `ADV_FX_COUNT` 2 → 6; `fxTypeNames` gains four names.
-- **Rows:** the three common rows get each type's meaning. No row is added. The Colloid
-  has one free descriptor index (63) and 16 B of slot reserve, so nothing can live in its
-  voice struct.
-- **State:** every type claims the slot's voice unit, as `chr` does
-  (`instrumentManager_unitsWanted()`). Its state lives in the unit (the BBD keeps
-  `BbdChorusState` in the unit's tail). `fld` and `phs` need no ring but use the unit for
-  their state.
-- **Type changes:** a type change is a fixed-selector write in the foreground. It clears
-  the unit, as the FxBuffer contract requires. **RAM:** 0 new bytes.
-- **Display:** the `dpt` cell shows the Juno names for 0..2 under every type today
-  (`menu.c:3627`). It becomes type-aware: names only under `chr`, each new type its own
-  display.
-- **Quiet test:** generalised from `bbdChorus_tailDone()`. `cmb` at high feedback rings for
-  seconds, so its tail is bounded by an output-level test, not a fixed block count.
-
-**[R2] Detail:**
-- **The voice unit** is `FXBUF_VOICE_UNIT_SAMPLES` 2,208 samples (4,416 B,
-  `FxBuffer.h:106`). The chorus lays it out as:
-  - ring L 1,024 (+1 mirror) at 0;
-  - ring R at `BBD_RING_R_OFS` 1,032;
-  - state at `BBD_STATE_OFS` 2,064 (288 B).
-- **The type change does not clear the unit today.** `instrumentManager_chorusBind()`
-  (`InstrumentManager.c:5558`) calls `bbdChorus_init()` only when the unit pointer changes
-  (`u != *unit`): off → on, or a new claim.
-  - A change between two "on" types (`chr` → `fld`) keeps the unit and its stale state.
-  - The writer (`instrumentManager_writeFxType()`, `:5599`) must run the incoming type's
-    init on every type change, dispatched by `fx`.
-- **Not automatable:** `fx_type` is `ROW_SELECT_FIXED_SPECIAL` on both types
-  (`ColloidParameters.c:417`, `AlkalineParameters.c:325`), so a type change is always a
-  foreground write.
-- **Placement:** the new loops go in a new `-fno-lto` object beside `BbdChorus.c`. That keeps
-  them out of the LTO partition.
-- **The Alkaline is in the LTO unit:** `AlkalineVoice.c` has no `-fno-lto` rule. Its dispatch
-  change gets the inlined-set diff at step 6, as the Drum's at step 3.
-- **The assert:** `fxTypeNames` is asserted against `ADV_FX_COUNT` at `menu.c:14015`
-  (rev. 1 said `MenuText.h:416`).
-
-**The CPU gate for every type:** loops + control / 32, on the same host tool and ELF, is
-no higher than `chr`'s on that engine (Colloid 47.0, Alkaline 47.8; re-measured at step 0).
-The code goes to flash (no ITCM: 960 B left). The draft's caution stands: flash-resident
-code may run nearer 2.0 cycles an instruction than the Colloid's 1.4. The device run of the
-two-Advanced Scenes is the final gate (§9).
-
-### 6.2 The four types
-
-| Type | What | `dpt` | `rte` | `mix` | Colloid form | Est. Alkaline / Colloid |
-|---|---|---|---|---|---|---|
-| `fld` wavefold | post-chain fold. The fold law is the cheapest that passes the gate: the `voiceFold` triangle fold, or a sine fold from the 1,024 sine table | drive into the fold (×1..×8) | symmetry (bias: even harmonics off centre) | dry / wet | the same fold on each side (stereo kept), with the cheaper law if two folds don't fit | ≈ 15 / ≈ 28 |
-| `phs` phaser | 6 first-order allpasses with feedback; the coefficient once per block from a triangle LFO | sweep depth; above 64 adds feedback to 0.7 | LFO rate | dry / wet | the draft's form C: one chain on the mid, wet + to L and − to R (draft §3.4) | ≈ 34 / ≈ 38 |
-| `cmb` comb | a tuned feedback comb that follows the played note (Karplus-like): interpolated read, one-pole damping in the loop | feedback, bipolar (63 = 0; below: inverted, odd harmonics) | tuning against the note, ±24 semitones (64 = unison) | dry / wet | two rings (≈ 1,100 samples each: lowest pitch ≈ 40 Hz) or the mid (D11) | ≈ 20 / ≈ 36 |
-| `oct` octave / harmonics doubler | two crossfaded taps on one ring (the CrumpBit `pit` method at 16 bits), on the mono signal or the mid | interval stops: −24 −12 −5 +7 +12 +19 +24 (the "harmonics") | doubler detune (± cents) | shifted level | one shifter on the mid, added to both sides | ≈ 40 / ≈ 45 (**tight** against 47.0) |
-
-- **Wavefold:** this is your "simpler for Colloid" note. If two folds don't fit under the
-  chorus, the Colloid uses the cheaper law on both sides rather than giving up stereo.
-- **Octave:** `oct` is the tightest. Its alternative is the analog-pedal octaver (D12): a
-  flip-flop sub-octave plus a full-wave octave-up. That is ≈ 15 / ≈ 20, with the guitar
-  pedal's glitchy character, and it mistracks on Colloid chords (paraphonic).
-- **Phaser:** the Colloid phaser is form C only. Form A (≈ 66) and form B (≈ 50) exceed the
-  chorus.
-- **[R2 fix] `cmb` rings:** two rings of ≈ 1,100 samples (2,200) plus the comb's state do
-  not fit the 2,208-sample unit. Use the chorus's layout instead: two 1,024-sample rings
-  (power of two, the one-AND wrap), state at 2,064. The lowest note follows:
-
-  | Form | Lowest note |
-  |---|---|
-  | stereo at full rate | ≈ 43 Hz (1,024 samples) |
-  | stereo at half rate, as the chorus's wet (`BBD_COL_HALF_RATE`) | ≈ 21.5 Hz, about half the loop cost; the damping removes most of what is above the half rate's 11 kHz anyway |
-  | the mid form (one 2,048 ring) | ≈ 21.5 Hz at full rate |
-
-  §13 Q10 asks about half rate.
-- **[R2] Half rate generally:** the chorus already runs its wet at half rate on both engines.
-  `phs` and `oct` can do the same for the same saving if a type misses its gate.
-- **[R2] Pitch source:** `cmb` (and `oct`'s tracking, if any) needs the note. The Alkaline
-  plays one. The Colloid may play paraphonic intervals (`MidiNoteModes.c`, its own channel),
-  so its comb needs a defined note: the root `base`, before the intervals (§13 Q10).
-
-### 6.3 Shared work
-
-- **Control:** one control function per type, dispatched by `fxType`. The Alkaline is mono
-  in, stereo out (as `bbdChorus_renderAlkaline()`), the Colloid stereo.
-- **Row meanings and labels:** reached through the existing inactive-cell predicates
-  (`AlkalineParameters.c:440–449` and the Colloid's twin). Each type's cells carry its own
-  label (as CrumpBit's labels hook).
-- **Host module:** `tools/dsp_test/modules/advfx.c` covers:
-  - `mix` 0 gives the dry exactly;
-  - the allpass chain is unit-magnitude;
-  - the comb is in tune within 3 cents across the note range;
-  - the fold is bounded;
-  - the shifter's interval is exact at steady state;
-  - every type is constant-cost (one loop per engine form);
-  - plus break builds.
+**[R4]** Moved on 2026-12-08 to `S109_P2_EXPANDED_ADV_FX.md` (the plan) and
+`S109_P2_IMPLEMENTATION.md` (the schedule). The P2 plan's §1 lists what changed from this
+section's design, each change measured.
 
 ---
 
@@ -1079,7 +971,6 @@ two-Advanced Scenes is the final gate (§9).
 |---|---|---|---|
 | `KatranVoice` (slew pitch + row byte, SRR hold ×2, polarity byte) | runtime slot (SRAM1) | ≈ +14 (1,116 → ≈ 1,130) | yes: the 1,200 B gate, 1,264 B slot reserve |
 | `DrumVoice` (constant depth, filter env amount, stored envelope) | runtime slot | +12 (712 → 724) | yes |
-| Advanced FX state | the claimed FxBuffer voice unit (DTCM) | 0 new | yes: the unit `chr` already claims |
 | Generators, Spc | — | 0 | — |
 
 No new RAM outside the existing reserves. The struct growths still need your sign-off under
@@ -1090,7 +981,8 @@ the RAM rule (D14).
 ## 8. Flash
 
 **[R3]** Superseded by §R3.2: headroom is 59,492 B after S108 P0, so D13, Q1 and Q2 are
-closed and K2 keeps its table.
+closed and K2 keeps its table. **[R4]** The staging choices below were about F1, which moved
+to S109 P2; they stay as the history of the flash question.
 
 | Item | Est. |
 |---|---|
@@ -1100,8 +992,8 @@ closed and K2 keeps its table.
 | D1–D3 (two rows, labels, code) | +0.3 KB |
 | S1, S2 | +0.1 KB |
 | A1 | ≈ 0 |
-| F1: `fld` (glue to `voiceFold`), `phs`, `cmb`, `oct` × two engine forms, controls, labels, type-aware `dpt` | +5.9 KB |
-| **Total** | **≈ +7.4 KB** |
+| F1 (**[R4]** moved to S109 P2: measured +6,528 B there) | (+5.9 KB) |
+| **Total** | **≈ +7.4 KB** (≈ +1.5 KB without F1) |
 
 735,640 → ≈ 743,000 B. Headroom 18,024 → ≈ 10.6 KB, **under the 16 KiB warning**
 (`link_budget.py`), with 0 left to spare there (D13).
@@ -1139,9 +1031,9 @@ closed and K2 keeps its table.
 | 3 | D1, D2, D3 and their funding (D6) | DR-ZERO (both new rows 0: bit-identical blocks in fm / mix / snc / rng × T+D / WFd / Spc against the step-0 build); the Drum's dearest ≤ step 0 |
 | 4 | S1, S2 | linked loops ≤ 48 / 54; SP-TONE (63 = the taps; LP side = the old law at the mapped byte); SP-RING unchanged |
 | 5 | A1 | the generator host tests, adapted; GEN-SWAP (lane automation of `mul` changes the build; `vel` in aux) |
-| 6 | F1, one type at a time (order D10) | each type ≤ `chr` on its engine; the `advfx` laws; `link_budget.py` |
+| 6 | F1: **[R4] moved to S109 P2** (its schedule, `S109_P2_IMPLEMENTATION.md`) | — |
 | 7 | Whole suite, release build, flash | `make -k -C tools/dsp_test all` (no failure beyond the known `voice_control` 14 and `alkaline` AL-OD0); `elf_s099_check`; the mixer's hot loops and inlined set unchanged |
-| 8 | Device | a Katran over a Scene change while running (soft start); the two-Advanced Scenes at 99 % (S101) with each new FX type: ≤ 144k cycles |
+| 8 | Device | a Katran over a Scene change while running (soft start). **[R4]** The two-Advanced Scenes with each new FX type moved to S109 P2 |
 
 Each DSP step is also checked against `P4_OSC_SYMS` (no other engine's loop moves). The
 Katran, `voiceSpace.c` and `BbdChorus.c` objects compile `-Ofast -fno-lto`, so they cannot
@@ -1158,7 +1050,6 @@ inlined set.
 | 3 | DR-ZERO runs in the new `modules/drum.c` (§3.4), or the step stops for §13 Q7. DR-CLAMP: `filter_freq` 127 with `filter_env_amount` 0 gives the step-0 `g` exactly (§3.3). The inlined-set diff for `DrumVoice.c` / `InstrumentManager.c`. |
 | 4 | Blocked until §13 Q5 is answered. |
 | 5 | GEN-SEED: the documented seed behaviour (§13 Q8). |
-| 6 | ADV-SWITCH: `chr` → each new type → `chr` with a signal running leaves no state from the previous type (§6.1). Each type's flash measured on its own against the §13 Q1 allocation. The inlined-set diff for `AlkalineVoice.c`. |
 | 8 | An Instrument load of a Katran over a running Katran: cut, then soft start (§2.1). Whether that is acceptable is §13 Q9. |
 
 ---
@@ -1179,10 +1070,7 @@ Q5 (b), D13 closed).
 | D6 | Drum funding (§3.4): (a) find ≥ 0.35 in the Drum's control or stop; (b) fund from K5a; (c) Basic-share budget for the Drum | (a) |
 | D7 | S1 + S2 on all four Spc engines (one shared loop); Spc patches saved with `spt` 127 become full high-pass; the init `spt` becomes 63 | yes |
 | D8 | A1 as described: the cells swap places; saved arp bytes reinterpret (no migration); reverses S106 P9 Q18 (a) | yes |
-| D9 | F1 set and type order `fld phs cmb oct` after `chr` | yes |
-| D10 | F1 build order | `fld`, `cmb`, `phs`, `oct` (cheapest first; `oct` last because it is tightest) |
-| D11 | `cmb` on the Colloid: two rings (true stereo, lowest pitch ≈ 40 Hz) or one comb on the mid (≈ 20 Hz, cheaper) | two rings if it passes the gate, the mid if not |
-| D12 | `oct`: granular two-tap shifter (clean, any source, tight) or the analog octaver (cheap, pedal character, mistracks on chords) | the shifter; the octaver is the fallback if it fails the gate |
+| D9–D12 | **[R4]** moved with F1 to `S109_P2_EXPANDED_ADV_FX.md` §10.2 (your answers recorded and applied there) | — |
 | D13 | Flash (§8): (a) accept ~10 KB headroom, (b) stage F1, (c) savings first | (b) unless you accept (a) |
 | D14 | RAM (§7): Katran +≈14 B, Drum +12 B, inside their slot reserves | approve |
 
@@ -1193,7 +1081,6 @@ Q5 (b), D13 closed).
 | D2 | K2's step: the 512 B table or `alk_exp2f()` per block (≈ +0.5 a sample) | per block (flash is the tighter limit) |
 | D4 | K5b negates `fb` **and** the band's `mk` (§2.5), not `fb` alone | yes, with both signs |
 | D7 | "the init `spt` becomes 63" cannot be done: the byte is `srt`'s (§4.1) | S2 yes; S1 waits for §13 Q5 |
-| D11 | the `cmb` rings are 2 × 1,024 (≈ 43 Hz full rate, ≈ 21.5 Hz half rate), not ≈ 1,100 | as §6.2 R2 |
 | D13 | (b) cannot keep ≥ 16 KiB (§8) | (a) or (c), after §13 Q1 |
 | D14 | Katran ≈ +15 B with K2's landing flag | approve |
 
@@ -1203,8 +1090,8 @@ Q5 (b), D13 closed).
 
 **[R3]** The full, revised list is `S109_P1_IMPLEMENTATION.md` §9. Added by revision 3:
 the Spc tone's own row and seed (the `srt` byte is `srt` only), the mix page under Spc, the
-per-row reset table, the Katran `pol` row's form, `gen_type_desc_t.seed_ignore`, and the
-Advanced FX type table.
+per-row reset table, the Katran `pol` row's form and `gen_type_desc_t.seed_ignore`.
+**[R4]** The Advanced FX type table's statements moved to `S109_P2_EXPANDED_ADV_FX.md` §11.
 
 **Under the S093 edit rule, no step edits these. The rename alone ("ANY 'torcido'
 reference … not in drafts") reaches the following:**
@@ -1222,16 +1109,13 @@ reference … not in drafts") reaches the following:**
   B comb (l. 322).
 - `ARPEGGIATOR_GENERATOR.md` §2.4, §2.6, §3 (aux = `mul`, not automatable);
   `PATTERN_GENERATORS.md` §2.3 aux row (the arp's aux example).
-- `MEMORY.md` Advanced effect page bullet and `InstrumentManager.h:328–340`'s own
-  description (types beyond `chr`); `COLLOID_MODULE_REFERENCE.md` /
-  `ALKALINE_MODULE_REFERENCE.md` Advanced sections.
+- **[R4]** The Advanced effect statements (`MEMORY.md`, the module references, the draft)
+  moved to `S109_P2_EXPANDED_ADV_FX.md` §11.
 - `MEMORY.md` Voice chain bullet (Spc: "LP1 TPT SVF output" covers Cymbal/HiHat; the Spc
   tone is now bipolar; feedback from the time tap); `101_SESSION_HANDOFF_LOG.md` §7.3 is
   history, not to be edited.
 - `INSTRUMENTS_DSP_REFERENCE.md` / `MENU_UI_SPEC.md` where they list the Drum mod / fm /
   filter pages.
-- `knowledge_files/drafts/DRAFT_COLLOID_ALKALINE_ADVANCED_FX.md`: superseded by §6 once
-  adopted (yours to move to `drafts/done/`).
 - **[R2]** `KATRAN_MODULE_REFERENCE.md` §8: "58..59 free (Part B's two rows)" (also stated
   in `KatranParameters.c` / `.h`, which the schedule edits);
   `ARPEGGIATOR_GENERATOR.md` §9 (Morph: "the aux field is never Morphed"; `mul` now is),
@@ -1262,12 +1146,7 @@ reference … not in drafts") reaches the following:**
     into aux;
   - `seq_liveArpMul6[]` is set where `gen_arpLiveNote()` returns `mul6`; check that the
     effective lane (with overlays) is what it reads.
-- **Advanced FX:**
-  - `instrumentManager_writeFxType()` clamps to `ADV_FX_COUNT − 1`; the menu asserts the
-    names' count against `ADV_FX_COUNT` (**[R2 fix]** `menu.c:14015`; the table itself is
-    `MenuText.h:428`);
-  - the Basic Colloid / Alkaline seed tables (`colloid_fx_seed[]`, `alkaline_fx_seed[]`,
-    S107 P2) keep `fx_type` `off`.
+- **Advanced FX:** **[R4]** moved to S109 P2; its schedule's §1 is the code dive.
 
 ---
 
@@ -1409,37 +1288,10 @@ which step it blocks.
   Katran.
 - **Recommendation:** (a) for this plan, and (b) only if you hear the cut as a problem.
 
-### Q10. The Advanced FX as a type table (blocks F1's structure)
+### Q10. The Advanced FX as a type table (moved)
 
-- **The problem:** with six FX types, a `switch (fxType)` would be repeated in:
-  - the writer and the unit claim (`unitsWanted`);
-  - both engines' control and render;
-  - the quiet test;
-  - the `dpt` display and the labels.
-- **Proposed structure:** the generators' pattern (S106: "a type is data"). One
-  `adv_fx_type_t` row per type:
-
-  | Field | What it holds |
-  |---|---|
-  | `init` | the type's state set-up |
-  | `units` | 0 or 1 |
-  | `control` | the per-block control |
-  | `renderMono` | Alkaline |
-  | `renderStereo` | Colloid |
-  | `tailDone` | the quiet test |
-  | the three cells' labels | and their value text |
-
-  It lives in a new `-fno-lto` object. Callers index the table by `fxType`, so a later type
-  is one row and its functions.
-- **Sub-questions:**
-  - **units per type:** a claimed unit is taken from the bus Effect's share
-    (`FxBuffer.h:47–51`). A memoryless `fld` should claim none. `phs` needs ≈ 60 B of state
-    and the Colloid has 16 B of reserve, so it claims one. OK to let `units` be 0?
-  - **half rate:** may any type run its wet at half rate, as the chorus does, to pass its
-    gate? (`cmb` reaches ≈ 21.5 Hz in stereo that way.)
-  - **the comb's note on a paraphonic Colloid:** the root `base` before the intervals?
-- **Recommendation:** yes to the table, `units` 0 allowed, half rate allowed per type, and
-  the root note.
+**[R4]** Moved to `S109_P2_EXPANDED_ADV_FX.md` §10.2, with your answer (yes to the table;
+`units` 0 allowed; half rate per type; the root note) and how it was applied.
 
 ### Q11. Make "0 = today's sound" a per-row seed rule (general; relates to Q5)
 

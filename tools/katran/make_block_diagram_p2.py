@@ -2,7 +2,7 @@
 """Write katran_block_diagram_p2.svg: Katran as discrete modules and cables.
 
 What:       page 2 of the Katran block diagram. The two cores are collapsed to
-            their essential modules (delay, TORCIDO 1 / 2, the band, the loop
+            their essential modules (delay, distortion 1 / 2, the band, the loop
             write, ring, VCA); the oscillators, the noise, the buffer read and
             the output are their own modules; every internal modulator (the
             patch LFO, the rotation LFO, CE1, CE2, the kick envelope, the run
@@ -143,15 +143,15 @@ def core(X0, name, rate, vca, osc1):
     path([(X0 + 380, Y0 + 67), (X0 + 424, Y0 + 67)])
     jack(X0 + 424, Y0 + 67, C_AUD, "", out=True)
     text(X0 + 400, Y0 + 104, "out", 10, "bold", anchor="middle")
-    # row 2: exciter mix -> torcido 2
+    # row 2: exciter mix -> distortion 2
     mini(X0 + 20, Y0 + 130, 105, 50, "EXCITER MIX", "lvA level · noi mix", "#555", "#f3f3f3")
-    mini(X0 + 150, Y0 + 130, 100, 50, "TORCIDO 2", "clip (drv)", "#ef6c00", "#fff8e6")
+    mini(X0 + 150, Y0 + 130, 100, 50, "DIST 2", "clip (drv)", "#ef6c00", "#fff8e6")
     path([(X0 + 50, Y0 + 6), (X0 + 50, Y0 + 130)], C_AUD, 1.6)
     path([(X0 + 112, Y0 + 6), (X0 + 112, Y0 + 130)], "#555555", 1.3, "3,3")
     path([(X0 + 125, Y0 + 155), (X0 + 150, Y0 + 155)])
-    # row 3: delay -> torcido 1 -> + -> F1 -> F2
+    # row 3: delay -> distortion 1 -> + -> F1 -> F2
     mini(X0 + 20, Y0 + 215, 105, 50, "DELAY", "tim (0.7–41 ms)", "#ad1457", "#fde7ef")
-    mini(X0 + 150, Y0 + 215, 100, 50, "TORCIDO 1", "drv tube bln", "#ef6c00", "#fff8e6")
+    mini(X0 + 150, Y0 + 215, 100, 50, "DIST 1", "drv tube bln", "#ef6c00", "#fff8e6")
     add(f'<circle cx="{X0 + 280}" cy="{Y0 + 240}" r="11" fill="#fff" stroke="#111" stroke-width="1.4"/>')
     text(X0 + 280, Y0 + 245, "+", 14, "bold", anchor="middle")
     mini(X0 + 305, Y0 + 215, 113, 50, "THE BAND", "cut wid ofs", "#2e7d32", "#e8f5e9")
@@ -342,7 +342,7 @@ rows = [
     (C_LFO, "PATCH LFO", "Osc 2 pos", "+ cv·lfl·24 steps", "dpt *"),
     (C_LFO, "", "Osc 2 pitch", "+ cv·lfl·0.3 semitone", "dpt *"),
     (C_LFO, "", "F1 cutoff (A, B)", "+ cv·lfl·12 semitones", "dpt *"),
-    (C_LFO, "", "TORCIDO tube (A, B)", "+ 0.15·cv·lfl", "dpt *"),
+    (C_LFO, "", "Distortion tube (A, B)", "+ 0.15·cv·lfl", "dpt *"),
     (C_LFO, "", "feedback (A, B)", "+ 0.2·inv·lfl", "dpt *"),
     (C_LFO, "", "VCA A (AMP2) / B (AMP1)", "offset 0.42 + inv / 0.42 + cv", "dpt"),
     (C_LFO, "", "its own rate, shape", "× 2^(mod·inv), warp 0.45·mod·inv", "mod"),

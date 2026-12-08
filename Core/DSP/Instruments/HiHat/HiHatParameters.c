@@ -228,11 +228,14 @@ typedef enum {
     HIHAT_PARAM_OSC1_TYPE, /* S087 B: appended; preserve all prior IDs. */
     HIHAT_PARAM_OSC1_RUN, /* S088: appended; preserve all prior IDs. */
     HIHAT_PARAM_VOICE_CHAIN, /* S089 P2: appended; preserve all prior IDs. */
+    HIHAT_PARAM_SPC_TONE,         /* S109: appended (43) */
     HIHAT_PARAM_COUNT
 } hihat_param_index_t;
 
 _Static_assert(HIHAT_PARAM_VOICE_CHAIN == HIHAT_IDX_VOICE_CHAIN,
                "HIHAT_IDX_VOICE_CHAIN must name the voice_chain row (S101 P3)");
+_Static_assert(HIHAT_PARAM_SPC_TONE == HIHAT_IDX_SPC_TONE,
+               "HIHAT_IDX_SPC_TONE must name the spc_tone row (S109)");
 _Static_assert(HIHAT_PARAM_DESCRIPTOR_COUNT == HIHAT_PARAM_COUNT,
                "HIHAT_PARAM_DESCRIPTOR_COUNT must match hihat_param_index_t");
 
@@ -384,6 +387,11 @@ const ParamDescriptor hihat_param_descriptors[] = {
      */
     /* S101 P3: a fixed selector (no step automation; the unit claim is foreground). */
     ROW_SELECT_ONOFF_FIXED_SPECIAL("voice_chain", CAT_VOICE, LONG_CHAIN, SHORT_CHN, ONOFF_TAG_VOICE_CHAIN, chainType, TYPE_UINT8, IM_SPECIAL_VOICE_CHAIN),
+    /* spc_tone: the Spc chain's tone, bipolar (S109; the Drum's row has the
+     * full description): 63 the open tone, below a low-pass, above a
+     * high-pass (voiceSpace.c vs_block()). Plain row on space.tone; a file
+     * without the key loads 63 (the per-row seed). */
+    ROW("spc_tone", CAT_SPACE, LONG_TONE, SHORT_TON, DTYPE_PM63, MOD_PM63, space.tone, TYPE_UINT8),
 };
 
 /* Runtime registry count used by InstrumentManager bounds checks. */
@@ -416,7 +424,7 @@ const instrument_menu_page_t hihat_menu_pages[] = {
      * below remains accessible.
      */
     {{ HIHAT_PARAM_LFO_RATE, HIHAT_PARAM_LFO_SYNC, HIHAT_PARAM_LFO_WAVE, HIHAT_PARAM_LFO_OFFSET, HIHAT_PARAM_LFO_RETRIGGER_VOICE, HIHAT_PARAM_LFO_POLARITY, HIHAT_PARAM_LFO_AMOUNT, HIHAT_PARAM_LFO_AMOUNT_2, HIHAT_PARAM_LFO_TARGET_VOICE, HIHAT_PARAM_LFO_TARGET_PARAM, HIHAT_PARAM_LFO_TARGET_VOICE_2, HIHAT_PARAM_LFO_TARGET_PARAM_2, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
-    {{ HIHAT_PARAM_INSTRUMENT_VOL, HIHAT_PARAM_INSTRUMENT_PAN, HIHAT_PARAM_INSTRUMENT_DECIMATION, HIHAT_PARAM_INSTRUMENT_DRIVE, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
+    {{ HIHAT_PARAM_INSTRUMENT_VOL, HIHAT_PARAM_INSTRUMENT_PAN, HIHAT_PARAM_INSTRUMENT_DECIMATION, HIHAT_PARAM_INSTRUMENT_DRIVE, HIHAT_PARAM_SPC_TONE, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
 };
 
 /* Number of instrument-owned subpages exposed for each HiHat voice page. */

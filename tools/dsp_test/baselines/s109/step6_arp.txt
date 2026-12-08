@@ -1,0 +1,10 @@
+# S109 step 6: the arp's Step Multiple becomes a lane field, vel the aux.
+
+make all: Flash 694,324 B (headroom 59,340).
+gen_arp: GA-1 .. GA-22 pass; new GEN-SWAP (mul from the lane, the aux vel
+  leaves mul6) and GEN-SEED (the arp's seed ignores lane 4's low bits; a 0
+  mask is the S106 formula; in1 is not masked).
+gen_engine, menu_genfield, scene_gen: pass (breaks caught).
+ui_os_check: no generator loop enters the DSP set; the busComp-in-mixer LTO
+  shift from the Drum step remains.
+crumpbit_cpu_check: 183.6 / 203.6.

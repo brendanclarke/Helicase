@@ -1,0 +1,20 @@
+# S109 P2: the comb's pitch (the impulse response's resonance, Goertzel scan + parabola),
+# full feedback (dpt 127), both forms; host build of advfx_proto.patch's AdvFx.c (law ADV-TUNE: 3 cents).
+clx f    41.2 peak    41.20 cents  +0.03
+clx f    55.0 peak    55.00 cents  +0.02
+clx f   110.0 peak   110.00 cents  +0.07
+clx f   220.0 peak   220.02 cents  +0.17
+clx f   440.0 peak   440.05 cents  +0.18
+clx f   880.0 peak   880.07 cents  +0.14
+clx f  1760.0 peak  1760.32 cents  +0.31
+clx f  2637.0 peak  2638.17 cents  +0.77
+clx f  3520.0 peak  3522.62 cents  +1.29
+alx f    41.2 peak    41.20 cents  +0.02
+alx f    55.0 peak    55.00 cents  +0.04
+alx f   110.0 peak   110.00 cents  +0.07
+alx f   220.0 peak   220.01 cents  +0.11
+alx f   440.0 peak   440.04 cents  +0.16
+alx f   880.0 peak   880.17 cents  +0.34
+alx f  1760.0 peak  1759.94 cents  -0.06
+alx f  2637.0 peak  2636.00 cents  -0.66
+alx f  3520.0 peak  3515.40 cents  -2.26

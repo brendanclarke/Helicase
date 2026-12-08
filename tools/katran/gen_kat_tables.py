@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate and check Core/DSP/Instruments/Katran/KatranTables.c (S103 P1).
 
-What:       writes the eight 128-entry laws and the two scalars of
+What:       writes the nine 128-entry laws and the two scalars of
             KatranTables.h from their formulas (fs = 44,108.07291666667 Hz,
             32-sample blocks); --check compares the committed file byte for
             byte.
@@ -97,7 +97,7 @@ def damp_k(r):
 
 
 def drive_gain(r):
-    """TORCIDO drive: 2^(5 r/127) (x1 .. x32)."""
+    """The loop distortion's drive: 2^(5 r/127) (x1 .. x32)."""
     return 2.0 ** (5.0 * r / 127.0)
 
 
@@ -110,6 +110,21 @@ def out_drive_gain(r):
 def out_drive_makeup(r):
     """Its make-up, gain^-0.6 (by ear: louder with drive, not x16)."""
     return out_drive_gain(r) ** -0.6
+
+
+# S109: the pitch slew (kat_slew), the Colloid's law (ColloidVoice.c
+# COL_SLEW_STEP_MAX, COL_SLEW_OCT): 0 instant (a step no interval reaches),
+# 1..127 a constant rate in log pitch from 1 octave per ms to 1 octave per
+# 10 s, as octaves per 32-sample block.
+SLEW_STEP_MAX = (BLOCK / FS) / 0.001
+SLEW_OCT = 13.2877124
+
+
+def slew_step(r):
+    """kat_slew r: octaves per block (r 0: 1e9, which always lands)."""
+    if r == 0:
+        return 1.0e9
+    return SLEW_STEP_MAX * 2.0 ** (-SLEW_OCT * (r - 1) / 126.0)
 
 
 KICK_K = 10.0 ** (-3.0 * BLOCK / (FS * 0.080))
@@ -150,6 +165,8 @@ def text():
     L += rows([f32(out_drive_gain(r)) for r in range(ROWS)])
     L += ["};", "", "const float katOutDriveMakeup[KAT_TABLE_ROWS] = {"]
     L += rows([f32(out_drive_makeup(r)) for r in range(ROWS)])
+    L += ["};", "", "const float katSlewStep[KAT_TABLE_ROWS] = {"]
+    L += rows([f32(slew_step(r)) for r in range(ROWS)])
     L += ["};", "", "const float katKickK = " + f32(KICK_K) + ";",
           "const float katFadeK = " + f32(FADE_K) + ";", ""]
     return "\n".join(L)

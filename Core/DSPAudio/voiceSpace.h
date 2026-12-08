@@ -84,13 +84,19 @@
  *                    none: then the render is the dry ramp only, mono.
  *             wi     the write position, a multiple of 32, < VSPACE_RING.
  *             time, tone, level
- *                    the row bytes of transient_freq, instrument_decimation
- *                    and instrument_drive, stored by their writers in every
- *                    chain (InstrumentManager.c) so a switch to Spc finds
- *                    them current. Spread (transient_wave) and feedback
- *                    (transient_vol) are read from the engine's transGen,
- *                    whose writers store them exactly (byte, byte / 127).
- *             lp     the tone pole's state, Q15 x 2 (the taps' mean << 15).
+ *                    the row bytes of transient_freq, spc_tone (S109: its own
+ *                    row in each engine, bound to this byte; before S109 the
+ *                    tone was the instrument_decimation byte) and
+ *                    instrument_drive, stored by their writers in every chain
+ *                    so a switch to Spc finds them current. tone is
+ *                    bipolar in the feedback (vs_block()): below 63 a
+ *                    low-pass closing toward ~600 Hz, 63 the open tone
+ *                    (the pre-S109 open setting), above 63 a high-pass
+ *                    opening toward ~3 kHz. Spread (transient_wave) and
+ *                    feedback (transient_vol) are read from the engine's
+ *                    transGen, whose writers store them exactly.
+ *             lp     the tone pole's state, Q15 x 2 (the time tap << 15; S109:
+ *                    the time tap alone, it was the two taps' mean).
  *             right  the right output block, which the mixer reads through
  *                    instrumentManager_slotRight() while the unit is held.
  * Size:       80 B (asserted in voiceSpace.c), inside the pinned 1,264 B
@@ -110,7 +116,7 @@ typedef struct {
 /*
  * Reset the state (S101 P3).
  * What:       line NULL, wi 0, lp 0, the right block silent; the row bytes
- *             take their defaults (time 64, tone 127, level 0: the row
+ *             take their defaults (time 64, tone 63 = flat (S109), level 0: the row
  *             writers overwrite them on every apply).
  * Accessors:  the four engines' *_initVoice().
  */

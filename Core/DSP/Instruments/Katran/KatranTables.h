@@ -11,9 +11,12 @@
  *                       127 .. 32 bars at 0, the 21 stops exact (S105 P1 A2);
  *                       katPlfoStopRow[21] the stops' rows (fastest first).
  *   katDampK[128]       the arena damping one-pole: open (1.0) .. ~300 Hz.
- *   katDriveGain[128]   TORCIDO drive: 2^(5 x drv / 127) (x1 .. x32).
+ *   katDriveGain[128]   the loop distortion's drive: 2^(5 x drv / 127) (x1 .. x32).
  *   katOutDriveGain[128] / katOutDriveMakeup[128]  the output drive: x1 .. x16
  *                       in, gain^-0.6 out (S105 P1 A5).
+ *   katSlewStep[128]    the pitch slew (S109, kat_slew): octaves per block,
+ *                       1 octave/ms at 1 .. 1 octave/10 s at 127 (the
+ *                       Colloid's law); [0] = 1e9, which always lands.
  *   katKickK, katFadeK  scalars: the kick's 80 ms and the fade's 20 ms decay.
  *
  * Why:        no exp/log per block where a table serves (the colEgK[] rule).
@@ -39,6 +42,7 @@ extern const float    katDampK[KAT_TABLE_ROWS];
 extern const float    katDriveGain[KAT_TABLE_ROWS];
 extern const float    katOutDriveGain[KAT_TABLE_ROWS];
 extern const float    katOutDriveMakeup[KAT_TABLE_ROWS];
+extern const float    katSlewStep[KAT_TABLE_ROWS];
 extern const float    katKickK;
 extern const float    katFadeK;
 

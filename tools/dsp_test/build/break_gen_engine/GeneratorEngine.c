@@ -103,7 +103,8 @@ static uint16_t gen_probePasses;
 
 /* off: no fields, no build (S106 P7). */
 const gen_type_desc_t gen_typeOff = {
-    "off", "Off     ", 0, 0u, 0u, { 0u, 0u, 0u, 0u }, 0, 0
+    "off", "Off     ", 0, 0u, 0u, { 0u, 0u, 0u, 0u }, 0, 0,
+    { 0u, 0u, 0u, 0u, 0u }
 };
 
 /*
@@ -441,6 +442,20 @@ uint8_t gen_rand8(uint32_t seed, uint8_t k)
     return (uint8_t)x;
 }
 
+/* Contract: GeneratorEngine.h (S109). */
+uint32_t gen_buildSeed(const gen_type_desc_t *d, uint8_t track, uint8_t scene,
+                       const uint8_t lane[GEN_LANES])
+{
+    uint8_t l[GEN_LANES];
+    uint8_t i;
+
+    for (i = 0u; i < GEN_LANES; i++)
+        l[i] = (uint8_t)(lane[i] & (d ? (uint8_t)~d->seed_ignore[i] : 0xFFu));
+    return ((uint32_t)track << 24) ^ ((uint32_t)scene << 16) ^
+           ((uint32_t)l[0] << 8) ^ l[1] ^ ((uint32_t)l[2] << 4) ^
+           ((uint32_t)l[3] << 12) ^ ((uint32_t)l[4] << 20);
+}
+
 /*
  * The aux field (S106 P9, Step Multiple; S106_P9_REVISIONS.md §10.2;
  * contract in GeneratorEngine.h).
@@ -652,9 +667,7 @@ static void gen_rebuildTrack(uint8_t track)
     ctx.scene = scene;
     ctx.len = len;
     ctx.lane = lane;
-    ctx.seed = ((uint32_t)track << 24) ^ ((uint32_t)scene << 16) ^
-               ((uint32_t)lane[0] << 8) ^ lane[1] ^ ((uint32_t)lane[2] << 4) ^
-               ((uint32_t)lane[3] << 12) ^ ((uint32_t)lane[4] << 20);
+    ctx.seed = gen_buildSeed(d, track, scene, lane);
     ctx.trig = trig;
     ctx.spec = gen_spec[track];
     ctx.aux = gen_auxGet(scene, track);        /* S106 P9: Step Multiple */

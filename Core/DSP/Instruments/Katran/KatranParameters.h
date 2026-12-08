@@ -1,13 +1,14 @@
 /*
  * KatranParameters.h (S103 P1).
  *
- * What:       the registry-facing exports of KatranParameters.c: the 58
- *             descriptor rows (S105 P1: reorganised, §A1.4), their count,
+ * What:       the registry-facing exports of KatranParameters.c: the 60
+ *             descriptor rows (S105 P1: reorganised, §A1.4; S109: kat_slew 58,
+ *             kat_polarity 59), their count,
  *             the eight voice pages, the display label, the type flags and the
  *             inactive-cell test.
  * Why:        InstrumentManager's instrument_registry[] imports them, as it
  *             imports the other engines' tables.
- * KATRAN_PARAM_DESCRIPTOR_COUNT 58: 21 platform rows + 37 Katran rows.
+ * KATRAN_PARAM_DESCRIPTOR_COUNT 60: 21 platform rows + 39 Katran rows.
  * KATRAN_PARAM_FX_FIRST          60: the first index reserved for the later
  *                                insert effect (fx_type, fx_rate, fx_depth,
  *                                fx_mix; P§9). The Basic table must end at or
@@ -29,7 +30,7 @@
 #include "InstrumentManager.h"
 #include "KatranVoice.h"
 
-#define KATRAN_PARAM_DESCRIPTOR_COUNT  58u
+#define KATRAN_PARAM_DESCRIPTOR_COUNT  60u
 #define KATRAN_PARAM_FX_FIRST          60u
 #define KATRAN_MENU_PAGE_COUNT         8u
 #define KATRAN_INSTRUMENT_TYPE_FLAGS   INSTRUMENT_FLAG_BASIC

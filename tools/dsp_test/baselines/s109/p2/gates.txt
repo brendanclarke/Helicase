@@ -1,0 +1,54 @@
+# S109 P2 prototype: every gate on the prototype image (see advfx_cpu.txt for the images).
+## ui_os_check (UIOSBASE=baselines/s109/ui_os_step6)
+MISSING crumpBit_runGrain x1 (218 instructions): ldrh.w r2, [r5, #86] @ 0x56 ; mov.w sl, fp, lsl #16 ; ldr.w r1, [r9, #8] ; ldrb.w r0, [r5, #44] @ 0x2c ; str r2
+MISSING crumpBit_runGrain x1 (195 instructions): cmp r3, #3 ; bls.w +EXIT ; ldr r2, [pc, #636] @ (+EXIT) ; add.w r2, r2, r3, lsl #2 ; vldr s15, [r2] ; vmul.f32 
+MISSING crumpBit_runGrain x1 (192 instructions): vmul.f32 s15, s10, s15 ; vmov.f32 s14, #0 @ ADDR 2.0 ; ldrb.w r2, [r5, #74] @ 0x4a ; vsub.f32 s12, s9, s14 ; vm
+MISSING crumpBit_runGrain x1 (199 instructions): vmov.f32 s14, #0 @ ADDR 2.0 ; ldrb.w r2, [r5, #74] @ 0x4a ; vsub.f32 s12, s9, s14 ; vminnm.f32 s15, s12, s15 ; 
+MISSING crumpBit_runGrain x1 (201 instructions): vmov.f32 s14, #0 @ ADDR 2.0 ; ldrb.w r2, [r5, #74] @ 0x4a ; vsub.f32 s12, s9, s14 ; vminnm.f32 s15, s12, s15 ; 
+MISSING crumpBit_runGrain x1 (296 instructions): ldrsh.w r4, [r5, #76] @ 0x4c ; ldrsh.w r0, [r5, #78] @ 0x4e ; lsls r3, r4, #4 ; cmp r4, #0 ; str r3, [sp, #12] 
+MISSING crumpBit_runGrain x1 (320 instructions): ldr r3, [sp, #88] @ 0x58 ; cmp r3, #0 ; beq.w +976 ; cmp r7, #0 ; bne.w +976 ; ldr r3, [sp, #4] ; str r7, [sp, 
+RENAMED crumpBit_runGrain x1 (35 instructions): ldr r3, [sp, #4] ; rsb r6, r3, #129 @ 0x81 ; ldr r3, [sp, #28] ; add r6, r3 ; adds r3, r6, r4 ; str r3, [sp, #..
+RENAMED crumpBit_runGrain x1 (19 instructions): movs r3, #0 ; str r3, [r5, #64] @ 0x40 ; b.n +EXIT ; movs r4, #1 ; b.n +EXIT ; ldr r3, [sp, #4] ; vldr s6, [pc..
+RENAMED crumpBit_runGrain x1 (108 instructions): ldr r3, [sp, #108] @ 0x6c ; vmov.f32 s9, s3 ; strb.w r4, [r5, #97] @ 0x61 ; vmov.f32 s3, s4 ; ldr r4, [sp, #56.
+RENAMED crumpBit_runGrain x1 (84 instructions): ldr r6, [sp, #112] @ 0x70 ; cbnz r6, +22 ; ldr r6, [sp, #4] ; ldr r7, [sp, #60] @ 0x3c ; cmp r6, r7 ; bhi.w +E..
+RENAMED crumpBit_runGrain x1 (143 instructions): ldr r3, [sp, #108] @ 0x6c ; vmov.f32 s9, s3 ; strb.w r4, [r5, #97] @ 0x61 ; vmov.f32 s3, s4 ; ldr r4, [sp, #56.
+RENAMED mixer_calcNextSampleBlock x1 (16 instructions): cmp r0, r3 ; str.w r3, [fp, #80] @ 0x50 ; add r3, r7 ; bhi.w +EXIT ; ldrsh.w r0, [fp, #72] @ 0x48 ; vmov
+elf_loops: 178 baseline loops, 165 exact, 6 renamed, 7 missing; 178 loops now
+## the same on the base image
+elf_loops: 178 baseline loops, 178 exact, 0 renamed, 0 missing; 178 loops now
+## ui_os paths: prototype against base
+identical
+## crumpBit_runGrain (the ui_os MISSING / RENAMED fragments): every loop path, base / prototype
+base instructions 1495 loop paths [[114, 112, 112, 110], [109, 107, 107, 105]] per-block 853
+prototype instructions 1494 loop paths [[114, 112, 112, 110], [109, 107, 107, 105]] per-block 853
+## mixer hot loops (elf_hotloops, base dump against prototype dump)
+elf_hotloops: 37 hot loops equal, 0 shrank, 0 grew (12 other fragments not compared)
+## elf_p4_check
+elf_loops: 84 baseline loops, 84 exact, 0 renamed, 0 missing; 84 loops now
+elf_hotloops: 37 hot loops equal, 0 shrank, 0 grew (12 other fragments not compared)
+## elf_s099_check
+elf_loops: 16 baseline loops, 16 exact, 0 renamed, 0 missing; 16 loops now
+## colloid_cpu (count 6)
+pwm6-par: loops 323.2 + per block 2482/32 = 400.8
+clx-pwm6-par: 400.8 + 46.8 = 447.6
+## katran_cpu
+katran: loops 291.0 + per block 2726/32 = 376.2
+## crumpbit_cpu
+crumpbit cpu: worst 183.6 <= cap 184
+crumpbit cpu: feed worst 203.6 <= feed cap 204
+## space_cpu
+dly:	= 234.5 (cap 252.0)
+rvb:	= 189.5 (cap 191.8)
+ech:	= 205.5 (cap 210.5)
+## Drum_calcVoiceAsync per block (base 79)
+Drum_calcVoiceAsync: per-block longest 79, loops 0; calls ['__osc_setFreq_veneer', 'slopeEg2_calc']
+## link_budget: base / prototype
+Flash : 694,572 / 753,664 B used, headroom 59,092 B
+Flash : 701,100 / 753,664 B used, headroom 52,564 B
+ITCM  : 15,416 / 16,384 B
+DTCM  : statics 4,396 B
+FXBUF : 126,656 B at 0x20001140 (min 122,880, margin 3,776)
+## RAM: every RAM symbol's size (nm -S, types b B d D), summed: base / prototype
+301397
+301397
+(.bss section 428,008 -> 428,000 B: alignment padding from the object order; no variable changed)

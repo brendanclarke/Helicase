@@ -1,0 +1,12 @@
+# S109 step 3: the Drum host harness (modules/drum.c).
+
+make -C tools/dsp_test drum DRUM_RECORD=1: records 144 configuration CRCs
+  (4 mod modes x stock/typed x T+D/WFd/Spc x rst/fre/itp x filter_freq
+  64/127) into baselines/s109/drum_zero.txt.
+make -C tools/dsp_test drum: "drum: DR-ZERO OK" (the harness reproduces
+  itself run to run).
+Sanity: no configuration's CRC is the all-zero CRC (d6bcc5ba); 126 distinct
+  CRCs of 144. The harness compiles the real DrumVoice.c with Decay,
+  SlopeEg2, SnapEg, ResonantFilter, transient, distortion, BufferTools,
+  one-pole, dither, voiceFold(+tables), voiceSpace(+tktFbLpK) and the real
+  Oscillator host build over platform stubs.

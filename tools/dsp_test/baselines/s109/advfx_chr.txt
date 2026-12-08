@@ -1,0 +1,10 @@
+# S109 step 0: the chorus as the Advanced slot's baseline (gate: a new type
+# must not exceed these).
+# Colloid clx chorus, from colloid_cpu_check (pwm6-par + the chorus add-on):
+clx-chr: 400.8 + 46.9 = 447.7
+# Alkaline alx chorus: bbdChorus_renderAlkaline loops 33 per output sample,
+# bbdChorus_control per block 142.
+alx-chr: loops 33.0 + per block 142/32 = 37.4
+# (MEMORY.md quotes 47.0 / 47.8 a sample for the chorus's own share; the
+# advfx_cpu gate compares each type against the chorus measured on the same
+# tool and ELF, so the absolute form above is what matters here.)

@@ -1,0 +1,8 @@
+# S109 step 2c: K4, sample-rate reduction beside ring / FM.
+
+make all: Flash 693,836 B (headroom 59,828).
+katran_cpu_check: loops 291.0 + 2,714/32 = 375.8 (gate 380; was 373.0).
+  delay A/B 16/17 16/17 per iteration (the SRR form +1).
+katran host suite: all laws pass, KA-SRR included; katran_break_srr caught
+  (law KA-SRR fails when the hold is frozen).
+MenuText/menu asserts: katRingModeNames lists rng fmA fmB fAB srA srB sAB.

@@ -79,24 +79,28 @@ static void build(void)
 }
 
 /* Track 0 on Scene 0: type arp, ato on; lanes from the field values. */
+static uint8_t host_mul;    /* S109: mul in lane 4's low bits */
 static void setLanes(uint8_t in1, uint8_t in2, uint8_t in3, uint8_t oct,
                      uint8_t nln, uint8_t dir, uint8_t vel)
 {
-    host_gen[0].type[0] = 0x81u;
+    host_gen[0].type[0] = (uint8_t)(0x81u | (vel << GEN_AUX_SHIFT));
     host_gen[0].lane[0][0] = in1;
     host_gen[0].lane[0][1] = in2;
     host_gen[0].lane[0][2] = in3;
     host_gen[0].lane[0][3] = (uint8_t)((oct << 4) | nln);
-    host_gen[0].lane[0][4] = (uint8_t)((dir << 4) | vel);
+    host_gen[0].lane[0][4] = (uint8_t)((dir << 4) | host_mul);
     memcpy(host_gen[0].lane_morph[0], host_gen[0].lane[0], GEN_LANES);
     gen_sceneSettingChanged(0u, 0u);
 }
 
-/* S106 P9 Step Multiple: the aux value (gen_arpMulNames[] index) in the
- * type byte's bits 3..6, keeping arp and ato. */
+/* S109 Step Multiple: lane 4's low bits (gen_arpMulNames[] index), keeping
+ * the dir and the arp / ato bits. */
 static void setMul(uint8_t idx)
 {
-    host_gen[0].type[0] = (uint8_t)(0x81u | (idx << GEN_AUX_SHIFT));
+    host_mul = (uint8_t)(idx & 0x0Fu);
+    host_gen[0].lane[0][4] =
+        (uint8_t)((host_gen[0].lane[0][4] & 0xF0u) | host_mul);
+    memcpy(host_gen[0].lane_morph[0], host_gen[0].lane[0], GEN_LANES);
     gen_sceneSettingChanged(0u, 0u);
 }
 
@@ -631,21 +635,27 @@ int main(void)
                gen_readStep(0u, 4u, &sp) == 0u, "GA-21 a plain input");
     }
 
-    /* GA-22 (S106 P9 Step Multiple): the aux field is the arp's Step
-     * Multiple: seven values in length order, default 1; the live note
-     * carries mul6; a stored value past the count reads as the last. */
+    /* GA-22 (S109): the aux field is the velocity pattern (16 values); the
+     * Step Multiple is lane 4's low bits (seven values in length order); the
+     * live note carries mul6 from the lane; a stored value past the count
+     * reads as the last. */
     {
         gen_arp_live_note_t o;
         const uint8_t k1[1] = { 60u };
         static const uint8_t want6[7] = { 6u, 8u, 9u, 12u, 16u, 18u, 27u };
+        const gen_field_desc_t *mul = &gen_arpFields[ARP_F_MUL];
         char t[3];
         uint8_t m;
 
-        EXPECT(gen_typeArp.aux == &gen_arpAux && gen_arpAux.count == 7u &&
-               gen_arpAux.def == 0u, "GA-22 the aux descriptor");
-        gen_fieldText3(&gen_arpAux, 1u, t);
+        EXPECT(gen_typeArp.aux == &gen_arpAux && gen_arpAux.count == 16u &&
+               gen_arpAux.def == 0u && strcmp(gen_arpAux.name3, "vel") == 0,
+               "GA-22 the aux descriptor is vel");
+        EXPECT(mul->lane == 4u && mul->count == 7u &&
+               (mul->flags & GEN_FIELD_ORDERED) != 0u &&
+               strcmp(mul->name3, "mul") == 0, "GA-22 mul is lane 4, ordered");
+        gen_fieldText3(mul, 1u, t);
         EXPECT(memcmp(t, " 2t", 3) == 0, "GA-22 1 shows 2t");
-        gen_fieldText3(&gen_arpAux, 6u, t);
+        gen_fieldText3(mul, 6u, t);
         EXPECT(memcmp(t, " 3d", 3) == 0, "GA-22 6 shows 3d");
         host_resetPatterns();
         setLanes(IV(0), OFF, OFF, 0u, 15u, ARP_DIR_UP, 0u);
@@ -660,7 +670,39 @@ int main(void)
         setMul(0u);
     }
 
+    /* GEN-SWAP (S109): mul comes from the lane, vel from the aux: changing
+     * the aux velocity leaves mul6 alone, changing the lane multiple moves
+     * it. GEN-SEED: the arp's seed ignores lane 4's low bits; a 0 mask is
+     * the S106 formula. */
+    {
+        gen_arp_live_note_t o;
+        const uint8_t k1[1] = { 60u };
+        uint8_t a[GEN_LANES] = { 1u, 2u, 3u, 0x10u, 0x30u };
+        uint8_t b[GEN_LANES];
+
+        host_resetPatterns();
+        setLanes(IV(0), OFF, OFF, 0u, 15u, ARP_DIR_UP, 0u);
+        setMul(3u);
+        EXPECT(gen_arpLiveNote(0u, k1, 1u, 90u, 0u, &o) == 1u && o.mul6 == 12u,
+               "GEN-SWAP mul from the lane");
+        setLanes(IV(0), OFF, OFF, 0u, 15u, ARP_DIR_UP, 7u);
+        EXPECT(gen_arpLiveNote(0u, k1, 1u, 90u, 0u, &o) == 1u && o.mul6 == 12u,
+               "GEN-SWAP the aux vel leaves mul6 alone");
+        memcpy(b, a, sizeof(a));
+        b[4] = (uint8_t)((b[4] & 0xF0u) | 5u);
+        EXPECT(gen_buildSeed(&gen_typeArp, 0u, 0u, a) ==
+               gen_buildSeed(&gen_typeArp, 0u, 0u, b), "GEN-SEED mul is masked");
+        EXPECT(gen_buildSeed(NULL, 1u, 2u, a) ==
+               (((uint32_t)1u << 24) ^ ((uint32_t)2u << 16) ^
+                ((uint32_t)a[0] << 8) ^ a[1] ^ ((uint32_t)a[2] << 4) ^
+                ((uint32_t)a[3] << 12) ^ ((uint32_t)a[4] << 20)),
+               "GEN-SEED the S106 formula");
+        b[0]++;
+        EXPECT(gen_buildSeed(&gen_typeArp, 0u, 0u, a) !=
+               gen_buildSeed(&gen_typeArp, 0u, 0u, b), "GEN-SEED in1 is not masked");
+        setMul(0u);
+    }
+
     printf("gen_arp: %s\n", failures ? "FAIL" : "GA-1 .. GA-22 pass");
     return failures ? 1 : 0;
 }
-

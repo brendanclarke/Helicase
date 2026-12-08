@@ -1340,6 +1340,58 @@ static void instrumentManager_seedFamilyRows(kit_instrument_slot_t *slot,
     }
 }
 
+/*
+ * Per-row reset values (S109).
+ *
+ * What:       instrumentManager_rowSeeds[]: { type, row, value } for the rows
+ *             whose reset value is not 0; instrumentManager_seedRows() writes
+ *             each of the slot type's entries into the Normal, Morph and
+ *             interpolation images after the reset's own zeroing.
+ *             Entries: the Spc tone (spc_tone = 63, flat) of Drum, Snare,
+ *             Cymbal and HiHat.
+ * Why:        every load stages through instrumentManager_resetSlot() and then
+ *             overwrites only the keys the file has, so a row's reset value is
+ *             what a file without its key loads. "0 = today's sound" forces
+ *             new rows to be unipolar; a seed lets a bipolar row load at its
+ *             centre. Rows already shipped keep 0. No migration: a seed only
+ *             affects files that lack the key. The S107 P2 family seed
+ *             (instrumentManager_seedFamilyRows(), rows a family member holds
+ *             beyond its own count) stays as it is.
+ * Cost:       flash only (3 B a row); the loop runs at a reset (foreground).
+ * Accessors:  instrumentManager_resetSlot().
+ * Affiliates: the *_IDX_SPC_TONE macros (each engine's Parameters.h);
+ *             tools/dsp_test/modules/storage_family.c SF-ROWSEED.
+ */
+typedef struct {
+    uint8_t type;
+    uint8_t row;
+    uint8_t value;
+} instrument_row_seed_t;
+
+static const instrument_row_seed_t instrumentManager_rowSeeds[] = {
+    { INSTRUMENT_TYPE_DRM, DRUM_IDX_SPC_TONE,   63u },
+    { INSTRUMENT_TYPE_SNR, SNARE_IDX_SPC_TONE,  63u },
+    { INSTRUMENT_TYPE_CYM, CYMBAL_IDX_SPC_TONE, 63u },
+    { INSTRUMENT_TYPE_HAT, HIHAT_IDX_SPC_TONE,  63u },
+};
+
+static void instrumentManager_seedRows(kit_instrument_slot_t *slot,
+                                       instrument_type_t type)
+{
+    uint8_t i;
+
+    for (i = 0u; i < (uint8_t)(sizeof(instrumentManager_rowSeeds) /
+                               sizeof(instrumentManager_rowSeeds[0])); i++) {
+        const instrument_row_seed_t *const s = &instrumentManager_rowSeeds[i];
+
+        if (s->type != (uint8_t)type)
+            continue;
+        slot->parameter_images.instrument_parameters[s->row] = s->value;
+        slot->parameter_images.morph_instrument_parameters[s->row] = s->value;
+        slot->parameter_images.morph_interpolation[s->row] = s->value;
+    }
+}
+
 void instrumentManager_resetSlot(struct kit_instrument_slot *raw_slot,
                                  instrument_type_t type)
 {
@@ -1403,6 +1455,8 @@ void instrumentManager_resetSlot(struct kit_instrument_slot *raw_slot,
      * file with fx_* rows then overwrites.
      */
     instrumentManager_seedFamilyRows(slot, type);
+    /* S109: rows whose reset value is not 0 (instrumentManager_rowSeeds[]). */
+    instrumentManager_seedRows(slot, type);
 }
 
 /*
@@ -3084,12 +3138,11 @@ void instrumentManager_recalcSlotFilter(uint8_t slot)
     switch (instrumentManager_slotType(slot)) {
     case INSTRUMENT_TYPE_DRM: {
         DrumVoice *voice = instrumentManager_drumRuntime(slot);
-        if (voice) {
-            if (voice->runMode != OSC_RUN_RST)
-                SVF_recalcFreqSlew(&voice->filter);
-            else
-                SVF_recalcFreq(&voice->filter);
-        }
+        /* S109: the Drum's coefficient includes the mod envelope's cutoff
+         * amount (Drum_recalcFilter(): fre / itp slewed, rst instant, as
+         * below; amount 0 is today's g) */
+        if (voice)
+            Drum_recalcFilter(voice);
         break; }
     case INSTRUMENT_TYPE_SNR: {
         SnareVoice *voice = instrumentManager_snareRuntime(slot);
@@ -3470,6 +3523,27 @@ uint8_t instrumentManager_cellInactive(uint8_t slot, const ParamDescriptor *desc
         const KatranVoice *kat = instrumentManager_katranRuntime(slot);
 
         return kat ? katranParameters_cellInactive(kat, descriptor) : 0u;
+    }
+    /*
+     * S109: the drum family's chain-dependent cells. Under Spc the SRR is off
+     * (instrumentManager_slotUsesSrr()), so instrument_decimation (srt) has no
+     * effect; in T+D and WFd the Spc tone (spc_tone) has none. Keyed by the
+     * binding kind and the file key, as menu_spaceRole().
+     */
+    if (descriptor) {
+        const instrument_type_t e = instrumentManager_typeEngine(instrumentManager_slotType(slot));
+
+        if (e == INSTRUMENT_TYPE_DRM || e == INSTRUMENT_TYPE_SNR ||
+            e == INSTRUMENT_TYPE_CYM || e == INSTRUMENT_TYPE_HAT) {
+            const uint8_t spc = (uint8_t)(instrumentManager_slotVoiceChain(slot) ==
+                                          VOICE_CHAIN_SPACE);
+
+            if (descriptor->runtime.kind == INSTRUMENT_BIND_SLOT_DECIMATION)
+                return spc;
+            if (strcmp(descriptor->file_key, "spc_tone") == 0)
+                return (uint8_t)!spc;
+            return 0u;
+        }
     }
     if (!descriptor ||
         instrumentManager_typeEngine(instrumentManager_slotType(slot)) != INSTRUMENT_TYPE_COL)
@@ -6390,17 +6464,13 @@ static uint8_t instrumentManager_writeRuntimeInternal(
         return 1u;
 
     case INSTRUMENT_BIND_SLOT_DECIMATION: {
-        VoiceSpace *sp;
-
         if (slot >= INSTRUMENT_SLOT_COUNT)
             return 0u;
+        /* S109: srt only; the Spc tone is its own row (spc_tone, bound to the
+         * voice's space.tone). The mixer runs no SRR for an Spc slot, so this
+         * byte has no effect under Spc (its cell shows "---" there). */
         mixer_decimation_rate[slot] =
             valueShaperI2F((uint8_t)((value > 127u) ? 127u : value), -0.7f);
-        /* S101 P3: the Spc chain's tone, `spt` (stored in every chain; the
-         * mixer runs no SRR for an Spc slot) */
-        sp = instrumentManager_space(slot);
-        if (sp)
-            sp->tone = (uint8_t)((value > 127u) ? 127u : value);
         return 1u; }
 
     case INSTRUMENT_BIND_VELOCITY_AMOUNT:

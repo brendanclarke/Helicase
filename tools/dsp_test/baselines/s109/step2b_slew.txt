@@ -1,0 +1,9 @@
+# S109 step 2b: K2, the pitch slew (kat_slew).
+
+gen_kat_tables.py: wrote KatranTables.c (katSlewStep[128]); --check matches.
+make all: Flash 693,284 B (headroom 60,380).
+katran_cpu_check: loops 289.5 + 2,672/32 = 373.0 (was 372.4).
+special_tags: 490 rows, 0 mismatches; make_init_kat --check: 59 rows.
+katran host suite: all laws pass, including KA-SLEW (slw 0 lands and matches
+  the base pitch and incB; the first trigger lands; slw 64 moves by
+  katSlewStep[64] a block and lands).

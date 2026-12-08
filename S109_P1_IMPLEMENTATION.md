@@ -11,6 +11,11 @@ image (694,172 B, headroom 59,492 B). **Every line number below is for that tree
 for this schedule. Of the files this schedule edits, S108 changed only `mixer.c` (not edited
 here) and `tools/dsp_test/Makefile`; their lines are read from the current text.
 
+**[P2 move, 2026-12-08]** The Advanced FX (F1: §6, steps 7 and 8, C74–C97) moved to its own
+schedule, `S109_P2_IMPLEMENTATION.md` (plan: `S109_P2_EXPANDED_ADV_FX.md`). F1's lines in §0,
+§1.2, §1.3, §7, §8, §9, §10 and §11 now point there. The logs (§12–§14) are history and are
+unchanged; they record that F1 was not built here.
+
 **Status:** schedule, **not applied**. No source file was changed by this work. One compile
 probe (a scratch file outside the tree, the firmware's exact flags) measured struct offsets
 (§1.1).
@@ -19,8 +24,8 @@ probe (a scratch file outside the tree, the firmware's exact flags) measured str
 - the CPU ceiling (S089 P2): no per-sample cost may increase without an equal or larger
   measured saving; per-block work counts as (control + entry/exit) / 32, VDIV counted
   separately (S093);
-- every engine stays inside its own budget: Katran 380, Spc loops 48 / 54, each Advanced FX
-  type ≤ the chorus on its engine, the Drum's dearest path no higher than step 0;
+- every engine stays inside its own budget: Katran 380, Spc loops 48 / 54, the Drum's dearest
+  path no higher than step 0 (the Advanced FX rule moved to S109 P2);
 - constant CPU: a selector's slot is charged for its dearest value;
 - new rows are appended; a file without a new key loads the row's reset value (0, or the new
   per-row seed); no migration;
@@ -49,15 +54,14 @@ block shown with a **modify** replaces the block that is there.
 | 4 | Drum D1, D2, D3 and the funding | Drum voice/params, InstrumentManager, labels | DR-ZERO, DR-CLAMP; Drum dearest path ≤ step 0 (VDIV separate) |
 | 5 | Spc S1 + S2, `spc_tone` rows, per-row seed | voiceSpace, four engines' params, InstrumentManager, menu | Spc loops ≤ 48 / 54; SP laws; SF-ROWSEED |
 | 6 | Arp A1 with the seed mask | Generator engine / arp, tests | GA suite (adapted); GEN-SWAP, GEN-SEED |
-| 7 | Advanced FX frame (table, chr through it) | `AdvFx.c/.h`, BbdChorus, InstrumentManager, menu | chr ≤ step 0 on both engines; CH laws |
-| 8 | Advanced FX types `fld`, `cmb`, `phs`, `oct` (one at a time) | `AdvFx.c`, tables, tests | each type ≤ chr on its engine; ADV laws |
+| 7–8 | **Moved to S109 P2** (the Advanced FX frame and types: `S109_P2_IMPLEMENTATION.md`) | — | — |
 | 9 | Whole suite, release build, flash | — | §7, step 9 |
 | 10 | Device | — | §8 |
 
 After every firmware step: `make all`, `make -C tools/dsp_test ui_os_check
 UIOSBASE=baselines/s109/ui_os`, `crumpbit_cpu_check` and `space_cpu_check`. The two checks
 are there because S108 P0 measured that CrumpBit's grain loop changes form when LTO places
-code differently, at 183.6 against its 184 cap; steps 4, 6 and 7 edit files inside the LTO
+code differently, at 183.6 against its 184 cap; steps 4 and 6 edit files inside the LTO
 unit.
 
 ---
@@ -109,13 +113,7 @@ unit.
   (`:112–115`), read at `:464` and `:728–731`. The seed is formed at `GeneratorEngine.c:655–657`
   and again at `GeneratorArp.c:712–714`. `gen_setType()` (`GeneratorEngine.c:930–975`) takes
   every default from the type's tables, so it needs no change.
-- **Advanced FX.**
-  - The writer is `InstrumentManager.c:5599–5620`, the bind `:5558–5577`, the claim at reset
-    `:726–732`.
-  - The quiet tests are `:2457` and `:2502`; the async `:3250–3256` and `:3273–3277`; the sync
-    `:3331–3335` and `:3371–3380`.
-  - The names are `MenuText.h:428–433`; the `dpt` names `menu.c:3624–3630`; the assert
-    `menu.c:14015–14016`.
+- **Advanced FX.** Moved to S109 P2; its schedule's §1 has the anchors in today's tree.
 - **Tooling.**
   - `storage_family` extracts `instrumentManager_resetSlot` (`tools/dsp_test/Makefile:1307–1318`),
     so the reset's new helper must be extracted with it.
@@ -133,6 +131,11 @@ unit.
 | alx chorus | 47.8 | `elf_looppath.py` on `bbdChorus_renderAlkaline` + `elf_blockpath.py` on `bbdChorus_control` (method of `ALKALINE_MODULE_REFERENCE.md` §7) |
 | CrumpBit worst / Space | 183.6 / unchanged | `crumpbit_cpu_check`, `space_cpu_check` |
 | Flash | 694,172 B | `link_budget.py` |
+
+**[P2 move]** The two chorus rows were F1's baselines. S109 P2 re-measures them (its plan §2.1):
+Colloid 46.91 and Alkaline 47.75 a sample on the tree after §14. The step-0 record
+`advfx_chr.txt`'s `alx-chr 37.4` line is wrong: it counts one of the three half-rate passes at
+full rate.
 
 ---
 
@@ -2019,834 +2022,11 @@ places).
 
 ---
 
-## 6. Advanced Colloid / Alkaline FX (steps 7 and 8)
-
-### 6.1 Structure
-
-- **The table.** A new `-fno-lto`, `-Ofast` object, `Core/DSP/Instruments/Chorus/AdvFx.c`, owns
-  the type table `advFxTypes[]`: one row per `fx` value. The chorus is row 1, through its
-  existing functions. Each new type is a row plus its functions, and every caller indexes the
-  table by the voice's `fxType` (plan Q10).
-- **Units and state.** Every "on" type claims the slot's one FxBuffer voice unit, and its
-  state lives in the unit (at `ADVFX_STATE_OFS` = 2,064, ≤ 288 B, as the chorus). So:
-  - there is no new RAM;
-  - a type change between two "on" types keeps the unit (no bus Effect reseat). It only runs
-    the incoming type's `init()`, which clears the unit.
-- **Steps.**
-  - Step 7 builds the frame with the chorus as the only "on" row, and gates that the chorus
-    costs what it did.
-  - Step 8 adds `fld`, `cmb`, `phs`, `oct` in that order (plan D10), one type per sub-step,
-    each with its own gate.
-
-### 6.2 New files
-
-#### C74 — **add** `Core/DSP/Instruments/Chorus/AdvFx.h`
-
-```c
-/*
- * AdvFx.h - the Advanced types' insert effect, as a type table (S109).
- *
- * What:       advFxTypes[fx] is the effect type fx (ADV_FX_*, InstrumentManager.h)
- *             as data: whether it claims a voice unit, and its functions:
- *               init(unit, mono, dpt)          clear the unit, seed the state
- *                                              (foreground, the fx writer);
- *               control(unit, ctl)             the block's control (render
- *                                              context, the slot's async);
- *               renderMono(unit, left, right)  the Alkaline: mono in (left),
- *                                              stereo out (left, right);
- *               renderStereo(unit, l, r, src)  the Colloid: stereo in place
- *                                              (src BBD_SRC_LR / _MID);
- *               tailDone(unit)                 1 once the host has been quiet
- *                                              long enough for the wet to end;
- *             and the menu's view of the three common rows (dpt, rte, mix):
- *               label3[row] / label8[row]      the cell's short and long names
- *                                              (NULL: the descriptor's own);
- *               valueText3(row, value, out)    the value text (0: the dtype's).
- *             Row 0 (off) claims nothing and has no functions; callers reach
- *             the functions only while a unit is bound (fx not off).
- * Why:        S109 adds four effects to the chorus (plan §6, Q10: "a type is
- *             data", as the Pattern generators): one row per type replaces a
- *             switch in the writer, the unit claim, both engines' control and
- *             render, the quiet test, the labels and the value text.
- * Unit:       FXBUF_VOICE_UNIT_SAMPLES (2,208) int16 samples; each type lays
- *             out its rings below ADVFX_STATE_OFS and its state (<= 288 B,
- *             asserted per type in AdvFx.c) at it, as the chorus does.
- * Accessors:  InstrumentManager.c (the fx writer, the unit claim, the clx / alx
- *             async and sync cases, the quiet test); menu.c (labels, values).
- * Affiliates: BbdChorus.h (row 1); AdvFxTables.h; tools/dsp_test modules/advfx.c,
- *             advfx_cpu.py.
- */
-#ifndef ADV_FX_H_
-#define ADV_FX_H_
-
-#include <stdint.h>
-#include "config.h"
-#include "FxBuffer.h"
-
-#define ADVFX_STATE_OFS     2064u
-#define ADVFX_STATE_BYTES   ((FXBUF_VOICE_UNIT_SAMPLES - ADVFX_STATE_OFS) * 2u)
-/* the table's rows: every S109 type's id; ADV_FX_COUNT (the selectable
- * list, InstrumentManager.h) reaches it as each type lands (asserted <= in
- * AdvFx.c; equal once the last type is in, asserted by tools/dsp_test advfx) */
-#define ADVFX_TYPE_COUNT    6u
-/* the three common rows, in the menu's order (fx dpt rte mix) */
-#define ADVFX_ROW_DPT       0u
-#define ADVFX_ROW_RTE       1u
-#define ADVFX_ROW_MIX       2u
-#define ADVFX_ROWS          3u
-
-/*
- * One block's control inputs (S109).
- * What:       the three rows' bytes (dpt, rate, mix); quiet (1 while the
- *             host voice is quiet: Colloid_isQuiet() / Alkaline_isQuiet());
- *             drive (the Alkaline's post-filter drive byte, vcaDrive; 0 on the
- *             Colloid); note and midiFreq (the host's last note and its
- *             coarse / fine word, osc.midiFreq: the comb's pitch).
- * Why:        one 8-byte record replaces the chorus's eight arguments, so a
- *             type's control has one signature on both engines.
- */
-typedef struct {
-	uint8_t  dpt, rate, mix, quiet, drive, note;
-	uint16_t midiFreq;
-} adv_fx_ctl_t;
-
-typedef struct {
-	uint8_t units;
-	void (*init)(int16_t *unit, uint8_t mono, uint8_t dpt);
-	void (*control)(int16_t *unit, const adv_fx_ctl_t *c);
-	void (*renderMono)(int16_t *unit, int16_t *left, int16_t *right);
-	void (*renderStereo)(int16_t *unit, int16_t *left, int16_t *right, uint8_t src);
-	uint8_t (*tailDone)(const int16_t *unit);
-	const char *label3[ADVFX_ROWS];
-	const char *label8[ADVFX_ROWS];
-	uint8_t (*valueText3)(uint8_t row, uint8_t value, char out[3]);
-} adv_fx_type_t;
-
-extern const adv_fx_type_t advFxTypes[ADVFX_TYPE_COUNT];
-
-/* The row of fx (the writer stores fx < ADVFX_TYPE_COUNT; a larger byte
- * reads as off, defensively). Inline: it is on the render path. */
-static inline const adv_fx_type_t *advFx_type(uint8_t fx)
-{
-	return &advFxTypes[(fx < ADVFX_TYPE_COUNT) ? fx : 0u];
-}
-
-#endif /* ADV_FX_H_ */
-```
-
-#### C75 — **add** `Core/DSP/Instruments/Chorus/AdvFx.c` (built up across steps 7 and 8)
-
-**File header and common part (step 7):**
-
-```c
-/*
- * AdvFx.c - the Advanced types' effect table and its types (S109).
- * Contract: AdvFx.h. Plan: S109_P1_VOICE_INSTRUMENT_TWEAKS.md §6, §R3.7.
- *
- * Types (ADV_FX_*):
- *   off  0  no unit, no work.
- *   chr  1  the BBD chorus (BbdChorus.c), unchanged; its control through
- *           bbdChorus_controlCtl() (the same body as bbdChorus_control()).
- *   fld  2  wavefold after the voice: dpt the drive into the fold (x1 .. x8),
- *           rte the symmetry (64 symmetric; off centre adds even harmonics),
- *           mix dry / wet. The Colloid folds each side (stereo kept).
- *   phs  3  phaser: six first-order allpasses, the coefficient swept by a
- *           triangle LFO once a block and ramped per sample; dpt the sweep
- *           depth to 64, then feedback to 0.7 above; rte the LFO rate
- *           (bbdRateHz[], the chorus's law); mix dry / wet. One chain on the
- *           mono input (Alkaline) or the mid (Colloid); its wet goes + to L
- *           and - to R.
- *   cmb  4  a comb tuned to the played note (Karplus-like): an interpolated
- *           read at T = fs / f, a one-pole damping in the loop; dpt the
- *           feedback, bipolar (63 = 0; below inverted, the odd-harmonic comb);
- *           rte the tuning against the note, +-24 semitones (64 = unison);
- *           mix dry / wet. Alkaline: one 2,048-sample ring at the full rate
- *           (lowest ~21.5 Hz). Colloid: two 1,024-sample rings at half rate
- *           (the chorus's C3 form; lowest ~21.5 Hz, wet band 11 kHz).
- *   oct  5  octave / harmonics doubler: a two-head granular pitch shifter on
- *           one 1,024-sample ring (heads half a window apart, triangular
- *           crossfade); dpt the interval stop (-24 -12 -5 +7 +12 +19 +24), rte
- *           a doubler detune of +-25 cents (64 = 0), mix the shifted level
- *           over the dry at unity. The Colloid shifts the mid and adds it to
- *           both sides.
- * Cost rule:  every type, per engine, costs no more than the chorus on that
- *             engine (loops + (control + render entry) / 32, the
- *             tools/dsp_test/advfx_cpu.py gate), so the Advanced slot's
- *             charge (its dearest type) does not move. Constant CPU: each
- *             type's loop runs the same instructions at every value.
- * Build:      -Ofast -fno-lto (Makefile, the BbdChorus rule's reason: a new
- *             object inside the LTO unit can re-partition it and move other
- *             engines' loops); flash, no ITCM.
- */
-#include <string.h>
-#include <math.h>
-#include "AdvFx.h"
-#include "AdvFxTables.h"
-#include "BbdChorus.h"           /* row 1 */
-#include "BbdChorusTables.h"     /* bbdRateHz[] (the phaser's rate) */
-#include "InstrumentManager.h"   /* ADV_FX_*, ADV_FX_COUNT */
-#include "AlkalineControl.h"     /* alk_exp2f(), alk_log2f(), ALK_LOG2E */
-#include "MidiPitch.h"           /* midiPitch_detune(), MIDI_DEFAULT_TRIGGER_NOTE */
-
-_Static_assert(ADV_FX_COUNT <= ADVFX_TYPE_COUNT, "every selectable ADV_FX_* type needs a table row");
-_Static_assert(ADVFX_STATE_OFS == BBD_STATE_OFS, "every type keeps its state where the chorus does");
-
-/*
- * The common idle count (each type's state starts with it).
- * What:  idle = blocks since the host went quiet (held at 0xFFFF), and the
- *        tail length in blocks this type needs now; tailDone() is idle >= tail.
- * Why:   the quiet test must not cut a wet tail (a deferred Scene commit
- *        waits for it, instrumentManager_ampEnvelopeQuiet()); the tail of a
- *        comb depends on its feedback and loop length, so it is set per block.
- */
-typedef struct { uint16_t idle, tail; } AdvIdle;
-
-static inline void adv_idleStep(AdvIdle *s, uint8_t quiet)
-{
-	s->idle = quiet ? (uint16_t)((s->idle < 0xFFFFu) ? s->idle + 1u : 0xFFFFu) : 0u;
-}
-
-static inline void *adv_state(int16_t *unit)
-{
-	return (void *)(unit + ADVFX_STATE_OFS);
-}
-```
-
-**The chorus row's control (step 7)** (a new entry in `BbdChorus.c`, C78):
-`bbdChorus_controlCtl(unit, ctl)`.
-
-**The table (step 7: rows 0 and 1 filled, rows 2–5 `{ 0u }`; each step-8 sub-step fills its
-row. A `{ 0u }` row claims no unit and has no `init`, so `instrumentManager_advFxBind()`
-treats it as off, and it is not selectable until `ADV_FX_COUNT` reaches it):**
-
-```c
-/*
- * The type table (S109). Index = the stored fx byte (ADV_FX_*): append only
- * (the byte is stored in every .col / .alk file). Row order is the fx list's
- * (MenuText.h fxTypeNames).
- */
-const adv_fx_type_t advFxTypes[ADVFX_TYPE_COUNT] = {
-	/* off */ { 0u },
-	/* chr */ { 1u, bbdChorus_init, bbdChorus_controlCtl, bbdChorus_renderAlkaline,
-	            bbdChorus_renderColloid, bbdChorus_tailDone,
-	            { 0, 0, 0 }, { 0, 0, 0 }, 0 },
-	/* fld */ { 1u, adv_fldInit, adv_fldControl, adv_fldRenderMono, adv_fldRenderStereo,
-	            adv_fldTailDone, { "drv", "sym", "mix" }, { "Drive", "Symmetry", "Mix" },
-	            adv_fldText3 },
-	/* phs */ { 1u, adv_phsInit, adv_phsControl, adv_phsRenderMono, adv_phsRenderStereo,
-	            adv_phsTailDone, { 0, 0, 0 }, { 0, 0, 0 }, adv_numText3 },
-	/* cmb */ { 1u, adv_cmbInit, adv_cmbControl, adv_cmbRenderMono, adv_cmbRenderStereo,
-	            adv_cmbTailDone, { "fbk", "tun", "mix" }, { "Feedback", "Tuning", "Mix" },
-	            adv_cmbText3 },
-	/* oct */ { 1u, adv_octInit, adv_octControl, adv_octRenderMono, adv_octRenderStereo,
-	            adv_octTailDone, { "int", "dtn", "lvl" }, { "Interval", "Detune", "Level" },
-	            adv_octText3 },
-};
-```
-
-**The value texts (step 8, with each type):**
-
-```c
-/*
- * The three rows' value texts per type (S109; the menu calls them through
- * advFx_type(fx)->valueText3, menu.c menu_formatAdvFxValue3()).
- * What:  adv_numText3: every row its number (dpt's 0..2 are not the chorus's
- *        Juno names under another type). adv_fldText3: rte as value - 64
- *        (the symmetry, 0 centred). adv_cmbText3: dpt value - 63 (the bipolar
- *        feedback), rte the tuning in semitones, -24 .. +24. adv_octText3: dpt
- *        the interval stop's name, rte the detune in cents, -25 .. +25.
- *        mix is a number everywhere. Each returns 1 (written).
- * Why:   the rows keep their 0..127 storage and dtype; only the text follows
- *        the type (as the Spc chain's spread and feedback, menu.c
- *        menu_formatSpaceValue3()).
- */
-```
-
-(The four functions use `numtostrps()`-style formatting: they write `"+12"`, `"-24"`, `"  0"`.
-They are cold and are called only from the menu.)
-
-### 6.3 The four types' DSP (step 8)
-
-Each type below gives its state, its unit layout, its control, and its loop. The loops are
-written in C as they land. The instruction schedule is then tuned against the gate, as the
-chorus's was (S099 P1 §15).
-
-#### `fld` (step 8a)
-
-- **State:** `AdvIdle`; `g` (drive, Q12), `bias` (Q15 + 32,768, folded into one constant),
-  `off` (the fold of the bias alone, Q15: the DC trim), `gd`, `gw` (Q15 dry / wet), each as
-  now / step. No ring.
-- **Control:**
-  - `g = 4096 × 2^(3 dpt / 127)` (×1 .. ×8);
-  - `bias = (rte − 64) × 16,384 / 64` (±0.5 of full scale);
-  - `off = fold(bias)`;
-  - `gw = mix × 32,767 / 127`, `gd = 32,767 − gw`;
-  - every target ramps over the block (step = (target − now) / 32);
-  - `tail = 1`.
-- **The fold (per sample, integer):**
-  - `u = ((x × g) >> 12) + bias + 32,768`;
-  - `t = u & 0x1FFFF` (period 4 × full scale);
-  - `y = 32,768 − |t − 65,536| − off`, a triangle fold;
-  - `out = sat16((x × gd + y × gw) >> 15)`.
-  
-  About 15 instructions a side.
-  - Alkaline: the fold on `left`, copied to `right`.
-  - Colloid: on each side.
-- **Init:** clears the unit; seeds `g`, `gd` (dry), `gw` 0.
-- **Law ADV-FLD:**
-  - (a) mix 0 gives the dry exactly;
-  - (b) bounded at drive 127 with a full-scale input;
-  - (c) rte 64 with a sine in gives no even harmonic above −60 dB;
-  - (d) the static DC of the bias is removed (a zero input gives 0).
-
-#### `cmb` (step 8b)
-
-- **Alkaline (mono, full rate):**
-  - **Unit:** ring 0..2,047 (`& 2047`), state at 2,064.
-  - **State:** `AdvIdle`, `w`, `tq` / `tStep` (the delay in Q16, ramped per sample as the
-    Katran's), `fb` now / step (Q15), `lp` (the damping state), `k` (the damping
-    coefficient, fixed: 6 kHz, by ear), `gd` / `gw` now / step.
-  - **Control:**
-    - `log2f = (n − 69) / 12 + log2 440 + fine`, with
-      `n = (midiFreq >> 8) + note − MIDI_DEFAULT_TRIGGER_NOTE` clamped to 0..127 and the
-      fine term from `midiPitch_detune(midiFreq & 0xFF)`, the Katran / Alkaline formula;
-    - the tuning `st = (rte − 64) × 24 / 63`;
-    - `T = fs / 2^(log2f + st / 12)`, clamped to 2 .. 2,040 (two `alk_exp2f()` a block);
-    - `fb = (dpt − 63) / 64 × 0.98`;
-    - `tail = (T × 6.91 / max(−ln |fb|, 0.0001)) / 32 + 2` blocks (one `alk_log2f()`).
-  - **Loop:** read `D` at `w − T` (Q16, interpolated); `lp += k (D − lp)`;
-    `ring[w] = sat16(x + fb × lp)`; `out = sat16(gd x + gw D)`; `right = left`. About 20.
-- **Colloid (stereo, half rate):**
-  - **Unit:** ring L 0..1,023, ring R 1,032..2,055 (the chorus's layout), state at 2,064.
-  - **Per output pair, per side:** the ring takes the pair's mean; one read, damping and
-    write per pair at T / 2 ring samples; both output samples from the previous and the
-    current tap (linear, as the chorus's half-rate tap). The dry and the mix run at the full
-    rate. The lowest note is ≈ 21.5 Hz. `T / 2` is clamped to 2 .. 1,020.
-  - **Fallback (plan D11),** if it misses its gate: one comb on the mid, one 2,048 ring, at
-    the full rate.
-- **Law ADV-CMB:**
-  - (a) mix 0 gives the dry exactly;
-  - (b) the comb's first peak is within 3 cents of the note's frequency, over notes 24..96
-    on both engines;
-  - (c) dpt 63 gives no feedback (one echo only);
-  - (d) dpt < 63 inverts successive echoes;
-  - (e) the computed tail covers the response to −60 dB.
-
-#### `phs` (step 8c)
-
-- **Unit:** state only.
-- **State:** `AdvIdle`, `ph` (the LFO phase, 2^32 a cycle), `inc`, `a` now / step (the
-  allpass coefficient), `s[6]` (the stages' states), `y` (the last output, for the feedback),
-  `fbk`, `gd`, `gw`.
-- **Control:**
-  - the triangle `p` from `ph`;
-  - `idx = 64 + depth × 63 × (2p − 1)`, with `depth = min(dpt, 64) / 64`;
-  - `a = advPhsA[idx]`, interpolated;
-  - `fbk = max(0, (dpt − 64) / 63) × 0.7`;
-  - `inc` from `bbdRateHz[rte]`;
-  - `tail = 64`.
-- **Loop (float):**
-  - `x = in + fbk y`;
-  - six stages `t = a x + s; s = x − a t; x = t`;
-  - `y = x`;
-  - Alkaline: `L = gd in + gw y`, `R = gd in − gw y`;
-  - Colloid: `m = (L + R) / 2` through the chain, then `L = gd L + gw y`, `R = gd R − gw y`;
-  - `a` ramps per sample.
-  
-  About 34 (Alkaline) / 38 (Colloid).
-- **Fallback,** if it misses its gate: the half-rate form (the chain at fs / 2 on the pair's
-  mean).
-- **Law ADV-PHS:**
-  - (a) mix 0 gives the dry exactly;
-  - (b) the chain alone is unit-magnitude (white noise in, the same RMS out within 0.1 dB,
-    fbk 0);
-  - (c) at mix 64 there are notches where the chain's phase is π;
-  - (d) bounded at dpt 127.
-
-#### `oct` (step 8d)
-
-- **Unit:** ring 0..1,023, state at 2,064.
-- **State:** `AdvIdle`, `w`, `ph` (the head phase, Q32), `dph` (its step:
-  `(1 − r) / W × 2^32`, signed), `gw` now / step.
-- **Control:**
-  - `r = 2^((stop + cents / 100) / 12)`, with the stop from `dpt × 7 / 128` and
-    `cents = (rte − 64) × 25 / 63`;
-  - `W = 960` (the window, ≈ 22 ms);
-  - `tail = 64`.
-- **Loop:**
-  - `ring[w] = x`;
-  - head 1 at delay `D0 + W φ`, head 2 at `D0 + W (φ + ½ mod 1)`, with `D0 = 32`. Each is
-    an interpolated read, Q16 from φ.
-  - The window is `g1 = 1 − |2φ − 1|`, `g2 = 1 − g1`;
-  - `out = sat16(x + gw (g1 h1 + g2 h2))`;
-  - Alkaline: `right = left`;
-  - Colloid: the shifter on the mid, added to both sides.
-  
-  About 40 / 45. This is the tight one.
-- **Fallback (plan D12),** if it misses its gate: the analog octaver (a flip-flop sub-octave
-  and a full-wave octave up; ≈ 15 / 20). It mistracks on Colloid chords. Stop and report
-  before switching.
-- **Law ADV-OCT:**
-  - (a) mix 0 gives the dry exactly;
-  - (b) a 220 Hz sine at +12 gives its strongest partial at 440 Hz ±1 %, steady state;
-  - (c) −12 gives 110 Hz;
-  - (d) detune ±25 cents moves it by that much ±2 cents.
-
-### 6.4 `BbdChorus` (step 7)
-
-#### C76 — `BbdChorus.h:225–258` (entry points), **add** a prototype and its contract
-
-```c
-/*
- * bbdChorus_controlCtl(unit, ctl) (S109)
- *   What:     bbdChorus_control() with the Advanced table's signature
- *             (AdvFx.h adv_fx_ctl_t): the tone, BBD drive and width come from
- *             the state's mono flag, as the clx / alx async cases passed them:
- *             mono (alx) BBD_ALK_TONE, ctl->drive, BBD_ALK_WIDTH(dpt); stereo
- *             (clx) BBD_COL_TONE, 0, 127. One shared inline body, so both
- *             entries compute the same block bit for bit (the host laws keep
- *             calling bbdChorus_control()).
- *   Context:  render (the slot async), through advFxTypes[ADV_FX_CHORUS].
- */
-void bbdChorus_controlCtl(int16_t *unit, const adv_fx_ctl_t *ctl) __attribute__((noinline));
-```
-
-and `#include "AdvFx.h"` after `FxBuffer.h` (`:36`).
-
-#### C77 — `BbdChorus.c:696`, **modify**: the body of `bbdChorus_control()` moves into `static inline __attribute__((always_inline)) void bbd_controlBody(…)` with the same eight parameters; `bbdChorus_control()` calls it.
-
-#### C78 — `BbdChorus.c`, **add** after `bbdChorus_control()`
-
-```c
-/* Contract: BbdChorus.h (S109). */
-void bbdChorus_controlCtl(int16_t *unit, const adv_fx_ctl_t *ctl)
-{
-	const BbdChorusState *const s =
-	    (const BbdChorusState *)(const void *)(unit + BBD_STATE_OFS);
-
-	if (s->mono)
-		bbd_controlBody(unit, ctl->dpt, ctl->rate, ctl->mix, BBD_ALK_TONE, ctl->drive,
-		                BBD_ALK_WIDTH(ctl->dpt), ctl->quiet);
-	else
-		bbd_controlBody(unit, ctl->dpt, ctl->rate, ctl->mix, BBD_COL_TONE, 0u, 127u,
-		                ctl->quiet);
-}
-```
-
-Flash: about +0.4 KB (the body's second copy).
-
-### 6.5 `InstrumentManager` (step 7)
-
-#### C79 — `InstrumentManager.h:327–345`, **modify** (the ADV_FX block)
-
-```c
-/*
- * The Advanced types' effect (S099 P2, user 2026-11-19; S109: four more).
- *
- * What:       the fx row (Effect Type, the first cell of the Advanced MIX
- *             page's last screen: fx dpt rte mix): ADV_FX_OFF 0 (no unit, no
- *             effect work), ADV_FX_CHORUS 1 (chr, the BBD chorus), S109:
- *             ADV_FX_FOLD 2 (fld), ADV_FX_PHASER 3 (phs), ADV_FX_COMB 4 (cmb),
- *             ADV_FX_OCTAVE 5 (oct). dpt (Effect Depth), rte (Effect Rate) and
- *             mix (Effect Mix) are the three common rows; each type gives them
- *             its own meaning, labels and value text (AdvFx.c, the type table).
- * Why:        "more effects may follow: each takes the next value" (S099 P2);
- *             S109 plan §6. The stored byte is the table index: append only.
- * Accessors:  instrumentManager_writeFxType(), instrumentManager_unitsWanted(),
- *             the clx / alx async and sync cases, the quiet test (all through
- *             advFx_type()); Colloid/AlkalineParameters.c (the rows, the
- *             inactive cells); MenuText.h fxTypeNames; menu.c (labels, values).
- */
-#define ADV_FX_OFF        0u
-#define ADV_FX_CHORUS     1u
-#define ADV_FX_FOLD       2u
-#define ADV_FX_PHASER     3u
-#define ADV_FX_COMB       4u
-#define ADV_FX_OCTAVE     5u
-#define ADV_FX_COUNT      6u
-```
-
-During step 7, `ADV_FX_COUNT` stays 2 and the four new ids are not yet defined. Each step-8
-sub-step adds its id and raises the count by one, so an unfinished type is never selectable.
-The table has its final six rows from step 7 (C75); `ADV_FX_COUNT <= ADVFX_TYPE_COUNT` is
-asserted, and the last sub-step makes them equal (the `advfx` host module checks it).
-
-#### C80 — `InstrumentManager.h`, **add** after `instrumentManager_slotVoiceChain()` (`:1031`)
-
-```c
-/*
- * A slot's Advanced effect type (S109).
- * What:       the fxType byte (ADV_FX_*) of a clx / alx slot; ADV_FX_OFF for
- *             every other type, an empty slot or an unknown slot.
- * Why:        the menu labels and formats the effect's three cells by type
- *             (menu.c menu_advFxRow()) without owning the runtime mapping.
- * Accessors:  menu.c.
- */
-uint8_t instrumentManager_slotAdvFxType(uint8_t slot);
-```
-
-(and its definition beside `instrumentManager_slotVoiceChain()` at `InstrumentManager.c:3048`,
-a switch on `INSTRUMENT_TYPE_CLX` / `_ALX` returning the voice's `fxType`.)
-
-#### C81 — `InstrumentManager.c:23`, **add** `#include "AdvFx.h"            /* S109: the Advanced effect type table */`
-
-#### C82 — `instrumentManager_unitsWanted()` `:726–732`, **modify**
-
-```c
-    case INSTRUMENT_TYPE_CLX:
-        return advFx_type((uint8_t)incoming->parameter_images.instrument_parameters[COL_IDX_FX_TYPE])->units;
-    case INSTRUMENT_TYPE_ALX:
-        return advFx_type((uint8_t)incoming->parameter_images.instrument_parameters[ALK_IDX_FX_TYPE])->units;
-```
-
-Comment (the function's, `:688–702`): "S099 P1: 1 for an Advanced type whose stored chorus_type
-is not off" becomes "S099 P1 / S109: an Advanced type's stored fx type's unit count
-(advFxTypes[].units: 1 for chr and every S109 type, 0 for off)".
-
-#### C83 — the quiet tests `:2457` and `:2502`, **modify**
-
-```c
-                         (!voice->choUnit || advFx_type(voice->fxType)->tailDone(voice->choUnit)));
-```
-
-Comment at `:2488–2495`: "quiet once the chorus has seen BBD_TAIL_BLOCKS quiet blocks
-(bbdChorus_tailDone())" becomes "quiet once its effect's tail has passed (the type's
-tailDone(): the chorus's BBD_TAIL_BLOCKS, a comb's T60 from its feedback, S109)".
-
-#### C84 — the async cases `:3250–3256` (alx) and `:3273–3277` (clx), **modify**
-
-```c
-        Alkaline_calcVoiceAsync(alk);
-        if (alk->choUnit) {
-            /* S109: the effect's control through its type row (AdvFx.h): the
-             * rows, quiet, the post-filter drive (the chorus's BBD drive) and
-             * the note for the comb's pitch */
-            const adv_fx_ctl_t ctl = { alk->fxDepth, alk->fxRate, alk->fxMix,
-                                       Alkaline_isQuiet(alk), alk->vcaDrive, alk->note,
-                                       alk->osc.midiFreq };
-
-            advFx_type(alk->fxType)->control(alk->choUnit, &ctl);
-        }
-```
-
-```c
-        Colloid_calcVoiceAsync(col);
-        if (col->choUnit) {
-            /* S109: as the alx case; no drive on the Colloid; the note is the
-             * root on a paraphonic Colloid (the comb follows it, plan Q10) */
-            const adv_fx_ctl_t ctl = { col->fxDepth, col->fxRate, col->fxMix,
-                                       Colloid_isQuiet(col), 0u, col->note,
-                                       col->osc.midiFreq };
-
-            advFx_type(col->fxType)->control(col->choUnit, &ctl);
-        }
-```
-
-The cases' comment blocks (`:3240–3248`, `:3264–3272`) get one sentence: "S109: the chorus
-is row 1 of the effect table (AdvFx.h); its control is bbdChorus_controlCtl(), the same
-block as before."
-
-#### C85 — the sync cases `:3331–3335` (alx) and `:3371–3380` (clx), **modify**
-
-```c
-        if (alk->choUnit)
-            advFx_type(alk->fxType)->renderMono(alk->choUnit, buf, alk->right);
-```
-
-```c
-        if (col->choUnit)
-            advFx_type(col->fxType)->renderStereo(col->choUnit, buf, col->right,
-                                (col->route == COL_RTE_STR || col->route >= COL_RTE_COUNT)
-                                    ? BBD_SRC_LR : BBD_SRC_MID);
-```
-
-Comments: "the chorus's mono-in form (bbdChorus_renderAlkaline() …)" becomes "the effect's
-mono-in form (row renderMono; the chorus's is bbdChorus_renderAlkaline() …; S109)", and
-likewise for the Colloid.
-
-#### C86 — `:5539–5577` (`instrumentManager_chorusBind()`), **modify** (renamed `instrumentManager_advFxBind()`)
-
-```c
-/*
- * Bind or release the slot's effect unit (S099 P1; S099 P2: by fx type; S109:
- * every Advanced effect type, through its table row).
- *
- * What:       a type that claims no unit (off): release the slot's unit
- *             (fxbuf_voiceRelease(): the share callback may grow the
- *             Effect's share) and clear the voice's pointer. A type that
- *             claims one (chr, fld, phs, cmb, oct): claim one if the slot owns
- *             none (fxbuf_voiceAcquire(), which cannot fail: at most one unit
- *             per slot); then, if the unit differs from the voice's pointer (a
- *             new claim, or the first bind after a slot reset) or the type
- *             changed (S109), run the incoming type's init() (it clears the
- *             whole unit and seeds its state at the voice's dpt) and store the
- *             pointer. The same type and unit (a Scene re-apply) keep the
- *             state and the tail; a dpt change never rebinds.
- * Why:        the brief: the unit is held while an effect type is selected
- *             and released when it is not. S109: between two types that both
- *             claim a unit the unit is kept, so a type change does not reseat
- *             the bus Effect; the stale state of the outgoing type is cleared
- *             by the incoming type's init() (the FxBuffer contract: owners
- *             clear what they take; plan §6.1).
- * Inputs:     slot, fxOld (the voice's type before this write), fx (clamped),
- *             dpt (the voice's fxDepth), unit (&voice->choUnit), mono (1 for
- *             the Alkaline's forms).
- * Context:    foreground only (the FxBuffer share callback).
- * Accessors:  instrumentManager_writeFxType().
- */
-static void instrumentManager_advFxBind(uint8_t slot, uint8_t fxOld, uint8_t fx,
-                                        uint8_t dpt, int16_t **unit, uint8_t mono)
-{
-    const adv_fx_type_t *const t = advFx_type(fx);
-
-    if (!t->units || !t->init) {
-        if (fxbuf_voiceUnitCount(slot))
-            fxbuf_voiceRelease(slot);
-        *unit = 0;
-        return;
-    }
-    if (!fxbuf_voiceUnitCount(slot))
-        (void)fxbuf_voiceAcquire(slot, 1u);
-    {
-        int16_t *const u = fxbuf_voiceUnit(slot, 0u);
-
-        if (u && (u != *unit || fx != fxOld))
-            t->init(u, mono, dpt);
-        *unit = u;
-    }
-}
-```
-
-#### C87 — `instrumentManager_writeFxType()` `:5599–5620` and its comment `:5579–5598`, **modify**
-
-```c
-    case INSTRUMENT_TYPE_CLX: {
-        ColloidVoice *const col = instrumentManager_colloidRuntime(slot);
-        const uint8_t old = col->fxType;
-
-        col->fxType = fx;
-        instrumentManager_advFxBind(slot, old, fx, col->fxDepth, &col->choUnit, 0u);
-        break; }
-    case INSTRUMENT_TYPE_ALX: {
-        AlkalineVoice *const alk = instrumentManager_alkalineRuntime(slot);
-        const uint8_t old = alk->fxType;
-
-        alk->fxType = fx;
-        instrumentManager_advFxBind(slot, old, fx, alk->fxDepth, &alk->choUnit, 1u);
-        break; }
-```
-
-Comment: "binds or releases the chorus unit" becomes "binds or releases the effect's unit and,
-on a change of type, re-seeds it (instrumentManager_advFxBind(); S109)".
-
-#### C88 — `ColloidVoice.h:579–601`, `AlkalineVoice.h:225–250` (the `choUnit` comments), **modify**: "the slot's FxBuffer voice unit while fx is not off" becomes "the slot's FxBuffer voice unit while the fx type claims one (every type but off; S109: chr, fld, phs, cmb, oct share it, the type's state in its tail; the name is kept from S099)".
-
-### 6.6 Menu (step 7 frame; labels and values grow per type)
-
-#### C89 — `MenuText.h:419–433`, **modify**
-
-```c
-/*
- * The effect and chorus name tables (S099 P1; S099 P2; S109). [0] = count,
- * then 3-character names.
- * fxTypeNames  fx: off, chr (the BBD chorus), fld (wavefold), phs (phaser),
- *               cmb (comb), oct (octave doubler): ADV_FX_* (S109: one name per
- *               type row of AdvFx.c, appended as each type lands).
- * fxDepthNames dpt 0..2 under chr: I, II, 1+2 (BBD_DPT_I .. BBD_DPT_I_II);
- *               3..127 display the number. Other types print their own text
- *               (AdvFx.c valueText3; menu.c menu_formatAdvFxValue3()).
- */
-static const char fxTypeNames[][4] = {
-    {6}, {"off"},{"chr"},{"fld"},{"phs"},{"cmb"},{"oct"},
-};
-```
-
-(At step 7 the list stays `{2}, off, chr`; each step-8 sub-step appends its name with its id.)
-
-#### C90 — `menu.c`, **add** after `menu_formatSpaceValue3()` (`:13683`)
-
-```c
-/*
- * The Advanced effect's three cells by type (S109).
- *
- * What:       menu_advFxRow() names the row a descriptor is on a clx / alx
- *             slot: ADVFX_ROW_DPT (fx_depth), _RTE (fx_rate), _MIX (fx_mix), or
- *             0xFF (any other row, slot or type). menu_formatAdvFxValue3()
- *             writes the cell's value text from the slot's type row
- *             (valueText3; 0 when the type has none, so the dtype's text
- *             follows: the chorus's Juno names for dpt 0..2).
- *             menu_instrumentShortLabel() and menu_instrumentCellLabels()
- *             take the type's label3 / label8 when it has one.
- * Why:        the three rows keep their storage and dtype across types; their
- *             meaning, names and texts follow the type (plan §6.1, the Spc
- *             roles' pattern, menu_spaceRole()).
- * Accessors:  the cell and automation value painters (va_formatValue3(),
- *             menu_formatCellValue3()), the page header, the single-parameter
- *             view.
- */
-static uint8_t menu_advFxRow(uint8_t slot, const ParamDescriptor *descriptor)
-{
-    if (!descriptor || instrumentManager_slotAdvFxType(slot) == ADV_FX_OFF)
-        return 0xFFu;
-    if (strcmp(descriptor->file_key, "fx_depth") == 0)
-        return ADVFX_ROW_DPT;
-    if (strcmp(descriptor->file_key, "fx_rate") == 0)
-        return ADVFX_ROW_RTE;
-    if (strcmp(descriptor->file_key, "fx_mix") == 0)
-        return ADVFX_ROW_MIX;
-    return 0xFFu;
-}
-
-static uint8_t menu_formatAdvFxValue3(const menu_cell_t *cell, uint8_t value, char *out)
-{
-    const adv_fx_type_t *t;
-    uint8_t row;
-
-    if (!cell || cell->kind != MENU_CELL_INSTRUMENT)
-        return 0u;
-    row = menu_advFxRow(cell->slot, cell->descriptor);
-    if (row == 0xFFu)
-        return 0u;
-    t = advFx_type(instrumentManager_slotAdvFxType(cell->slot));
-    return (uint8_t)(t->valueText3 ? t->valueText3(row, value, out) : 0u);
-}
-```
-
-Plus `#include "AdvFx.h"` beside `menu.c:72`'s includes, and the two forward declarations
-beside the Spc ones (`menu.c:2491–2494`), because the painters at `:3697` and `:7512` come
-first in the file:
-
-```c
-/* S109: the Advanced effect's cells by type (defined after the Spc roles) */
-static uint8_t menu_advFxRow(uint8_t slot, const ParamDescriptor *descriptor);
-static uint8_t menu_formatAdvFxValue3(const menu_cell_t *cell, uint8_t value, char *out);
-```
-
-#### C91 — `menu.c:3697` and `:7512`, **add** after each `menu_formatSpaceValue3()` test
-
-```c
-    /* S109: the Advanced effect's value text by type */
-    if (menu_formatAdvFxValue3(cell, value, out))
-        return;
-```
-
-(`valueAsText` at `:7512`.) The `fx_depth` names at `menu_formatDtype3()` (`:3624–3630`)
-stay. They are reached only when the type has no `valueText3` (the chorus), or from a context
-with no cell. Their comment gains: "S109: under the other effect types the cell's own
-formatter (menu_formatAdvFxValue3()) answers first".
-
-#### C92 — `menu_instrumentShortLabel()` `:13685–13693` and `menu_instrumentCellLabels()` `:13715–13735`, **add**
-
-```c
-    /* S109: the Advanced effect's cells take their type's names */
-    {
-        const uint8_t row = menu_advFxRow(slot, descriptor);
-
-        if (row != 0xFFu) {
-            const adv_fx_type_t *const t = advFx_type(instrumentManager_slotAdvFxType(slot));
-
-            if (t->label3[row])
-                return t->label3[row];
-        }
-    }
-```
-
-and in `menu_instrumentCellLabels()`, after the Spc block, the same test setting
-`*lng = t->label8[row]` (the category stays "Effect").
-
-#### C93 — `menu.c:14015–14016`, **modify** (message)
-
-```c
-_Static_assert((sizeof(fxTypeNames) / sizeof(fxTypeNames[0])) - 1u == ADV_FX_COUNT,
-               "fxTypeNames must name every ADV_FX_* type (off chr fld phs cmb oct)");
-```
-
-### 6.7 Build and tables
-
-#### C94 — `Makefile:207–208` (`DSP_SRCS`) and `:439–444` (the chorus rules), **add**
-
-```make
-  Core/DSP/Instruments/Chorus/BbdChorusTables.c \
-  Core/DSP/Instruments/Chorus/AdvFx.c \
-  Core/DSP/Instruments/Chorus/AdvFxTables.c
-```
-
-```make
-# S109: the Advanced effect table and its types (AdvFx.c) and their law
-# tables: DSP, -Ofast, and -fno-lto for the S095 P2 / S099 P1 reason (a new
-# object inside the LTO unit can re-partition it and move other engines'
-# loops; every entry is an indirect or noinline call from InstrumentManager).
-$(BUILD)/Core/DSP/Instruments/Chorus/AdvFx.o: Core/DSP/Instruments/Chorus/AdvFx.c | $(BUILD)
-	@mkdir -p $(dir $@)
-	$(CC) -c $(CFLAGS_DSP) $< -o $@ -fno-lto
-$(BUILD)/Core/DSP/Instruments/Chorus/AdvFxTables.o: Core/DSP/Instruments/Chorus/AdvFxTables.c | $(BUILD)
-	@mkdir -p $(dir $@)
-	$(CC) -c $(CFLAGS_DSP) $< -o $@ -fno-lto
-```
-
-(`Core/DSP/Instruments/Chorus` is already an include path, `Makefile:13–45`.)
-
-#### C95 — **add** `tools/chorus/gen_advfx_tables.py` and its output `AdvFxTables.c/.h`
-
-- The script writes `advPhsA[128]`:
-  - the first-order allpass coefficient `(t − 1) / (t + 1)`;
-  - `t = tan(π f / fs)`, `f = 100 × 64^(i / 127)` (100 Hz .. 6.4 kHz, log).
-- `--check` compares the committed files byte for byte, as `gen_chorus_tables.py` does.
-- Its docstring carries the What / Why / Inputs / Outputs / Accessors block of
-  `gen_kat_tables.py`.
-- The header's comment names the table and its law; `AdvFxTables.c` says "generated: do not
-  edit".
-- Test target `advfx_tables:` runs `--check`, and is added to `all`.
-
-### 6.8 Tests and the CPU gate
-
-#### C96 — **add** `tools/dsp_test/modules/advfx.c` and the `advfx` target (+ `all`)
-
-- **Build:** the module compiles `AdvFx.c`, `AdvFxTables.c` and `BbdChorus.c` (extracted
-  `--body`) over the chorus module's host stand-ins.
-- **Laws, every type, both engine forms:**
-  - **ADV-MIX0:** mix 0 gives the dry exactly;
-  - **ADV-SWITCH:** chr → each type → chr, with a signal running: after each switch the output
-    equals a fresh `init()` of that type fed the same input (no state survives a type change);
-  - **ADV-BOUND:** full-scale noise at every row's extremes stays bounded and never wraps;
-  - **ADV-TAIL:** `tailDone()` is 0 while the wet is above −60 dBFS after the host goes quiet,
-    and 1 within one block of it for `cmb`;
-  - **ADV-CONST:** each type's render runs one loop whose count does not depend on the row
-    values (checked by the loop count of the host build per value);
-  - plus each type's own laws (§6.3).
-- **Breaks:**
-  - `fld`'s DC trim removed (ADV-FLD (d) must fail);
-  - `cmb`'s interpolation fraction zeroed (ADV-CMB (b) must fail);
-  - `oct`'s second window gain set to `g1` (ADV-OCT (b) must fail).
-- **CH laws:** `tools/dsp_test/modules/chorus.c` gains one law, **CH-CTL**:
-  `bbdChorus_controlCtl()` and `bbdChorus_control()` with the matching arguments leave the
-  unit identical, on both forms.
-
-#### C97 — **add** `tools/dsp_test/advfx_cpu.py` and the `advfx_cpu_check` target
-
-- **What it prints.** From the linked ELF, per type and engine: the render's loops at their
-  longest path per output sample, plus (the type's control + render entry paths + the
-  dispatch's) / 32. A half-rate loop renders two output samples, so it counts half its path
-  per output sample.
-- **Its line:** `advfx <type>-<engine>: loops L + per block B/32 = T (chr C)`.
-- **Exit 1** when any type exceeds `chr` on its engine, or `chr` exceeds its step-0 figure
-  (the `--baseline` file, `baselines/s109/advfx_chr.txt`).
-- **Header block:** in `katran_cpu.py`'s form.
-
-### 6.9 Gates
-
-**Step 7 (the frame):**
-- `chorus` (all CH laws, CH-CTL) and `advfx` (off, chr) pass.
-- `advfx_cpu_check`: chr through the table is ≤ step 0 on both engines (47.0 / 47.8). If
-  the dispatch makes it dearer, **stop and report**; the mitigation is a direct chr call
-  before the table, which is a type branch the S106 rule avoids.
-- `ui_os_check`: no loop differs. `crumpbit_cpu_check` ≤ 184. `storage_family` passes.
-
-**Step 8x (each type):**
-- its ADV laws and breaks;
-- `advfx_cpu_check`: the type is ≤ chr on both engines;
-- `ui_os_check`, `crumpbit_cpu_check`;
-- `link_budget.py` (record the type's flash).
+## 6. Advanced Colloid / Alkaline FX (moved)
+
+Moved on 2026-12-08 to `S109_P2_IMPLEMENTATION.md`. That schedule was built from a measured
+prototype; its plan's §1 (`S109_P2_EXPANDED_ADV_FX.md`) lists what changed from this section.
+C74–C97 are not used by this schedule.
 
 ---
 
@@ -2868,16 +2048,13 @@ flash figure and any deviation.
 | **4** | C33–C46 (two rows; not `spc_tone`), C38, the `drum` break | §3.4 gates (DR-ZERO, the funding rule, `ui_os_check`, `crumpbit_cpu_check`, `special_tags`) | `step4_drum.txt` |
 | **5** | C33–C37 (`spc_tone` parts), C47–C61 | §4.7 gates | `step5_spc.txt` |
 | **6** | C62–C73 | `gen_arp`, `gen_engine`, `menu_genfield`, `scene_gen` host targets; `ui_os_check`; `crumpbit_cpu_check` | `step6_arp.txt` |
-| **7** | C74 (header), C75 (common part, rows 0–1), C76–C94, C96 (off / chr), C97 | §6.9 step 7 | `step7_advfx_frame.txt` |
-| **8a–8d** | per type: its part of C75, its id (C79), its name (C89), its laws (C96), its tables (C95 with `phs`) | §6.9 step 8x, in the order `fld`, `cmb`, `phs`, `oct` | `step8<x>_<type>.txt` |
-| **9** | none | `make clean && make all`; `make img`; `link_budget.py` (expect ≈ 702–703 KB, headroom ≈ 51 KB); `make -k -C tools/dsp_test all` (only the two known failures); `elf_s099_check`; `ui_os_check` (the expected differences only: the Katran, Drum, Spc and the mixer's inlined recalc); `katran_cpu_check`, `colloid_cpu_check`, `advfx_cpu_check`, `crumpbit_cpu_check`, `space_cpu_check`; a logging-off build (`DEV_MODE_LOGGING 0`) builds | `step9_final.txt` |
+| **7–8** | moved to S109 P2 (`S109_P2_IMPLEMENTATION.md`) | — | — |
+| **9** | none | `make clean && make all`; `make img`; `link_budget.py` (expect 694,572 B, headroom 59,092 B: measured 2026-12-08 on a `make -B all` of the tree after §14; F1 is no longer in this schedule); `make -k -C tools/dsp_test all` (only the two known failures); `elf_s099_check`; `ui_os_check` (the expected differences only: the Katran, Drum, Spc and the mixer's inlined recalc); `katran_cpu_check`, `colloid_cpu_check`, `crumpbit_cpu_check`, `space_cpu_check`; a logging-off build (`DEV_MODE_LOGGING 0`) builds | `step9_final.txt` |
 
 **Stops** (report, do not work around):
 - the Katran over 380 at any sub-step;
 - the Drum funding rule fails (§3.4);
 - the Spc loops over 48 / 54 (§4.2 fallback, reported);
-- chr dearer through the table (§6.9);
-- any type over chr after its fallback;
 - CrumpBit over 184;
 - any loop outside the expected set moving in `ui_os_check`.
 
@@ -2917,14 +2094,9 @@ Build with `DEV_MODE_LOGGING 1` (as now). The S108 P0 TIM3 probe and the cycle p
      does not change with it.
    - `vel` sits on sub-page 1.
    - A live arp follows lane automation of `mul` from the next note.
-7. **Advanced FX.**
-   - Each type on the clx and the alx.
-   - Switching between types while a note sounds: no stale sound, and no bus Effect reseat
-     (the Effect does not drop out).
-   - `cmb` in tune across the keyboard.
-   - The quiet test: a Scene change after a long `cmb` tail waits for it.
-8. **CPU.** The two-Advanced Scenes that ran at 99 % (S101), each with every type in turn: the
-   cycle probe ≤ 144k cycles a block; 0 underruns. The heaviest Katran Scene: ≤ 144k.
+7. **Advanced FX.** Moved to S109 P2 (its schedule's §5.6).
+8. **CPU.** The heaviest Katran Scene: the cycle probe ≤ 144k cycles a block; 0 underruns.
+   (The two-Advanced Scenes with each effect type moved to S109 P2.)
 9. **AutoSave.** Edits to every new row save and reload, as S108 P1 established.
 
 ---
@@ -2939,8 +2111,6 @@ No step edits these (the S093 rule).
     sAB`), the shaper's old name (now "Distortion", label "Distortn"), the dry tap (gone).
   - **Voice chain (Spc):** the tone is its own bipolar row (`spc_tone`, seeded 63); the
     feedback takes the time tap alone; the `srt` byte is `srt` only.
-  - **Advanced effect page:** five effect types through a type table (`AdvFx.c`); the unit kept
-    across "on" types.
   - **Pattern generators:** `gen_type_desc_t.seed_ignore`, `gen_buildSeed()`; the arp's `mul`
     is a lane field, `vel` the aux field.
   - **Flash headroom:** S108 P0 / P1 and this work's figure.
@@ -2950,19 +2120,18 @@ No step edits these (the S093 rule).
   index map, row budget, `r/f` values, `pol`), §11 (the cost), every use of the old name.
   **`KATRAN_MODELLING_REFERENCE.md`:** "Dry tap" (l. 68), B comb (l. 322), the old name.
 - **`MENU_UI_SPEC.md`:** the old name (1); the Drum mod / fm / filter / mix pages; the Spc mix
-  page (`vol pan --- spc | spt`); the Advanced effect's per-type labels.
+  page (`vol pan --- spc | spt`).
 - **`INSTRUMENTS_DSP_REFERENCE.md`:** the Drum pages; the Drum's FM law (the constant depth)
   and its filter envelope.
 - **`ARPEGGIATOR_GENERATOR.md`:** §2.4, §2.6, §3 (aux = `vel`, `mul` automatable), §9 (Morph:
   `mul` ordered), §10 (GA-21, GA-22; GEN-SWAP, GEN-SEED).
 - **`PATTERN_GENERATORS.md`:** §2.3 (the aux example; the seed mask).
-- **`COLLOID_MODULE_REFERENCE.md` / `ALKALINE_MODULE_REFERENCE.md`:** their Advanced sections.
 - **`FILESYSTEM_SPEC.md`:** the new keys (`kat_slew`, `kat_polarity`, `osc2_mod_base`,
   `filter_env_amount`, `spc_tone`) and the reset seed.
 - **`log_archive/103_…`, `105_…`, `000_SESSION_INDEX.md`, `volatile/S103_WORKING_NOTES.md`,
   `S105_WORKING_NOTES.md`, `OPEN_TESTS.md`:** the old name (history: yours to decide).
-- **`knowledge_files/drafts/DRAFT_COLLOID_ALKALINE_ADVANCED_FX.md`:** superseded by plan §6 /
-  this schedule §6 (yours to move to `drafts/done/`).
+- **The Advanced FX statements** (`MEMORY.md`'s Advanced effect page and chorus figures, the
+  module references, the draft): moved to `S109_P2_EXPANDED_ADV_FX.md` §11.
 
 ---
 
@@ -2984,8 +2153,9 @@ No step edits these (the S093 rule).
 | Drum (rows, labels, `Drum_recalcFilter`) | +0.4 KB |
 | Spc (`vspaceHpK` 256 B, four rows, seed table) | +0.5 KB |
 | Arp | +0.1 KB |
-| Advanced FX (table, four types × two forms, `advPhsA` 512 B, the chorus control's second copy, menu) | +6.6 KB |
-| **Total** | **≈ +8.6 KB** → ≈ 702.8 KB, headroom ≈ 50.9 KB |
+| **Total** | **≈ +2.0 KB** (estimate); measured 694,172 → 694,572 B (+400 B) on the tree after §14 |
+
+The Advanced FX row moved to S109 P2 (measured there: +6,528 B).
 
 ### 10.3 CPU (instructions a sample, estimated; each step's gate measures)
 
@@ -2994,7 +2164,6 @@ No step edits these (the S093 rule).
 | Katran | 379.9 | ≈ 375 | 380 |
 | Drum dearest | recorded | ≤ step 0 (VDIV rule) | step 0 |
 | Spc loops | 48 / 54 | ≤ 48 / 54 | 48 / 54 |
-| Advanced (each type) | chr 47.0 clx / 47.8 alx | each ≤ chr | chr |
 
 ---
 
@@ -3012,13 +2181,790 @@ step 1:
    - HP from a new 30 Hz .. 3 kHz table (by ear; the step's listening may move both ends).
 4. **The Katran polarity names are ` + ` / ` - `.**
 5. **No Osc 2 floor in SRR;** a very long hold jumps.
-6. **Every new FX type claims one unit,** so type changes between "on" types never reseat the
-   bus Effect (Q10 allowed 0).
-7. **The chorus's control gets a second entry** (`bbdChorus_controlCtl()`, the same body) so
-   the table can call it directly; the host laws keep the old entry.
-8. **Each type's numbers are by ear and are set at its step:**
-   - `cmb`'s damping (6 kHz);
-   - `oct`'s window (960 samples) and its D0 (32);
-   - the phaser's centre (index 64 ≈ 800 Hz) and its sweep range (100 Hz .. 6.4 kHz).
-9. **The Drum's ramp division becomes a multiply** (the funding). An armed fre / itp ramp
+6. **The Advanced FX choices** (the units, the chorus's entry, each type's numbers) moved to
+   S109 P2 (its plan §3–§5). Two numbers changed there: `oct`'s window is 480 ring samples at
+   half rate (21.8 ms), not 960 at full rate, and the chorus keeps its direct calls instead of
+   a second control entry.
+7. **The Drum's ramp division becomes a multiply** (the funding). An armed fre / itp ramp
    step may differ by one rounding.
+
+---
+
+## 12. Implementation log (this session)
+
+This section records what was actually applied, in order, and every measurement
+and deviation. The schedule above stays the authority for the design; the log
+records the execution.
+
+### Step 0 — baselines (no source change)
+
+- `make all`: up to date; `link_budget.py`: Flash 694,172 / 753,664 B (headroom
+  59,492), ITCM 15,424, FXBUF margin 3,776. Matches §1.3.
+- `ui_os_snapshot UIOSBASE=baselines/s109/ui_os`: 178 loops in 87 symbols.
+  `voiceSpace_process` 48, `voiceSpace_processMix` 54,
+  `Drum_calcVoiceAsync` per-block 65, `Katran_calcVoiceAsync` per-block 961.
+- `katran_cpu_check`: 297.0 + 2,654/32 = 379.9 (delay A/B 21/21, core A/B
+  82/88, out 35). `colloid_cpu_check`: clx 447.7 (400.8 + 46.9).
+  `crumpbit_cpu_check`: 183.6 / 203.6. `space_cpu_check`: 234.5 / 189.5 /
+  205.5. All as §1.3.
+- `build/katran --level`: see `baselines/s109/kat_level.txt`.
+- Drum dearest: `Drum_calcVoiceAsync` 65; `Drum_calcVoiceSyncBlock` loops 29
+  (vdiv 0), 25 (vdiv 1), 13, 10.
+- alx chorus: `bbdChorus_renderAlkaline` loop 33, `bbdChorus_control` 142 per
+  block (recorded in `baselines/s109/advfx_chr.txt`).
+- Records: `baselines/s109/step0_baseline.txt`, `kat_level.txt`,
+  `advfx_chr.txt`, `ui_os/`.
+
+### Step 1 — K3 rename and K1 soft start
+
+- **K3 (C1-C5).** Every occurrence of the old shaper name outside
+  `knowledge_files/`: source comments (`KatranVoice.h`, `KatranVoice.c`,
+  `KatranTables.h`, `KatranParameters.c`, `menu.h`, `MenuLabels.c`), the
+  category id `CAT_DISTORTN`, the device label `"Distortn"`, the Python
+  generators and the two host-side comments. `git grep -n -i <old name> --
+  ':!knowledge_files' ':!MEMORY.md' ':!S109_P1_*' ':!*.img'` is empty after the
+  host build regenerated `tools/dsp_test/build/`.
+- **K1 (C6).** `Katran_initVoice()` sets `wasRunning = 0u` with the full
+  comment block.
+- **KA-SOFT (C29, partial).** Added `test_soft()` to `modules/katran.c` (new
+  `G_SOFT` id): running transport arms on the first block, gr > 0.9 after 30
+  blocks, stopped transport stays unarmed and silent. `./build/katran`:
+  "all laws pass".
+- **Build:** `make all` links; Flash 692,668 B (headroom 60,996). The rename's
+  shorter strings and a small LTO shift account for the change.
+- **`ui_os_check`:** 178/178 loops exact, 0 renamed, 0 missing. Path lines:
+  `audio_check_and_render` 211 -> 250 and `HiHat_triggerVoice` 264 -> 277
+  moved (LTO placement churn from recompiling the unit; no loop moved and no
+  Katran loop changed). Recorded in `step1_rename_soft.txt`.
+
+### Step 2a — K5a, the dry tap leaves the loop
+
+- C7 (`KAT_TAP_DRY*` removed, the comment block added), C15 (the delay read
+  is the timed tap alone; comment and body), C29 (KA-DLY re-baselined: the
+  five reference sites lose the dry term; new KA-COMB: one impulse, one
+  output sample).
+- `katran_cpu_check`: 289.5 + 2,652/32 = **372.4** (was 379.9; delay A/B
+  21/21 -> 16/16). `./build/katran`: all laws pass.
+- `--level` after: init RMS -10.78 dBFS (was -12.43), hot dry -2.43 (was
+  -4.55). Recorded in `kat_level.txt`.
+- Record: `step2a_comb.txt`.
+
+### Step 2b — K2, the pitch slew
+
+- C9 (partial: `pitchCur` and the `slew` row byte, `pitchJump`), C10
+  (`katSlewStep[]` generated), C11, C13 (the slew in `kat_oscControl()`),
+  C18 (slew part), C21 (the trigger's landing), C22-C24 (`KAT_PARAM_SLEW`
+  at 58; count 59; osc page cell 8), C27 (`init.kat`), C29 (KA-SLEW).
+- `gen_kat_tables.py --check` matches; `special_tags` 490 rows, 0
+  mismatches; `make_init_kat --check` 59 rows.
+- `katran_cpu_check`: 289.5 + 2,672/32 = **373.0** (gate 380).
+- `./build/katran`: all laws pass, KA-SLEW included.
+- Record: `step2b_slew.txt`.
+
+### Step 2c — K4, SRR modes
+
+- C8 (`srA srB sAB`, `KAT_RM_COUNT 7`, comment), C9 (`srrQ[2]`, `srrMask`),
+  C12 (`_Static_assert` on `blkB`'s 4-byte alignment), C14 (`kat_ringControl`
+  via the `srrOf` / `fmOf` masks; a core entering SRR starts at the block's
+  read position), C15 (the `srr` form of `kat_delayBody`, core B's 32-bit
+  wrap read), C16 (`_AS` / `_BS`), C18 (`srrMask`, `srrQ` at init), C20
+  (the per-core wrapper choice in the sync), C25-C26 (ring names and the
+  assert), C28 (`katran_cpu.py` charges the dearer wrapper), C29 (KA-SRR),
+  C30 (`katran_break_srr`).
+- `katran_cpu_check`: 291.0 + 2,714/32 = **375.8** (gate 380).
+- `./build/katran`: all laws pass; `katran_break_srr` caught.
+- Record: `step2c_srr.txt`.
+
+### Step 2d — K5b, the loop polarity
+
+- C8 (the `KAT_POL_*` block), C9 (`grQ`, `grQStep`, `polNow`, the `polarity`
+  row byte), C17 (`kat_coreBody()` reads the signed gain), C18, C19 (the
+  per-block signed ramp after `kat_runControl()`), C22-C24 (`kat_polarity`
+  at 59, count 60, click page cell 7), C25-C26 (`katPolarityNames`, tag 11,
+  the two asserts), C27 (`init.kat`), C29 (KA-POL).
+- `katran_cpu_check`: 291.0 + 2,726/32 = **376.2** (gate 380).
+- `sizeof(KatranVoice)` **1,144 B** (gate 1,200); `offsetof(blkB)` 452.
+- `./build/katran`: all laws pass. `ui_os_check`: 172/178 loops exact; the
+  six differences are the Katran's own loops (expected by design); no other
+  engine moved.
+- Record: `step2d_pol.txt`.
+
+### Step 3 — the Drum host harness
+
+- C31: `tools/dsp_test/modules/drum.c` compiles the real `DrumVoice.c` and
+  its DSP dependencies (extracted bodies) over platform stubs, renders 144
+  configurations and records one CRC each. C32: the `drum` Makefile target,
+  added to `all`.
+- `DRUM_RECORD=1` wrote `baselines/s109/drum_zero.txt` (144 lines); the next
+  run prints "drum: DR-ZERO OK" (reproducible). Sanity: no configuration is
+  silent (126 distinct CRCs).
+- Record: `step3_drum_harness.txt`.
+
+### Step 4 — Drum D1, D2, D3 (and the funding gate)
+
+- C33-C38 (two rows at 43/44, count 45; the mod/fm/filter page changes; the
+  `pit` / `fm` short labels), C39-C46 (the five voice fields, the derived
+  gain/depth block, `Drum_modEnvDepth()`, the mix/fm gain uses, the ramp step
+  by 1/31 with its comment, `Drum_recalcFilter()`, `fastTan()`'s declaration,
+  the InstrumentManager Drum case).
+- `drum`: DR-ZERO (all 144 CRCs), DR-CLAMP, DR-ENV, DR-BASE, DR-MIXF pass;
+  `drum_break_base` caught. `special_tags`, `crumpbit_cpu_check` pass.
+- **Funding gate fails, as D6 (a) allows for.** `Drum_calcVoiceAsync` is
+  65 -> 79 per block (+14); the fm branch's two `(size - 1u)` divisions were
+  already constant-propagated by LTO in the S108 image (3 VDIV before and
+  after, same loop set), so there is no saving to pay for D2/D3. Recorded in
+  `step4_drum.txt`; this is reported for the user's decision.
+- `ui_os_check` also shows the bus compressor's 71-instruction loop inlined
+  into `mixer_calcNextSampleBlock` (LTO partition shift), with the mixer's
+  loop set moved; CrumpBit remains at 183.6.
+
+### Step 5 — Spc S1 + S2, the spc_tone rows and the per-row seed
+
+- C47-C52 (`VS_SMLAWT`, `vs_block()`'s tone coefficient, the time-tap-only
+  feedback, the loops), C53-C54 (`spc_tone` rows in Drum/Snare/Cymbal/HiHat,
+  counts 46/43/44/44, mix page cell 4), C55-C56 (`instrumentManager_rowSeeds[]`
+  and `instrumentManager_seedRows()`), C57 (`srt` is `srt` only), C58
+  (`instrumentManager_cellInactive()`), C59 (`menu_spaceRole()`), C60 (the
+  voice_space reference and SP-TONE / SP-COMB), C61 (SF-ROWSEED).
+- **Gate deviation:** the planned two-term tone measured 50 / 55 against the
+  48 / 54 Spc gate, so the schedule's fallback landed: S2 (the time tap alone)
+  plus a low-pass tone open from 63 (no high-pass side). Loops are 47 / 53.
+  Recorded in `step5_spc.txt`; reported.
+- `voice_space` and `storage_family` pass; the Drum Spc CRCs were re-recorded
+  once; `special_tags` and CrumpBit pass.
+
+### Step 6 — the arp's Step Multiple and velocity pattern
+
+- C62-C64 (`gen_type_desc_t.seed_ignore`, `gen_buildSeed()`, the build's use),
+  C65-C70 (mul in lane 4, vel in the aux field, the readers and the live
+  note), C71-C72 (the contract and menu comments), C73 (the GA helpers,
+  GA-22, GEN-SWAP, GEN-SEED).
+- `gen_arp` passes (GA-1 .. GA-22 plus GEN-SWAP / GEN-SEED); `gen_engine`,
+  `menu_genfield`, `scene_gen` pass with their breaks caught.
+- Flash 694,324 B; CrumpBit 183.6 / 203.6.
+- Record: `step6_arp.txt`.
+
+### Session status — steps 7-9 not started
+
+The tree builds (`make all`) and the host suite passes (`make -k -C
+tools/dsp_test all`: all targets report pass; the Drum, Katran, Spc and
+generator suites included). Landed and recorded: steps 0-6. **Not started:**
+step 7 (the Advanced FX type-table frame), step 8 (`fld` / `cmb` / `phs` /
+`oct`), step 9 (the release build and full gate re-run).
+
+Two gate decisions need the user, each already predicted by the schedule's
+stop rules:
+
+1. **Drum funding (plan D6 (a), step 4).** The two `(size - 1u)` divisions
+   the plan budgeted against are already constant-propagated by LTO (3 VDIV
+   before and after; the same loop set), so D2/D3's measured +14
+   instructions a block (plus `Drum_recalcFilter()`) has no saving. Options:
+   accept the control increase, fund it from elsewhere, or drop D2/D3.
+2. **Spc tone (step 5).** The two-term (bipolar high-pass) tone measured
+   50 / 55 against the 48 / 54 gate; the plan's fallback landed (S2, the time
+   tap alone; the tone is a low-pass open from 63). A high-pass side needs a
+   saving in the Spc loop or a gate decision.
+
+Step 7 onward should start from this tree (`git status` lists the S109
+edits); the Drum host harness, `advfx_chr.txt` and the per-step records are
+ready for it.
+
+---
+
+## 13. Assessment of the landed code (2026-12-06)
+
+**Scope.** I reviewed the working tree on HEAD `b4f8aec8` ("S109 P1 voice tweaks
+pre-implementation") with the uncommitted S109 edits: steps 0–6 of §7, as §12 logs them.
+Steps 7–9 (Advanced FX) were not started, and step 10 (device) has not run. Every diff
+in `Core/` and `tools/` was read against §2–§5. I re-ran the gates myself on the current
+build; I did not rely on the log's figures.
+
+### 13.1 Verdict
+
+Steps 0–6 match the schedule, apart from the two stops the log reports (the Drum funding
+and the Spc high-pass side). The code is correct where I could check it, and the host
+suite and CPU gates reproduce the log's figures. There are four things to settle before
+step 7: the Drum's CPU increase (§13.3 item 1), the Spc knob's dead upper half (item 2),
+the mixer's changed LTO layout (item 3), and two label/comment fixes (items 4–6).
+
+### 13.2 Re-run (this assessment)
+
+| Gate | Result | Expected |
+|---|---|---|
+| `make all`, `link_budget.py` | 694,324 B, headroom 59,340 B; ITCM 15,424; FXBUF margin 3,776 | §10.2: S109 so far adds 152 B (no F1 yet) |
+| `katran_cpu_check` | 291.0 + 2,726 / 32 = **376.2**; delay A/AS/B/BS 16/17/16/17 | ≤ 380; §R3.4 predicted ≈ 375 |
+| `colloid_cpu_check` | clx 447.7 (400.8 + 46.9) | unchanged from step 0 |
+| `crumpbit_cpu_check` | worst 183.6, feed 203.6 | ≤ 184 / 204 |
+| `space_cpu_check` | 234.5 / 189.5 / 205.5 | unchanged |
+| Spc loops (`ui_os_check`) | `voiceSpace_process` **47**, `_processMix` **53** | ≤ 48 / 54 (the S2-only form) |
+| `ui_os_check` loops | 145 exact, 13 renamed, 20 missing | the Katran's own loops (expected) and the mixer / bus compressor (item 3) |
+| `ui_os_check` paths | `audio_check_and_render` 211→250, `Drum_calcVoiceAsync` 65→79, `Katran_calcVoiceAsync` 961→1011, `HiHat_triggerVoice` 264→277, `Katran_triggerVoice` 31→36 | see items 1 and 3 |
+| `elf_hotloops.py` (mixer + bus compressor, step-0 image `baselines/s108p1/R2_lxr02.elf` vs now) | **38 hot loops equal, 0 grew** | per-sample mixer cost unchanged |
+| `elf_p4_check` | **fails**: `busComp_processBlock` missing (now inlined into the mixer); the other 83 loops exact | item 3 |
+| Host: `katran`, `drum`, `voice_space`, `gen_arp`, `gen_engine`, `menu_genfield`, `storage_family`, `special_tags` (497 rows), `katran_tables` | all pass; every break build caught (incl. `katran_break_srr`, `drum_break_base`) | pass |
+| New laws present | KA-SOFT/COMB/SLEW/SRR/POL; DR-ZERO/CLAMP/ENV/BASE/MIXF; SP-TONE/COMB; SF-ROWSEED; GEN-SWAP/SEED | present |
+
+Measured from the images: `KatranVoice` 1,144 B (gate 1,200). `Drum_recalcFilter` is
+out of line, 35 instructions on its per-block path with `fastTan()` inlined into it. In the
+step-0 image the Drum recalc was inlined in the mixer.
+
+### 13.3 Findings, most important first
+
+1. **The Drum's control cost rose without a saving.**
+   - **Cost:** `Drum_calcVoiceAsync` is +14 a block (D2, the derived gain and depth, and
+     `modEnv`). D3 adds `Drum_recalcFilter()`: a call and 35 instructions a block, against
+     the old inlined `SVF_recalcFreq*` path. My estimate is ≈ **+0.6 to +0.9 a sample on
+     every Drum slot**, against the S089 P2 rule (no per-sample increase without an equal
+     saving).
+   - **Cause:** the funding was the schedule's error, not the implementation's. Under
+     `-Ofast` (`-freciprocal-math`), `x / (float)(size − 1u)` with `size` constant-propagated
+     already compiled to a multiply. The VDIV the schedule counted on was not in the binary
+     (3 VDIV before and after, the same loop set). The step 4 record is right to call it a
+     stop.
+   - **Consequences in the tree:**
+     - The C44 edit changes no instruction.
+     - Its comment at `DrumVoice.c:890–901` says "This saving pays for the constant FM depth
+       and the filter envelope". That is false and must be reworded: the multiply is the
+       compiler's own form, kept for clarity, and pays for nothing.
+   - **Your decision:**
+     - (a) accept the Drum control increase (≈ +0.6–0.9) as a recorded exception to the CPU
+       rule, confirmed by the step 10 cycle probe on the heaviest Drum Scene;
+     - (b) keep D2 only (+14 a block ≈ +0.44) and drop D3;
+     - (c) drop both;
+     - (d) hold both until a real saving is found. I have not identified one.
+   - **Recommendation:** (a) if the device probe has margin under 144k on the Drum-heavy
+     Scenes, else (b).
+2. **The Spc tone's upper half does nothing.**
+   - **What landed:** the fallback (S2 plus a low-pass only, 47 / 53, inside the gate). Under
+     it `spc_tone` 64..127 behave exactly as 63, yet the cell is `DTYPE_PM63` and shows +1
+     … +63. Half the knob is dead and the display claims a bipolar control.
+   - **Fix:** the row is new, so no stored file depends on its form. Make it unipolar:
+     `DTYPE_0B127`, `MOD_0_127`, seed 127 (open), law `tktFbLpK[t]`, which is today's LP law
+     on the former `srt` byte, exactly. Change the four rows, the seed table's value
+     (`InstrumentManager.c` `instrumentManager_rowSeeds[]`) and `vs_block()`'s index, and drop
+     the `1 + 2t` mapping. Your request for a bipolar control remains unmet until a saving in
+     the Spc loop pays for the high-pass side (it measured 50 / 55).
+   - **Stale comments that still describe the two-term form:**
+     - `voiceSpace.c:263` (the frame comment: "fb (alpha m + beta lp) … SMLAWT");
+     - `:67–71` and `:56` (`VS_SMLAWT`, now unused: remove it);
+     - `:238` ("flat (the tone is bipolar)");
+     - `DrumParameters.c:445` ("bipolar");
+     - `menu.c:13619` ("bipolar").
+   - **"Flat" is not exact:** the comments call 63 and above "flat", but the code uses
+     `tktFbLpK[127]`, the 16 kHz one-pole: "open", as today's 127 was, not a bypass.
+3. **The bus compressor moved into the mixer (an LTO re-partition at step 4).**
+   - **What changed:** `busComp_processBlock` (71-instruction loop) is now inlined into
+     `mixer_calcNextSampleBlock` (+1,608 B there, its own 1,696 B gone). §7's stop rule ("any
+     loop outside the expected set moving") applied, and step 4 continued after recording it.
+   - **The evidence says the per-sample cost is unchanged:** `elf_hotloops` against the
+     step-0 image shows 38 hot loops equal and none longer. The three mixer fragments that
+     grew by 2 (36/42/48 → 38/44/50) grew on their exit paths (a spill outside the
+     `vldmia … bne` body), not in the per-sample loop.
+   - **Consequence:** `elf_p4_check` now fails on the missing symbol.
+   - **Your decision:**
+     - accept the layout, then re-snapshot `elf_p4_snapshot` (S108 P0 accepted CrumpBit's
+       layout change the same way);
+     - or revert the Drum edits to recover the old partition.
+   - **Recommendation:** accept, with the step 10 cycle probe as the check.
+4. **The path lines that moved in step 1** (the rename only) are LTO placement, not a DSP
+   change: `audio_check_and_render` +39 on its straight path, `HiHat_triggerVoice` +13 per
+   trigger. Neither is a per-sample loop. I could not attribute the +39 statically (the
+   path tool did not finish on that function). The step 10 TIM3/cycle probes cover it.
+5. **Two Drum rows share one long name.**
+   - `osc2_mod_amount` (now `fm` on the mod page) and the new `osc2_mod_base` (`amt` on
+     the fm page) are both `CAT_FM` / `LONG_AMOUNT` (`DrumParameters.c:264`, `:429`).
+     The single-parameter view and the modulation-target lists show "FM Amount" for both.
+   - This is a schedule flaw (C35/C36 kept the plan's labels).
+   - **Fix:** give `osc2_mod_base` its own long label, for example `"Constant"` (8
+     characters, a new `LONG_` id appended in `menu.h` / `MenuLabels.c`), so the long view
+     reads "FM Constant".
+6. **`MenuText.h:410` still says "11-15 are free".** Tag 11 is now the Katran polarity's.
+   C25 asked for "11 the Katran's polarity (S109); 12-15 are free".
+7. **Comments cite plan IDs**, contrary to the rule this schedule states in its header.
+   - **Firmware:**
+     - `GeneratorEngine.h:179` (Q8 (b));
+     - `DrumParameters.c:456`, `SnareParameters.c:395`, `voiceSpace.c:141` (Q5 (b));
+     - `DrumVoice.c:901` (D6 (a));
+     - `InstrumentManager.c:1344` (Q11 (b));
+     - `KatranParameters.c:103` (Q3), `:289` (Q6 (a));
+     - `KatranVoice.c:1756` (Q9 (a)), `:1934` (Q6 (a));
+     - `KatranVoice.h:226` (plan §2.5);
+     - `menu.c:13636` (§R3.6).
+   - **Host-only:** the `modules/katran.c` call comments "S109 K1 / K2 / K4 / K5a / K5b".
+   - **Origin:** most come straight from the comment blocks I wrote in this schedule, so the
+     fault is mine.
+   - **Severity:** low. The code base already cites `plan §…` / `Q…` widely from earlier
+     sessions, but the S109 rule says not to. Replace each with the reason itself (the
+     comments already give it) when the items above are edited.
+8. **DR-ZERO's record changed at step 5.** `baselines/s109/drum_zero.txt` no longer holds the
+   step-3 CRCs for the 48 Spc configurations: they were re-recorded once, by design (the Spc
+   loop changed), and the step 5 record says so. DR-ZERO therefore proves the Drum's two
+   rows at 0 for T+D / WFd against step 3, and for Spc against step 5.
+
+### 13.4 Checked and correct
+
+- **K1:** `wasRunning = 0u` at init. `test_run`, `test_stop_kick` and the boot law still
+  hold, and KA-SOFT covers the running case.
+- **K2:** the slew lands while `pitchJump` is set and clears 2 → 0 in the same block. Both
+  oscillators read `pitchCur`, so `log2B` keeps Osc 2's offset. `katSlewStep[0]` = 1e9
+  always lands.
+- **K4:**
+  - the `fmOf` / `srrOf` masks reproduce the four old cases exactly;
+  - an entering core starts its hold at `((w + KAT_RING) << 16) − tNow·65536`, the
+    block-start `posq`;
+  - core B's `b32[n] & 0x00010001` reads `blkB[2n..2n+1]`, and the `_Static_assert` pins
+    offset 452;
+  - the per-wrapper costs are as predicted (16 → 17 on each core).
+- **K5a:** the dry tap is removed. The two break seds still apply (both caught).
+- **K5b:**
+  - **The ramp:** `grQ = 32768·gr·pA` and `grQStep = 32768·(pB·grStep + (pB − pA)·gr / 32)`
+    ramp to `32768·pB·(gr + 32·grStep)`.
+  - **At `pol` +** both equal today's values (× 1.0, + 0.0, `rs` a power of two), and
+    KA-POL (a) passes.
+  - **The magnitude state** is untouched, so the run law, the fade and the quiet test are
+    unchanged.
+- **D2 / D3:**
+  - at `c = 0`, `osc.fmMod` and `fmModGain` are today's expressions and `Drum_modEnvDepth()`
+    adds `+0.0f`;
+  - `Drum_recalcFilter()`'s `fe = f + add` is exact at amount 0;
+  - DR-ZERO and DR-CLAMP pass;
+  - `fastTan()` is declared in `ResonantFilter.h` with no change to its section.
+- **The Spc row and seed:**
+  - `instrumentManager_rowSeeds[]` and `instrumentManager_seedRows()` run after the family
+    seed, in all three images;
+  - SF-ROWSEED passes;
+  - the `srt` writer no longer stores the tone;
+  - `instrumentManager_cellInactive()` hides `srt` under Spc and `spc_tone` elsewhere;
+  - `menu_spaceRole()` maps `spc_tone` to `spt`.
+- **A1:**
+  - `seed_ignore` and `gen_buildSeed()` give the S106 seed for a zero mask, and both the
+    build and the live arp use them;
+  - `mul` is now lane 4 bits 0..3 (`ORDERED`), `vel` the aux field (16 values);
+  - `gen_setType()` needed no change;
+  - the host type rows carry the new field.
+- **Pages and labels:**
+  - Drum mod `dec slp pit fm`, fm `amt frq wav mod`, filter screen 2 `env`, mix screen 2
+    `spt`;
+  - Katran osc cell 8 `slw`, click cell 7 `pol`;
+  - `katRingModeNames` {7} and `katPolarityNames` {2} with their asserts;
+  - `"Distortn"`.
+- **The rename gate** is empty outside `knowledge_files/` and `MEMORY.md`.
+- **No edit to `MEMORY.md` or `knowledge_files/`.**
+
+### 13.5 Before step 7
+
+1. Decide item 1 (the Drum cost) and item 3 (accept the mixer layout and re-snapshot
+   `elf_p4`).
+2. Apply the small fixes:
+   - the `DrumVoice.c:890–901` comment;
+   - the Spc row made unipolar, and its stale comments plus the unused `VS_SMLAWT`
+     removed (item 2), if you agree;
+   - `osc2_mod_base`'s long label;
+   - `MenuText.h:410`;
+   - the plan-ID citations, as each line is touched.
+3. Re-run `drum`, `voice_space`, `storage_family`, `special_tags`, `ui_os_check` and
+   `crumpbit_cpu_check`, then take a fresh `ui_os_snapshot` as step 7's baseline (the S109
+   step 0 snapshot no longer describes the tree).
+4. Step 7's chr gate (§6.9) then compares against `baselines/s109/advfx_chr.txt`, which
+   the item 3 layout change does not touch (the chorus is `-fno-lto`).
+
+### 13.6 Corrections after measurement (2026-12-06)
+
+§13.3 items 1–3 are superseded. Each figure below comes from a forced full rebuild
+(`make -B all`) of a copy of the tree, the copy calibrated byte-identical to the
+tree's image, with one change at a time and then all of them together (image G).
+Two earlier attempts in this pass came out byte-identical or loop-identical and are
+discarded:
+- a float counter for the post-chain ramps: GCC already forms the same code;
+- running-sum ramps: no loop changed.
+
+**Item 1, the Drum: paid for, bit-identical.**
+- **The cost.** D2 and D3 add **+14 a block** (`Drum_calcVoiceAsync` 65 → 79) plus D3's
+  filter recalc. Inlined, the recalc is at most +35 a block; out of line it was 35 + the
+  call. Upper bound **+1.5 a sample**.
+- **The saving: `osc_slpFmRampBlock()`, the Drum's dearest carrier** (fm, slp, T+D; the
+  other typed carriers measure 43 smp and 42 wtb a sample. The "74" `elf_looppath`
+  reports for `osc_wtbFmBlendRampBlock` is its per-block segment loop around the
+  42-instruction body).
+  - Its looped branch reloaded two values from the stack every sample. It now keeps the
+    phase relative to the loop start and reads from `data + loop_start`.
+  - Its lead-in branch tests `ph > lastPh` in place of `ph >= loopEndPh`, the same test
+    for integers.
+  - That frees four registers with the same arithmetic. The loops go **51 / 50 → 49 / 48**
+    with no stack access, the block path 70 → 68, and ITCM −8 B.
+  - Saving: **−2 a sample, −2 a block.**
+- **Net on the dearest Drum path:** at most −0.5 a sample (with the recalc's upper bound).
+- **Bit-identity:** the rewrite is integer index arithmetic only, the float operations
+  unchanged and in the same order. A host check ran the old and new loops on 2,000,000
+  random blocks (loop bounds, phases, increments, FM offsets and depth ramps): **0
+  mismatches**. DR-ZERO also passes on image G.
+- **Where:** `Core/DSPAudio/Oscillator.c`, the two loops of `osc_slpFmRampBlock()`. The
+  section attribute is unchanged.
+
+**Item 3, the bus compressor: restored, not just accepted.**
+- **The fix.** Dropping `__attribute__((noinline))` from `Drum_recalcFilter()`'s prototype
+  (`DrumVoice.h`) lets LTO inline it into the mixer's recalc. That puts the partition back
+  as it was at step 0: `busComp_processBlock` is a separate function again, and
+  `mixer_calcNextSampleBlock` is 0x2bcc (step 0 0x2b98).
+- **Measured on image G against the S109 step-0 snapshot:** every loop outside the
+  intended Katran / slp / Spc changes is exact (164 exact; the 13 misses are the Katran's
+  own loops, the three slp loops, now shorter, and the Spc loops, now shorter).
+  - Mixer and bus compressor hot loops: **38 equal, 0 grew**.
+  - `elf_s099_check` 16 / 16 exact.
+  - `elf_p4_check` misses only the three slp loops (re-snapshot it after landing).
+- **The current tree (bus compressor inlined) changed no sound.** The mixer and bus
+  compressor hot loops match the step-0 image opcode for opcode (registers only), so the
+  arithmetic is the same, and no CPU figure passed a budget (§13.2).
+- **The path lines** (`audio_check_and_render` +39, `HiHat_triggerVoice` +13 a trigger)
+  are the same on image G as in the tree. Neither is a per-sample loop; the step 10 cycle
+  probe confirms them.
+
+**Item 2, the Spc tone: the high-pass side is paid for, bit-identical.**
+- **The waste.** `voiceSpace.c` wrote `VS_SMULWB(a, b)` / `VS_SMULWT(a, b)` as
+  `__smlawb(a, b, 0)` / `__smlawt(a, b, 0)`, which holds a register at zero for the
+  accumulator. `VS_SMMUL` compiled to `smull`, which needs two destination registers.
+  Short of registers, the loop reloaded 7 values from the stack each sample.
+- **The fix.** One-instruction inline asm for `smulwb`, `smulwt` and `smmul` (the GCC 14
+  `arm_acle.h` in use has no `__smulwb` / `__smulwt`). By the Arm architecture's
+  definitions they give the same bits:
+  - `SMULWB` / `SMULWT` are `SMLAWB` / `SMLAWT` with no accumulator, the same product
+    bits [47:16];
+  - `SMMUL` is the high word `SMULL` produced.
+  
+  The portable host forms are unchanged.
+- **Measured:**
+
+  | Form | `voiceSpace_process` | `voiceSpace_processMix` |
+  |---|---|---|
+  | Today (landed, low-pass only) | 47 | 53 |
+  | With the register fix | 38 | 45 |
+  | With the register fix and the full two-term tone (§4, C50/C52; 64..127 the high-pass from `vspaceHpK[]`) | **41** | **48** |
+  | Gate | 48 | 54 |
+
+- **The law.** 0..62 low-pass (`tktFbLpK[1 + 2t]`); 63 the old "open" setting
+  (`tktFbLpK[127]`, the low-pass form), so a seeded patch sounds exactly as the landed
+  code and as the pre-S109 open tone; 64..127 the high-pass.
+- **Test.** With SP-RING's reference on the two-term law (`modules/voice_space.c:114`:
+  `x + (VS_SMLAWT(r->lp, b.ab, VS_SMULWB(m15, b.ab)) >> 14)`), `voice_space` reports 0
+  failures and both breaks are caught.
+- **Still to add at landing:** SP-TONE's high-pass case ((c) of C60), the `vspaceHpK[]`
+  extraction for the module, and the comment fixes of §13.3 item 2. The row stays
+  bipolar (`DTYPE_PM63`), as you asked; §13.3's unipolar suggestion is withdrawn.
+
+**Image G (all three together):**
+- flash 694,564 B, headroom 59,100 B;
+- ITCM 15,416 B;
+- Katran 376.2; CrumpBit 183.6 / 203.6; Space 234.5 / 189.5 / 205.5; clx 447.7;
+- Spc 41 / 48; slp 49;
+- host `drum` (DR-ZERO), `oscillator`, `voice_space` (reference updated) and `katran`
+  pass.
+
+**What landing needs:** the three source edits as measured (`Oscillator.c`, `voiceSpace.c`,
+`DrumVoice.h`), each with its comment block; the `voice_space` module changes above; then
+re-snapshots of `ui_os` and `elf_p4`. §13.3 items 4–7 stand.
+
+---
+
+## 14. Fix pass (2026-12-06): the measured fixes applied
+
+**Request (user, 2026-12-06):** "make all the fixes directly and document the work done,
+in detail". This section records that pass. It applies §13.6's three measured fixes and
+the small items of §13.3 (4–7), and corrects the tests those changes exposed. Steps 7–9
+(the Advanced FX) and step 10 (device) are still not started.
+
+### 14.1 Method
+
+- **Experiments** ran in copies of the tree in the scratchpad, never in the tree.
+  - A copy built with plain `make all` reproduced the tree's image byte for byte.
+  - Each experiment was then rebuilt with **`make -B all`**. A copy and an edit made in
+    the same second leave the objects as new as the sources, so `make` rebuilds
+    nothing. Three early experiments (A, C, D) first came out "byte-identical" for
+    that reason and were rerun.
+- **Control:** the base copy rebuilt with `-B` is byte-identical to the tree's image.
+- **Gates:** run on the tree after the edits, with the tools of §1.3 and §7.
+- **Baseline for "unchanged":** the S109 step-0 image (S108 P1's R2,
+  `tools/dsp_test/baselines/s108p1/R2_lxr02.elf`) and the S109 step-0 snapshot
+  `baselines/s109/ui_os/`.
+
+### 14.2 What was measured before the fixes (and rejected)
+
+| Experiment | Change | Result | Kept? |
+|---|---|---|---|
+| A | Drum post chain: a float counter (`fi += 1`) in place of `(float)i` in the ramp | image byte-identical to the base (GCC forms the same code) | no |
+| C | Drum post chain: the gains as running sums | no loop changed (39 hot loops equal), and not bit-identical by construction | no |
+| D | `Drum_recalcFilter()` without `noinline` | the recalc inlined into the mixer; **the bus compressor back out of line**, the mixer as at step 0 | **yes** |
+| E1 | `voiceSpace.c`: one-instruction `smulwb` / `smulwt` / `smmul` | Spc loops 47 → **38**, 53 → **45**, same bits | **yes** |
+| E2 | E1 + the full two-term bipolar tone | Spc loops **41 / 48** (gate 48 / 54) | **yes** |
+| F | `osc_slpFmRampBlock()`: the register form | 51 / 50 → **49 / 48**, no stack access, ITCM −8 B | **yes** |
+| G | D + E2 + F together | every gate of §14.5 | the tree now matches G |
+
+**The Drum's worst case was re-measured.** The dearest typed fm carrier is slp at 51 a
+sample. smp is 43 and wtb is 42; `osc_wtbFmBlendRampBlock`'s "74" is its per-block
+segment loop around the 42-instruction body. So a saving in the slp loop comes straight
+off the Drum's dearest path.
+
+### 14.3 Changes to the firmware
+
+Line numbers are for the tree after this pass. Each change carries its comment block in
+the source (quoted in part here).
+
+#### F14-1 — `Core/DSPAudio/Oscillator.c:3358–3456`, **modify** (`osc_slpFmRampBlock()`, both loops); `:3321–3322` the function's Cost line
+
+- **The looped branch** (block starts at or past loop_start):
+  - the phase is kept relative to loop_start: `phr = ph − loopStartPh`, wrapped at
+    `lenPh`, and `ph = phr + loopStartPh` after the loop;
+  - samples are read from `dl = data + ls` with indices `0 .. len − 1`, the seam at
+    `j + 1 == len → 0` (was `idx = ls + …`, `next = (idx + 1 == le) ? ls : idx + 1`).
+  - `loopStartPh`, `loopEndPh` and `ls` leave the loop, which frees three registers.
+- **The lead-in branch:** the wrap test `ph > lastPh` replaces `ph >= loopEndPh`
+  (`lastPh = loopEndPh − 1`: the same test for integers). That frees one register.
+- **Measured:** looped 51 → **49**, lead-in 50 → **48**, the third loop (40)
+  unchanged. No stack access in any loop (two `ldr …[sp]` a sample before). Block path
+  70 → 68. ITCM 15,424 → **15,416 B**.
+- **Comment block** (`:3358–3384`): What, Why (the reloads, the Drum's dearest carrier,
+  that it pays for the S109 Drum rows), Exactness (integer index arithmetic only, the
+  float operations unchanged and in order; FR3; no uint32 overflow since
+  `loop_end << 12 < 2^32`), and Affiliates (`osc_slpFmBlock()` keeps the absolute form:
+  it is not on the Drum's dearest path).
+- **Exactness:**
+  - a scratch harness ran both loop forms on 2,000,000 random blocks with 0 mismatches;
+  - FR3 (§14.4) runs the verbatim S108 body against the new one on 5,120 random blocks,
+    0 mismatches;
+  - FR1 / FR2 (the ramp against the unchanged unramped original) still pass.
+
+#### F14-2 — `Core/DSPAudio/voiceSpace.c`, **modify** (the multiplies, the bipolar tone, comments)
+
+- **`:41–107` (the DSP primitives):** on the device `VS_SMULWB`, `VS_SMULWT` and
+  `VS_SMMUL` are one-instruction inline asm (`smulwb`, `smulwt`, `smmul`).
+  - **Before:** `__smlawb(a, b, 0)` / `__smlawt(a, b, 0)` (a register held at 0) and
+    `(int64)a × b >> 32` (compiled to `smull`, two destination registers).
+  - **Why inline asm:** this toolchain's `arm_acle.h` (GCC 14) has no `__smulwb` /
+    `__smulwt`.
+  - **Exactness:** by the Arm architecture's definitions. `SMULWx` is `SMLAWx` with a
+    zero accumulator (product bits [47:16]), and `SMMUL` is `SMULL`'s high word. The
+    portable host forms are unchanged, `VS_SMMUL`'s portable form is now inside the
+    `#else`, and `VS_SMLAWT` stays `__smlawt` on the device.
+  - The block's comment gains an "S109:" paragraph with the measurement.
+- **`:155–176` (new `vspaceHpK[64]`):** the high-pass side's one-pole k, f = 30 Hz ×
+  100^(i / 63) (30 Hz .. 3 kHz, log). Its comment block includes the Python one-liner
+  that generates the values (6 decimals).
+- **`:189–214` (the coefficient comment) and `:241–254` (`vs_block()`'s tone):**
+  - t < 63: low-pass `tktFbLpK[1 + 2t]` (α 0, β 1);
+  - t = 63: `tktFbLpK[127]` with α 0, β 1, **the pre-S109 open tone exactly**, so a
+    seeded patch sounds as the landed fallback did;
+  - t > 63: high-pass `vspaceHpK[t − 64]` (α 1, β −1);
+  - packed `ab = αfb | βfb << 16`, built with unsigned shifts (no shift of a negative
+    value).
+- **`:371`, `:430` (both loops):** the ring write is
+  `x + (VS_SMLAWT(lp, ab, VS_SMULWB(m15, ab)) >> 14)` (the two-term feedback).
+- **`:306`:** `voiceSpace_init()`'s comment reads "the bipolar tone's centre (open)" (was
+  "flat").
+- **Measured:** `voiceSpace_process` **41** (gate 48, step 0 48, landed fallback 47);
+  `voiceSpace_processMix` **48** (gate 54, step 0 54, fallback 53); `vs_dry` 9 → 8.
+- **Sound:**
+  - bytes 0..63 are bit-identical to the landed code: SP-RING's reference shows it, and
+    the Drum harness's Spc CRCs (recorded at step 5) reproduce;
+  - 64..127 are the new high-pass;
+  - spread no longer feeds back (S2, unchanged from step 5).
+
+#### F14-3 — `Core/DSP/Instruments/Drum/DrumVoice.h:394–418`, **modify** (`Drum_recalcFilter()`: `noinline` removed)
+
+- LTO now inlines it into the mixer's recalc loop, as the S108 image inlined the SVF recalc
+  it replaces.
+- **Effect:** the recalc's call disappears, and the LTO partition returns to step 0's.
+  `busComp_processBlock` is a separate function again (0x6a0 B), and
+  `mixer_calcNextSampleBlock` is 0x2bcc B (step 0 0x2b98; step 6 0x31e0 with the bus
+  compressor inside).
+- The comment gains an "Inlining:" paragraph and drops the call from the Cost line.
+
+#### F14-4 — `Core/DSP/Instruments/Drum/DrumVoice.c:885–898`, **modify** (comment only)
+
+- The ramp-step comment no longer claims a saving. The constant states `size` is always
+  32; it saves nothing (LTO had propagated `size`, and `-Ofast` compiles a division by a
+  constant as a multiply). The Drum rows are paid for in `osc_slpFmRampBlock()`.
+- The code is unchanged.
+
+#### F14-5 — Drum long label: `Core/Menu/menu.h:332–335` (**add** `LONG_CONSTANT` with its comment), `Core/Menu/MenuLabels.c:216–217` (**add** `{"Constant"}`), `Core/DSP/Instruments/Drum/DrumParameters.c:429` (**modify** `osc2_mod_base`: `LONG_AMOUNT` → `LONG_CONSTANT`)
+
+- The long view reads "FM Constant" for the fm page's `amt` and "FM Amount" for the mod
+  page's `fm`. Before, both read "FM Amount".
+- `LONG_LABEL_COUNT` is 194 (≤ 256).
+- No stored data changes: label ids are compile-time.
+
+#### F14-6 — Spc tone comments: `Core/DSPAudio/voiceSpace.h:90–94`, `DrumParameters.c:445–462`, `SnareParameters.c:388–399`, `CymbalParameters.c:386–389`, `HiHatParameters.c:390–393`, **modify** (comments only)
+
+- They describe the bipolar law: 63 the open tone, below it a low-pass toward ~600 Hz,
+  above it a high-pass toward ~3 kHz.
+- The "fallback" wording and "starts flat" become "starts at the open tone". The Cymbal
+  and HiHat rows point at the Drum row's full description.
+
+#### F14-7 — `Core/Menu/MenuText.h:307–308`, `:410–411`, **modify** (comments): on/off tag 11 is the Katran polarity's (S109); 12–15 are free (both comments said 11–15).
+
+#### F14-8 — plan / schedule IDs removed from S109 comments (comments only)
+
+| Place | Was | Now |
+|---|---|---|
+| `GeneratorEngine.h:179` | "(S109, plan Q8 (b))" | "(S109)" |
+| `InstrumentManager.c:1344` | "(S109, plan Q11 (b))" | "(S109)" |
+| `KatranParameters.c:103` | "(plan Q3 (a): Part B …" | "(Part B …" |
+| `KatranParameters.c:288–289` | "(S109; plan Q6 (a))" | "(S109)" |
+| `KatranVoice.c:1756` | "(plan Q9 (a))" | "(it has no fade)" |
+| `KatranVoice.c:1934` | "(Q6 (a))" | — |
+| `KatranVoice.h:226` | "(plan §2.5)" | — |
+| `menu.c:13636` | "plan §R3.6" | — |
+| `DrumParameters.c` / `SnareParameters.c` / `voiceSpace.c` | "Q5 (b)" | — (rewritten with F14-6 / F14-2) |
+| `DrumVoice.c` | "plan D6 (a)" | — (F14-4) |
+| `modules/katran.c` | "S109 K1 / K2 / K4 / K5a / K5b", "(plan §2.5, Q6 (a))" | descriptive names |
+| `modules/voice_space.c` | "(S109, S2)" | "(S109)" |
+| `modules/drum.c` | "(plan Q7 (a))" | — |
+
+Earlier sessions' citations (`AQ5 (a)`, `plan §3.4` …) are left as they are.
+
+### 14.4 Changes to the tests and tools
+
+#### T14-1 — `tools/dsp_test/modules/oscillator.c:1318–1481`, **add** law FR3 (`fr3_slpFmRampRef()` at `:1335`, `run_fmramp_slp_random()` at `:1437`); `:1777` **add** `group("fmramp-slp", …)`
+
+- `fr3_slpFmRampRef()` is the S108 body of `osc_slpFmRampBlock()` verbatim (from git
+  HEAD `b4f8aec8`, renamed).
+- FR3 installs 64 random samples: frames 2..4,000, random loop points, gain code 0.
+- It renders 80 blocks each through both: random start phase (in the lead-in or the
+  loop), random step below the loop length, full-scale random modulators, armed ramps
+  (random d0 → d1, 0..4) and unarmed ones (dStep 0).
+- It requires the same samples and end phase, bit for bit: 5,120 blocks, 0 mismatches.
+- **A first FR3 failed, and the cause was in the law.** It compared the ramp against
+  one-sample unramped renders. That failed 1,336 times **with the S108 code too**, all on
+  armed blocks that start in the lead-in. That is the ramp's documented edge (it keeps the
+  lead-in read rule for the whole block, while one-sample renders switch rule as the phase
+  enters the loop), with zero unarmed mismatches. So FR3 compares against the verbatim
+  previous form instead.
+
+#### T14-2 — `tools/dsp_test/Makefile:266–277`, **add** the break build `oscillator_break_slp_rel`
+
+- It drops the in-loop phase rebuild (`ph = phr + loopStartPh;` → `ph = phr;`) and must
+  fail FR3. It is caught.
+- The check reads FR3's group count (`fmramp-slp failures: [1-9]`): `fail()` stops
+  printing after 40 lines, and FR1 / FR2 fill them first under this break.
+
+#### T14-3 — `tools/dsp_test/modules/voice_space.c:114`, **modify** (SP-RING's reference); `:459–503` **modify** (SP-TONE)
+
+- **SP-RING:** the reference ring write is the two-term form, so SP-RING checks every tone
+  byte's arithmetic bit for bit against the loop (all bytes are swept).
+- **SP-TONE was vacuous as landed.** It used the feedback byte 0.5, which maps to
+  (0.5 × 127 − 63) × 0.97 / 64 ≈ 0.008: no feedback. It also measured the first echo,
+  which never passes through the tone. Its "low-pass closes" check passed on equal values.
+- **SP-TONE now:**
+  - uses full feedback (+0.97) and the energy of the **second** echo (`echo2_energy()`,
+    `:473`) over a 512-sample run;
+  - (a) the energy rises 0 < 31 < 62 < 63 (the low-pass opening);
+  - (b) it falls 64 > 96 > 127 > 0 (the high-pass corner rising, never empty);
+  - (c) 64 ≠ 63.
+  - Measured energies: 8.5e6, 4.0e7, 9.3e7, 9.4e7 | 1.0e8, 9.2e7, 4.2e7.
+- **Result:** `voice_space failures: 0`, both breaks caught.
+
+#### T14-4 — `tools/dsp_test/modules/instrument_manager.c:213–226`, **modify** law 6
+
+- Law 6 asserted `voice_chain` is the last Drum row. It has failed since step 4 appended
+  the S109 rows; **§12's "all targets report pass" at step 6 was wrong**.
+- It now asserts the append order: `osc2_mod_base` after `voice_chain`,
+  `filter_env_amount` after it, `spc_tone` last.
+- `instrument_manager failures: 0`.
+
+#### T14-5 — `tools/dsp_test/Makefile:2450–2454`, **modify** `P4BASE`'s default to `baselines/s109/p4base` (snapshot taken this pass)
+
+- The comment says why: only `osc_slpFmRampBlock`'s two loops changed in the oscillator
+  set, and the mixer's hot loops equal S106 P7's.
+- `elf_p4_check` on the tree: 84 / 84 exact; mixer 37 hot loops equal, 0 grew.
+
+#### T14-6 — **add** `tools/dsp_test/baselines/s109/ui_os_step6/` (the `ui_os` snapshot of this tree): step 7's baseline (§13.5 item 3)
+
+### 14.5 Gates on the tree after the pass
+
+| Gate | Result | Budget / reference |
+|---|---|---|
+| `make all`, `link_budget.py` | flash **694,572 B**, headroom **59,092 B**; ITCM **15,416 B**; FXBUF margin 3,776 | +248 B over step 6 (the `vspaceHpK` table, the `"Constant"` label, the two-term tone) |
+| New warnings in S109 files | none (all warnings are in files S109 did not touch) | — |
+| `ui_os_check` vs S109 step 0 | 164 exact, 1 renamed, 13 missing: the Katran's own (by design), slp 51 / 50 / 40 → 49 / 48 / 40, Spc 48 / 9 → 41 / 8 and 54 / 9 → 48 / 8. **No other loop differs; the bus compressor and the mixer match step 0** | the expected set |
+| Mixer + bus compressor hot loops vs step 0 | **38 equal, 0 grew** | no growth |
+| `elf_s099_check` | 16 / 16 exact | exact |
+| `elf_p4_check` (new default) | 84 / 84 exact; mixer 37 equal, 0 grew | exact |
+| `katran_cpu_check` | **376.2** | 380 |
+| `crumpbit_cpu_check` | **183.6**, feed 203.6 | 184 / 204 |
+| `space_cpu_check` | 234.5 / 189.5 / 205.5 | 252 / 191.8 / 210.5 |
+| `colloid_cpu_check` (clx) | **447.7** | 447.7 (step 0) |
+| Spc loops | **41 / 48** | 48 / 54 |
+| Drum dearest path | see §14.6 | ≤ step 0 |
+| `make -k -C tools/dsp_test all` | only the two known failures (`voice_control` 14, `alkaline` AL-OD0); **159 break builds caught** | as §7 step 9 |
+
+### 14.6 The Drum's dearest path, accounted
+
+The configuration is fm, slp carrier, T+D, LP filter. The only changes from step 0 are:
+
+| Item | Step 0 | Now | Δ |
+|---|---|---|---|
+| slp carrier loop (per sample) | 51 | 49 | **−2.00** |
+| slp carrier block path | 70 | 68 | −0.06 |
+| `Drum_calcVoiceAsync` (per block) | 65 | 79 | +0.44 |
+| Drum recalc (per block, inlined in the mixer) | the S108 inlined SVF recalc | + the `fe` term (≤ 35, the out-of-line body's size) | ≤ +1.09 |
+| **Net** | | | **≤ −0.53 a sample** |
+
+Everything else on the path is unchanged: the modulator 24, the ZDF filter 101, the
+transient, the post chain, `osc_setFreq()` and `slopeEg2_calc()`. The loops are exact in
+`ui_os_check`, and the Drum's own render function (`Drum_calcVoiceSyncBlock.part.0.constprop.0`)
+keeps its 29-instruction loop. The rule of S089 P2 holds with margin: the dearest Drum
+path costs less than at step 0.
+
+### 14.7 Sound
+
+- **Drum:**
+  - DR-ZERO passes: every one of the 144 configurations reproduces its recorded CRC, and
+    the two new rows at 0 are bit-identical to step 3;
+  - the slp change is proven bit-identical (FR3, FR1 / FR2, the 2,000,000-block check).
+- **Spc:**
+  - bytes 0..63 are bit-identical to the landed code (SP-RING, the Drum harness's Spc
+    CRCs);
+  - the centre (seed 63) is the pre-S109 open tone;
+  - 64..127 are new.
+- **Mixer / bus compressor:** the hot loops are opcode-equal to step 0, the same
+  arithmetic. On the step-6 tree (bus compressor inlined) they were opcode-equal too, so
+  that layout changed no sound either.
+
+### 14.8 Findings for later
+
+1. **The `ui_os` and `elf_p4` gate sets don't include the Drum's own render function.**
+   It is `Drum_calcVoiceSyncBlock.part.0.constprop.0`, where the post chain and the
+   transient mix-in live, and neither gate saw it. Its loop (29) and block path (252) are
+   unchanged this session, measured by hand. Adding the symbol to `UI_OS_LOOP_SYMS` /
+   `UI_OS_PATH_SYMS` is a one-line change; it is not made here because it would change
+   the S108 P0 gate's baseline set.
+2. **Copied-tree experiments must use `make -B`** (§14.1). Worth a line in the
+   measurement method, for you.
+3. **The S093 Drum ceiling record** names slp as the dearest carrier, which still holds.
+   But `elf_looppath.py`'s figure for `osc_wtbFmBlendRampBlock` (74) is the segment loop,
+   not the per-sample body (42). A future gate that takes "longest" literally would
+   mis-rank it.
+
+### 14.9 Status of §13
+
+| §13.3 item | Status |
+|---|---|
+| 1 Drum funding | **done**: F14-1 pays for it, net ≤ −0.53 a sample on the dearest path |
+| 2 Spc tone | **done**: bipolar as you asked (F14-2), 41 / 48 |
+| 3 bus compressor layout | **done**: restored to step 0 (F14-3); no sound change at any point |
+| 4 path lines (`audio_check_and_render` +39, `HiHat_triggerVoice` +13) | unchanged; not per-sample; the step 10 cycle probe checks them |
+| 5 duplicate long label | **done** (F14-5) |
+| 6 `MenuText.h` tag comment | **done** (F14-7) |
+| 7 plan IDs in comments | **done** (F14-8) |
+
+**Next:**
+- step 7 (the Advanced FX frame), starting from this tree, with `baselines/s109/ui_os_step6`
+  as its `ui_os` baseline and `advfx_chr.txt` as the chorus baseline;
+- then steps 8–9 and the device run (§8). The device run now also covers the Spc high-pass
+  side and the slp carrier.
+
+**Statements this pass adds to §9 (for you):**
+- `MEMORY.md` Voice chain (Spc): the tone is bipolar (LP / open 63 / HP 30 Hz–3 kHz), and
+  the loop is 41 / 48.
+- `MEMORY.md` DSP: `osc_slpFmRampBlock` 49 / 48; ITCM 15,416 B (968 B free).
+- `INSTRUMENTS_DSP_REFERENCE.md` Drum ceiling table: the slp carrier 49.
+- `CPU_USE_DSP_AUDIT.md`: an item for the `smulwx` / `smmul` forms (the zero-accumulator
+  pattern cost 9 a sample in the Spc loop; other `__smlaw*(…, 0)` uses are worth a search).

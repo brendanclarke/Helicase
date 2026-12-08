@@ -1,0 +1,10 @@
+# S109 step 2a: K5a, the dry tap leaves the loop.
+
+make all: Flash 692,620 B (headroom 61,044).
+katran_cpu_check: loops 289.5 + 2,652/32 = 372.4 (was 379.9, saving 7.5).
+  delay A/B 16/16 per iteration (was 21/21; the dry tap was 5 on core A and
+  4 per core B half-rate sample, plus the add/halve).
+katran --level after K5a: init RMS -10.78 (was -12.43), hot dry -2.43
+  (was -4.55): the taps no longer halve D.
+katran host suite: all laws pass, including the new KA-COMB and the
+  re-baselined KA-DLY (timed tap alone) and KT-FM references.

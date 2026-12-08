@@ -226,10 +226,10 @@ enum catNamesEnum {
      *
      * What:       nine categories named after the blocks of the Katran
      *             diagram: Osc 1, Osc 2, Buffer (the arena read's damping),
-     *             Exciter (Osc 1's level and the noise into Torcido ch 2),
+     *             Exciter (Osc 1's level and the noise into Distortion ch 2),
      *             Chaos (the four chaos-envelope rows), Stereo (rotation,
      *             width), VCA (the balance), Ring/FM (Osc 2's action on
-     *             the cores) and Torcido (the loop's shaper).
+     *             the cores) and the loop distortion (Distortn).
      * Why:        S105_P1_KATRAN_FURTHER_TWEAKS.md §A1.1: Category + Long must
      *             read as a phrase naming what a knob does ("Ring/FM Depth"),
      *             and the short name abbreviates the long name. The earlier
@@ -238,7 +238,7 @@ enum catNamesEnum {
      * Affiliates: KatranParameters.c (the rows), MenuLabels.c catNames[].
      */
     CAT_OSC1, CAT_OSC2, CAT_BUFFER, CAT_EXCITER, CAT_CHAOS, CAT_STEREO,
-    CAT_VCA, CAT_RING_FM, CAT_TORCIDO,
+    CAT_VCA, CAT_RING_FM, CAT_DISTORTN,
     CAT_LABEL_COUNT
 };
 
@@ -318,7 +318,7 @@ enum longNamesEnum {
      * S103 P1 / S105 P1 (A1): the Katran's own long names (MenuLabels.c,
      * same order). S105 P1 removed Chaos, VCA Bal, Exciter, Wet, Drift,
      * Low Cut and OutFilt: their rows now read as Chaos Depth, VCA Balance,
-     * Exciter Level, Torcido Blend, Delay WowFlutr and Voice Tone (existing
+     * Exciter Level, Distortion Blend, Delay WowFlutr and Voice Tone (existing
      * ids), and the low-cut row is gone (the band filter, A4). Added
      * Intermod (Chaos Intermod) and Sideband (Ring/FM Sideband). Label ids
      * are compile-time only; later ids renumber with no stored effect.
@@ -329,6 +329,10 @@ enum longNamesEnum {
     LONG_OMNI_CH,
     /* S106 P7 */
     LONG_READ_AUTO,
+    /* S109: the Drum's constant FM depth, osc2_mod_base ("FM Constant" in the
+     * long view; osc2_mod_amount keeps "FM Amount") (MenuLabels.c, same
+     * position). */
+    LONG_CONSTANT,
     LONG_LABEL_COUNT
 };
 
@@ -444,6 +448,9 @@ enum shortNamesEnum {
     SHORT_OMN,
     /* S106 P7 */
     SHORT_GEN, SHORT_ATO,
+    /* S109: the Drum mod page's pitch-envelope amount ("pit") and FM amount
+     * ("fm"), told apart from velocity's "amt" (MenuLabels.c, same position). */
+    SHORT_PIT, SHORT_FM,
     SHORT_LABEL_COUNT
 };
 

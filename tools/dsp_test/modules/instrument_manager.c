@@ -210,13 +210,20 @@ int main(void)
     expect((g_typ_row.dtype >> 4) == MENU_OSC_TYPE, "law 5: typ menu id 4");
     expect(MENU_OSC_TYPE == 4, "law 5: MENU_OSC_TYPE is 4");
 
-    /* 6: osc1_run after osc1_type; S089 P2: voice_chain is now last. */
+    /* 6: osc1_run after osc1_type; S089 P2: voice_chain after it. */
     expect(DRUM_PARAM_OSC1_RUN == DRUM_PARAM_OSC1_TYPE + 1u,
            "law 6: osc1_run follows osc1_type");
     expect(DRUM_PARAM_VOICE_CHAIN == DRUM_PARAM_OSC1_RUN + 1u,
            "law 6: voice_chain follows osc1_run");
-    expect(DRUM_PARAM_VOICE_CHAIN + 1u == DRUM_PARAM_COUNT,
-           "law 6: voice_chain is the last Drum row");
+    /* S109: the constant FM depth, the filter envelope amount and the Spc
+     * tone are appended after voice_chain, in that order (every earlier
+     * index, automation ID and NRPN ID unchanged); spc_tone is last. */
+    expect(DRUM_PARAM_OSC2_MOD_BASE == DRUM_PARAM_VOICE_CHAIN + 1u,
+           "law 6: osc2_mod_base follows voice_chain (S109)");
+    expect(DRUM_PARAM_FILTER_ENV_AMOUNT == DRUM_PARAM_OSC2_MOD_BASE + 1u,
+           "law 6: filter_env_amount follows osc2_mod_base (S109)");
+    expect(DRUM_PARAM_SPC_TONE + 1u == DRUM_PARAM_COUNT,
+           "law 6: spc_tone is the last Drum row (S109)");
 
     /* 7: the tagged ONOFF row (S088 P0 §2.1 D12). */
     expect((g_run_row.dtype & 0x0fu) == DTYPE_ON_OFF,

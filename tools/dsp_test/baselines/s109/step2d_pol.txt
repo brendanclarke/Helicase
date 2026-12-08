@@ -1,0 +1,13 @@
+# S109 step 2d: K5b, the loop polarity.
+
+make all: Flash 693,908 B (headroom 59,756).
+katran_cpu_check: loops 291.0 + 2,726/32 = 376.2 (gate 380).
+sizeof(KatranVoice): 1,144 B (gate 1,200; offsetof blkB 452, 4-byte aligned).
+  Measured with the firmware flags on the headers (scratch probe, /tmp).
+special_tags: make_init_kat --check 60 rows.
+katran host suite: all laws pass, KA-POL included (pol + bit-identical
+  grQ/grQStep; pol - writes the exact negation; the switch passes through 0
+  at sample 16).
+ui_os_check: 172/178 loops exact; the 6 that differ are the Katran's own
+  (kat_coreRenderA/B and AD/BD by grQ; kat_delayReadA/B by the dry tap and
+  the SRR form). No other engine's loop moved.

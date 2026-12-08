@@ -2,6 +2,12 @@
 #define INSTRUMENT_REGISTRY_COUNT \
     ((uint8_t)(sizeof(instrument_registry) / sizeof(instrument_registry[0])))
 
+typedef struct {
+    uint8_t type;
+    uint8_t row;
+    uint8_t value;
+} instrument_row_seed_t;
+
 static const instrument_registry_entry_t instrument_registry[] = {
     [INSTRUMENT_TYPE_DRM] =
     { INSTRUMENT_TYPE_DRM, "drm", drum_instrument_display_label, ".drm", "Drum",
@@ -126,6 +132,13 @@ static const uint8_t instrument_file_family_of[INSTRUMENT_TYPE_UNKNOWN + 1u] = {
     [INSTRUMENT_TYPE_ALX] = INSTRUMENT_TYPE_ALK,
     [INSTRUMENT_TYPE_KAT] = INSTRUMENT_TYPE_KAT,
     [INSTRUMENT_TYPE_UNKNOWN] = INSTRUMENT_TYPE_UNKNOWN,
+};
+
+static const instrument_row_seed_t instrumentManager_rowSeeds[] = {
+    { INSTRUMENT_TYPE_DRM, DRUM_IDX_SPC_TONE,   63u },
+    { INSTRUMENT_TYPE_SNR, SNARE_IDX_SPC_TONE,  63u },
+    { INSTRUMENT_TYPE_CYM, CYMBAL_IDX_SPC_TONE, 63u },
+    { INSTRUMENT_TYPE_HAT, HIHAT_IDX_SPC_TONE,  63u },
 };
 
 static char instrumentManager_lower(char c)
@@ -364,6 +377,23 @@ static void instrumentManager_seedFamilyRows(kit_instrument_slot_t *slot,
     }
 }
 
+static void instrumentManager_seedRows(kit_instrument_slot_t *slot,
+                                       instrument_type_t type)
+{
+    uint8_t i;
+
+    for (i = 0u; i < (uint8_t)(sizeof(instrumentManager_rowSeeds) /
+                               sizeof(instrumentManager_rowSeeds[0])); i++) {
+        const instrument_row_seed_t *const s = &instrumentManager_rowSeeds[i];
+
+        if (s->type != (uint8_t)type)
+            continue;
+        slot->parameter_images.instrument_parameters[s->row] = s->value;
+        slot->parameter_images.morph_instrument_parameters[s->row] = s->value;
+        slot->parameter_images.morph_interpolation[s->row] = s->value;
+    }
+}
+
 void instrumentManager_resetSlot(struct kit_instrument_slot *raw_slot,
                                  instrument_type_t type)
 {
@@ -427,6 +457,8 @@ void instrumentManager_resetSlot(struct kit_instrument_slot *raw_slot,
      * file with fx_* rows then overwrites.
      */
     instrumentManager_seedFamilyRows(slot, type);
+    /* S109: rows whose reset value is not 0 (instrumentManager_rowSeeds[]). */
+    instrumentManager_seedRows(slot, type);
 }
 
 static uint8_t instrumentManager_descriptorInEntry(

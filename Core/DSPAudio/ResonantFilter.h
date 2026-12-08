@@ -120,6 +120,15 @@ void SVF_calcBlockZDF(ResonantFilter* filter, const uint8_t type, int16_t* buf, 
 //------------------------------------------------------------------------------------
 void SVF_recalcFreq(ResonantFilter* filter);
 /*
+ * The filter's tangent (Pade form, ITCM; S109: declared here).
+ * What:       fastTan(x) ~ tan(x) for 0 <= x <= pi x 0.45, the form every
+ *             coefficient recalc uses (g = fastTan(M_PI x f)).
+ * Why:        Drum_recalcFilter() forms g on its own cutoff (the knob plus the
+ *             mod envelope) with exactly the recalc's expression; the
+ *             definition and its section are unchanged (ResonantFilter.c).
+ */
+float fastTan(float x);
+/*
  * Filter coefficient slew (S088 P0 §3 Layer 2d).
  *
  * What:       steps filter->g from its current value toward fastTan(pi x f)

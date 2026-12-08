@@ -1315,6 +1315,170 @@ static void run_fmramp(void)
     g_claim = 0u;
 }
 
+/*
+ * FR3 (S109): the slp FM ramp carrier's register form, at random.
+ *
+ * What:       osc_slpFmRampBlock() keeps the in-loop phase relative to
+ *             loop_start and reads from data + loop_start, and its lead-in
+ *             wraps with ph > lastPh (S109: two fewer stack reloads a sample).
+ *             fr3_slpFmRampRef() below is the S108 body of the same function,
+ *             verbatim (git HEAD b4f8aec8, renamed). Over 64 random installs
+ *             (frames 2 .. 4,000, random loop points) x 40 blocks (random start
+ *             phase in the lead-in or the loop, random step up to the loop
+ *             length, full-scale random modulators, a random depth ramp
+ *             d0 -> d1 in 0 .. 4, and the unarmed dStep 0), the two give the
+ *             same samples and the same end phase, bit for bit.
+ * Why:        the rewrite changes integer index arithmetic only; FR1 / FR2
+ *             cover one loop (40..60) and two phases.
+ * Affiliates: Oscillator.c osc_slpFmRampBlock().
+ */
+static void fr3_slpFmRampRef(OscInfo* osc,
+                                               const int16_t *mod,
+                                               int16_t *buf, uint8_t size,
+                                               float gain, float d0,
+                                               float dStep)
+{
+	const int16_t *data = (const int16_t *)osc->sampleCacheData;
+	const sample_catalogue_entry_t *entry =
+		sampleMemory_sampleEntry(osc->sampleCacheIndex);
+	/* Loop region in frames; a missing entry loops the whole item. */
+	const uint32_t ls = entry ? entry->loop_start : 0u;
+	const uint32_t le = entry ? entry->loop_end : osc->sampleCacheSize;
+	const uint32_t len = le - ls;
+	/* The same region in read-phase units (frames << 12). */
+	const uint32_t lenPh = len << OSC_SAMPLE_PHASE_SHIFT;
+	const uint32_t loopStartPh = ls << OSC_SAMPLE_PHASE_SHIFT;
+	const uint32_t loopEndPh = le << OSC_SAMPLE_PHASE_SHIFT;
+	const float g = gain * osc_bindGain(osc);
+	uint32_t ph = osc->phase;
+	/* The ramped FM depth: d0 here, d0 + i x dStep at sample i. */
+	float d = d0;
+	uint32_t inc;
+	uint8_t i;
+
+	if (!data || osc->sampleCacheSize == 0u || len == 0u) {
+		osc_zeroBlock(buf, size);
+		return;
+	}
+	/* Per-block step: forward modulo the loop (a backward pos glide is a
+	 * forward wrap), so the per-sample wrap below needs one compare. */
+	inc = osc_slpBlockInc(osc->phaseInc, ph, loopStartPh, lenPh);
+	if (ph >= loopStartPh) {
+		const int32_t loopLen = (int32_t)lenPh;
+		/* Half a loop: the largest offset that still wraps only once. */
+		const int32_t half = loopLen >> 1;
+
+		for (i = 0u; i < size; i++) {
+			/* FM read offset at this sample's depth (S0 when d == fmMod). */
+			int32_t off = (int32_t)__SSAT(
+				(int32_t)((float)mod[i] * d), 16) << OSC_FM_SAMPLE_SHIFT;
+			int32_t rp;
+			uint32_t idx;
+			uint32_t next;
+			int16_t a;
+			int16_t b;
+			float out;
+
+			/* Depth steps after its use (sample 0 = d0). */
+			d += dStep;
+			/* Bound the offset to +/- half a loop, then wrap the read
+			 * point (relative to loop_start) once in either direction. */
+			off = (off > half) ? half : off;
+			off = (off < -half) ? -half : off;
+			rp = (int32_t)(ph - loopStartPh) + off;
+			rp = (rp < 0) ? rp + loopLen : rp;
+			rp = (rp >= loopLen) ? rp - loopLen : rp;
+			idx = ls + ((uint32_t)rp >> OSC_SAMPLE_PHASE_SHIFT);
+			/* The seam interpolates toward loop_start, not loop_end. */
+			next = (idx + 1u == le) ? ls : idx + 1u;
+			a = data[idx];
+			b = data[next];
+			out = (float)a + osc_frac12((uint32_t)rp) * (float)(b - a);
+			buf[i] = (int16_t)(out * g);
+			ph += inc;
+			if (ph >= loopEndPh)
+				ph -= lenPh;
+		}
+	} else {
+		/* The last readable point before loop_end (lead-in clamp). */
+		const int32_t lastPh = (int32_t)loopEndPh - 1;
+
+		for (i = 0u; i < size; i++) {
+			/* FM read offset at this sample's depth (S0 when d == fmMod). */
+			const int32_t off = (int32_t)__SSAT(
+				(int32_t)((float)mod[i] * d), 16) << OSC_FM_SAMPLE_SHIFT;
+			int32_t rp = (int32_t)ph + off;
+			uint32_t idx;
+			uint32_t next;
+			int16_t a;
+			int16_t b;
+			float out;
+
+			/* Depth steps after its use (sample 0 = d0). */
+			d += dStep;
+			/* Lead-in: absolute read clamped to [0, loop_end - 1]. */
+			rp = (rp < 0) ? 0 : rp;
+			rp = (rp > lastPh) ? lastPh : rp;
+			idx = (uint32_t)rp >> OSC_SAMPLE_PHASE_SHIFT;
+			next = (idx + 1u == le) ? ls : idx + 1u;
+			a = data[idx];
+			b = data[next];
+			out = (float)a + osc_frac12((uint32_t)rp) * (float)(b - a);
+			buf[i] = (int16_t)(out * g);
+			ph += inc;
+			if (ph >= loopEndPh)
+				ph -= lenPh;
+		}
+	}
+	osc->phase = ph;
+}
+
+
+static void run_fmramp_slp_random(void)
+{
+    static int16_t smp[4000];
+    int16_t mod[N];
+    int16_t ra[N];
+    int16_t rb[N];
+    OscInfo a;
+    OscInfo b;
+    uint32_t s = 0x5109F3u;
+    unsigned bad = 0u;
+    unsigned runs = 0u;
+
+    for (unsigned inst = 0u; inst < 64u; inst++) {
+        const uint32_t frames = 2u + golden_rand(&s) % 3999u;
+        const uint32_t ls = golden_rand(&s) % (frames - 1u);
+        const uint32_t le = ls + 1u + golden_rand(&s) % (frames - ls - 1u + 1u);
+        const uint32_t lec = (le > frames) ? frames : le;
+
+        for (unsigned i = 0u; i < frames; i++)
+            smp[i] = (int16_t)(golden_rand(&s) >> 16);
+        smp[0] = 32767;                     /* gain code 0: exact reads */
+        install_sample(smp, frames, ls, lec, 1u);
+        for (unsigned blk = 0u; blk < 80u; blk++) {
+            const uint32_t endPh = lec << OSC_SAMPLE_PHASE_SHIFT;
+            const uint32_t lenPh = (lec - ls) << OSC_SAMPLE_PHASE_SHIFT;
+            const float d1 = (float)(golden_rand(&s) % 4000u) * 0.001f;
+            const float d0 = (blk & 1u) ? d1 : (float)(golden_rand(&s) % 4000u) * 0.001f;
+            const float dStep = (blk & 1u) ? 0.0f : (d1 - d0) / (float)(N - 1u);
+
+            random_mod(mod, &s);
+            bind_typed(&a, OSC_TYPE_SLP, 0u, 0u);
+            a.phase = golden_rand(&s) % (endPh ? endPh : 1u);
+            a.phaseInc = golden_rand(&s) % (lenPh ? lenPh : 1u);
+            b = a;
+            fr3_slpFmRampRef(&a, mod, ra, N, 1.0f, d0, dStep);
+            osc_slpFmRampBlock(&b, mod, rb, N, 1.0f, d0, dStep);
+            runs++;
+            if (!same_buf(ra, rb) || a.phase != b.phase)
+                bad++;
+        }
+    }
+    if (bad || runs != 64u * 80u)
+        fail("FR3 slp register form == the S108 form", bad, runs, 0u);
+}
+
 /* ================================================================ pwm --
  * S094 P1 S3 laws for typ pwm, re-based on the S094 P4 law (pos 0 = the
  * unmodified wave, pos 127 = the narrowest; oscPwmTables.h).
@@ -1698,6 +1862,7 @@ int main(void)
     group("wtb", run_wtb);
     group("itp", run_itp);
     group("fmramp", run_fmramp);
+    group("fmramp-slp", run_fmramp_slp_random);   /* S109: FR3 */
     group("pwm", run_pwm);
 #endif
     printf("oscillator failures: %u\n", failures);

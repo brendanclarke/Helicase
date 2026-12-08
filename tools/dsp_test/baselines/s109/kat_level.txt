@@ -1,0 +1,9 @@
+katran init level: RMS -12.43 dBFS, peak 25694, full scale 0.00 %
+katran hot dry level: RMS -4.55 dBFS, peak 32767, full scale 5.31 %
+
+after K5a (the timed tap alone, step 2a):
+katran init level: RMS -10.78 dBFS, peak 29974, full scale 0.00 %
+katran hot dry level: RMS -2.43 dBFS, peak 32767, full scale 24.25 %
+
+S109 step 0, before K5a (the dry tap leaves the loop). The same command after
+K5a records below it in the after section of step2a_comb.txt.

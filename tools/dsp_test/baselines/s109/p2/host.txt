@@ -1,0 +1,46 @@
+# S109 P2 prototype: the host suite (make -k -C tools/dsp_test all) on the scratch tree with advfx_proto.patch.
+## advfx and chorus
+advfx ADV-CMB  failures: 0
+advfx ADV-FLD  failures: 0
+advfx ADV-INIT failures: 0
+advfx ADV-MIX0 failures: 0
+advfx ADV-OCT  failures: 0
+advfx ADV-PHS  failures: 0
+advfx ADV-TEXT failures: 0
+advfx ADV-TUNE failures: 0
+advfx_break_cmb: caught (law ADV-CMB fails as expected)
+advfx_break_dir: caught (law ADV-OCT fails as expected)
+advfx_break_fld: caught (law ADV-FLD fails as expected)
+advfx_break_oct: caught (law ADV-OCT fails as expected)
+chorus CH-AHALF failures: 0
+chorus CH-ALK   failures: 0
+chorus CH-DPT   failures: 0
+chorus CH-GUARD failures: 0
+chorus CH-HALF  failures: 0
+chorus CH-INIT  failures: 0
+chorus CH-LAW   failures: 0
+chorus CH-MIX0  failures: 0
+chorus CH-SLEW  failures: 0
+chorus CH-SRC   failures: 0
+chorus CH-TAP   failures: 0
+chorus_break_ahalf: caught (law CH-AHALF fails as expected; one post pole fewer)
+chorus_break_guard: caught (law CH-GUARD fails as expected)
+chorus_break_mirror: caught (law CH-SRC fails as expected)
+chorus_break_mix: caught (law CH-MIX0 fails as expected; at cmx 64)
+## failed targets
+make: *** [special_tags] Error 1
+make: *** [alkaline] Error 1
+make: *** [drum] Error 2
+## the same targets on the base scratch tree (baselines copied in), and on the prototype after the copy
+base voice_control: voice_control failures: 14 
+base special_tags: special tags OK (497 rows, 0 mismatches) cd ../.. && python3 tools/alkaline/make_init_alk.py --check make_init_alk: /private/tmp/claude-501/-Users-bc-Helicase-Project-Helicase/bfdc6292-dfb0-4f71-bd46-2f0945178c2d/scratchpad/abl/base/SD_CARD/Instrument/Alkaline/init.alk differs from the table (rerun without --check) 
+base alkaline:   AL-OD0 FAIL: golden file missing or short (0, 0) AL-OD0: 1 failure(s) make: *** [alkaline] Error 1 
+base drum: 
+proto voice_control: voice_control failures: 14 
+proto special_tags: special tags OK (497 rows, 0 mismatches) cd ../.. && python3 tools/alkaline/make_init_alk.py --check make_init_alk: /private/tmp/claude-501/-Users-bc-Helicase-Project-Helicase/bfdc6292-dfb0-4f71-bd46-2f0945178c2d/scratchpad/p2/proto/SD_CARD/Instrument/Alkaline/init.alk differs from the table (rerun without --check) 
+proto alkaline:   AL-OD0 FAIL: golden file missing or short (0, 0) AL-OD0: 1 failure(s) make: *** [alkaline] Error 1 
+proto drum: 
+## reading: voice_control 14 and alkaline AL-OD0 are the suite's known failures (S109 P1 step 0);
+## special_tags fails in both scratch trees on make_init_alk.py --check (the copies lack the tree's SD_CARD);
+## drum passes with the baselines present (the first run's scratch copy had none).
+## every other target: 111 zero-failure lines, 158 breaks caught

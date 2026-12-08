@@ -232,11 +232,16 @@ typedef enum {
     DRUM_PARAM_OSC1_TYPE, /* S087 B: appended; preserve all prior IDs. */
     DRUM_PARAM_OSC1_RUN, /* S088: appended; preserve all prior IDs. */
     DRUM_PARAM_VOICE_CHAIN, /* S089 P2: appended; preserve all prior IDs. */
+    DRUM_PARAM_OSC2_MOD_BASE,     /* S109: appended (43) */
+    DRUM_PARAM_FILTER_ENV_AMOUNT, /* S109: appended (44) */
+    DRUM_PARAM_SPC_TONE,          /* S109: appended (45) */
     DRUM_PARAM_COUNT
 } drum_param_index_t;
 
 _Static_assert(DRUM_PARAM_VOICE_CHAIN == DRUM_IDX_VOICE_CHAIN,
                "DRUM_IDX_VOICE_CHAIN must name the voice_chain row (S101 P3)");
+_Static_assert(DRUM_PARAM_SPC_TONE == DRUM_IDX_SPC_TONE,
+               "DRUM_IDX_SPC_TONE must name the spc_tone row (S109)");
 _Static_assert(DRUM_PARAM_DESCRIPTOR_COUNT == DRUM_PARAM_COUNT,
                "DRUM_PARAM_DESCRIPTOR_COUNT must match drum_param_index_t");
 
@@ -253,7 +258,10 @@ const ParamDescriptor drum_param_descriptors[] = {
     ROW_SPECIAL("osc1_pitch_fine", CAT_OSC, LONG_FINE, SHORT_FINE, DTYPE_PM63, MOD_PM63, osc.modNodeValue, TYPE_SPECIAL_F, IM_SPECIAL_PITCH_FINE | IM_SPECIAL_OSC1),
     ROW_MENU("osc2_wave", CAT_FM, LONG_WAVE, SHORT_WAVE, MENU_WAVEFORM, MOD_WAVE, modOsc.waveform, TYPE_UINT8),
     ROW_SPECIAL("osc2_pitch_coarse", CAT_FM, LONG_FREQ, SHORT_FREQ, DTYPE_0B127, MOD_0_127, modOsc.modNodeValue, TYPE_SPECIAL_F, IM_SPECIAL_PITCH_COARSE | IM_SPECIAL_OSC2),
-    ROW("osc2_mod_amount", CAT_FM, LONG_AMOUNT, SHORT_FM_AMNT, DTYPE_0B127, MOD_0_127, fmModAmount, TYPE_FLT),
+    /* S109: osc2_mod_amount reads "fm" (it now sits on the mod page beside the
+     * pitch envelope, whose amount reads "pit"); the fm page's "amt" is the
+     * constant depth, osc2_mod_base. Keys, indices and laws unchanged. */
+    ROW("osc2_mod_amount", CAT_FM, LONG_AMOUNT, SHORT_FM, DTYPE_0B127, MOD_0_127, fmModAmount, TYPE_FLT),
     /*
      * S085 P1: osc2 mod mode, stored 0 fm, 1 mix, 2 snc, 3 rng
      * (DRUM_MOD_*). The key, row index, automation ID and NRPN ID are
@@ -270,7 +278,7 @@ const ParamDescriptor drum_param_descriptors[] = {
     ROW_SPECIAL("amp_envelope_decay", CAT_VELO_EG, LONG_DECAY, SHORT_DECAY, DTYPE_0B127, MOD_0_127, oscVolEg.decay, TYPE_FLT, IM_SPECIAL_AMP_DECAY),
     ROW_SPECIAL("amp_envelope_slope", CAT_VELO_EG, LONG_SLOPE, SHORT_SLOPE, DTYPE_0B127, MOD_0_127, oscVolEg.slope, TYPE_FLT, IM_SPECIAL_AMP_SLOPE),
     ROW_SPECIAL("pitch_envelope_decay", CAT_PITCH_MOD, LONG_DECAY, SHORT_DECAY, DTYPE_0B127, MOD_0_127, oscPitchEg.decay, TYPE_FLT, IM_SPECIAL_PITCH_EG_DECAY),
-    ROW_SPECIAL("pitch_envelope_amount", CAT_PITCH_MOD, LONG_AMOUNT, SHORT_FM_AMNT, DTYPE_0B127, MOD_0_127, egPitchModAmount, TYPE_FLT, IM_SPECIAL_PITCH_EG_AMOUNT),
+    ROW_SPECIAL("pitch_envelope_amount", CAT_PITCH_MOD, LONG_AMOUNT, SHORT_PIT, DTYPE_0B127, MOD_0_127, egPitchModAmount, TYPE_FLT, IM_SPECIAL_PITCH_EG_AMOUNT),
     ROW_SPECIAL("pitch_envelope_slope", CAT_PITCH_MOD, LONG_SLOPE, SHORT_SLOPE, DTYPE_0B127, MOD_0_127, oscPitchEg.slope, TYPE_FLT, IM_SPECIAL_PITCH_EG_SLOPE),
     ROW("instrument_vol", CAT_VOICE, LONG_VOL, SHORT_VOL, DTYPE_0B127, MOD_0_127, vol, TYPE_FLT),
     ROW("instrument_pan", CAT_VOICE, LONG_PAN, SHORT_PAN, DTYPE_PM63, MOD_PM63, pan, TYPE_UINT8),
@@ -401,6 +409,59 @@ const ParamDescriptor drum_param_descriptors[] = {
      */
     /* S101 P3: a fixed selector (no step automation; the unit claim is foreground). */
     ROW_SELECT_ONOFF_FIXED_SPECIAL("voice_chain", CAT_VOICE, LONG_CHAIN, SHORT_CHN, ONOFF_TAG_VOICE_CHAIN, chainType, TYPE_UINT8, IM_SPECIAL_VOICE_CHAIN),
+    /*
+     * osc2_mod_base: amt on the fm page, the constant FM depth (S109; 43).
+     *
+     * What:       c = row / 127, a modulation depth that does not follow the
+     *             mod envelope, the floor under it: fm index amt^2 x env + c^2
+     *             (the modulator at gain 1 while c > 0); snc and rng depth
+     *             amt^2 x env + c^2; mix's modulator gain min(1, amt + c).
+     *             c = 0 is today's every mode, bit for bit (DR-ZERO).
+     * Why:        "the 'amt' on the 'fm' page should be the constant, non-
+     *             envelope controlled depth of fm (this is the minimum fm
+     *             amount, so zero for this maintains the current operation)"
+     *             (S109). Appended: every existing index, automation ID, token,
+     *             NRPN ID and Learn row is unchanged; a file without the key
+     *             loads 0.
+     * Accessors:  Drum_calcVoiceAsync() (the derived gain and depth, per block,
+     *             so an LFO or velocity overlay on either row is current).
+     */
+    ROW("osc2_mod_base", CAT_FM, LONG_CONSTANT, SHORT_FM_AMNT, DTYPE_0B127, MOD_0_127, fmModBase, TYPE_FLT),
+    /*
+     * filter_env_amount: env on the filter page's screen 2 (S109; 44).
+     *
+     * What:       a = row / 127: the mod envelope (the pitch / FM decay
+     *             envelope, 1 at each trigger) raises the cutoff by
+     *             a x 0.45 x env, the addition clamped so the cutoff stays below
+     *             0.4498 (the ZDF's stability rule reads f >= 0.4499). Unipolar;
+     *             0 is today's cutoff bit for bit (the addition is +0.0f, DR-CLAMP).
+     * Why:        "amount for mod env to filter" (S109). Appended; a file
+     *             without the key loads 0.
+     * Accessors:  Drum_recalcFilter() (once a block, through
+     *             instrumentManager_recalcSlotFilter()).
+     */
+    ROW("filter_env_amount", CAT_FILTER, LONG_ENV_MOD, SHORT_ENV, DTYPE_0B127, MOD_0_127, fltEnvAmount, TYPE_FLT),
+    /*
+     * spc_tone: the Spc chain's tone, bipolar (S109).
+     *
+     * What:       stored 63 = the open tone (the pre-S109 open setting, a
+     *             one-pole at ~16 kHz in the feedback); below 63 a low-pass
+     *             closing toward ~600 Hz, above 63 a high-pass opening toward
+     *             ~3 kHz (voiceSpace.c vs_block()). Shown as spt
+     *             (DTYPE_PM63: -63 .. +63) while the chain is Spc, "---" in
+     *             T+D and WFd (instrumentManager_cellInactive()).
+     *             A plain row (morphed, automatable, an LFO / velocity target),
+     *             bound to the engine's space.tone byte.
+     * Why:        "bipolar tone control for spatialize ... instead of unipolar
+     *             low pass" (S109). Before S109 the tone was the
+     *             instrument_decimation byte, whose stored values (127 in the
+     *             library's Drums, 0 at a reset) cannot be a bipolar centre.
+     *             Appended; a file without the key loads 63 (the per-row seed,
+     *             InstrumentManager.c instrumentManager_rowSeeds[]), so every
+     *             patch saved before S109 starts at the open tone.
+     * Accessors:  vs_block() (the byte); menu.c menu_spaceRole() (the spt label).
+     */
+    ROW("spc_tone", CAT_SPACE, LONG_TONE, SHORT_TON, DTYPE_PM63, MOD_PM63, space.tone, TYPE_UINT8),
 };
 
 /* Runtime registry count used by InstrumentManager bounds checks. */
@@ -418,15 +479,19 @@ const uint8_t drum_param_descriptor_count =
  * can be resolved by Menu as non-instrument cells.
  */
 const instrument_menu_page_t drum_menu_pages[] = {
+    /* S109: mod page screen 1 reads dec slp pit fm (osc2_mod_amount moved from
+     * the fm page into the former skip cell); the fm page's first cell is the
+     * constant depth osc2_mod_base (amt); the filter page gains screen 2 with
+     * env. No row index changes. */
     /* S086 P3: first oscillator screen is coa fin wav pos. S087 B: screen 2 is typ. */
     /* S088: screen 2 is typ run (cells 4 and 5). */
     {{ DRUM_PARAM_OSC1_PITCH_COARSE, DRUM_PARAM_OSC1_PITCH_FINE, DRUM_PARAM_OSC1_WAVE, DRUM_PARAM_OSC1_POSITION, DRUM_PARAM_OSC1_TYPE, DRUM_PARAM_OSC1_RUN, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
     {{ DRUM_PARAM_AMP_ENVELOPE_ATTACK, DRUM_PARAM_AMP_ENVELOPE_DECAY, DRUM_PARAM_AMP_ENVELOPE_SLOPE, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
-    {{ DRUM_PARAM_PITCH_ENVELOPE_DECAY, DRUM_PARAM_PITCH_ENVELOPE_SLOPE, DRUM_PARAM_PITCH_ENVELOPE_AMOUNT, INSTRUMENT_MENU_SKIP, DRUM_PARAM_VELO_MOD_DEST, DRUM_PARAM_VELO_MOD_AMOUNT, DRUM_PARAM_VELO_VOL_ON_OFF, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
-    {{ DRUM_PARAM_OSC2_MOD_AMOUNT, DRUM_PARAM_OSC2_PITCH_COARSE, DRUM_PARAM_OSC2_WAVE, DRUM_PARAM_OSC2_MOD_TYPE, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
+    {{ DRUM_PARAM_PITCH_ENVELOPE_DECAY, DRUM_PARAM_PITCH_ENVELOPE_SLOPE, DRUM_PARAM_PITCH_ENVELOPE_AMOUNT, DRUM_PARAM_OSC2_MOD_AMOUNT, DRUM_PARAM_VELO_MOD_DEST, DRUM_PARAM_VELO_MOD_AMOUNT, DRUM_PARAM_VELO_VOL_ON_OFF, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
+    {{ DRUM_PARAM_OSC2_MOD_BASE, DRUM_PARAM_OSC2_PITCH_COARSE, DRUM_PARAM_OSC2_WAVE, DRUM_PARAM_OSC2_MOD_TYPE, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
     /* S089 P2: the transient page is wav vol frq chn (the chain selector). */
     {{ DRUM_PARAM_TRANSIENT_WAVE, DRUM_PARAM_TRANSIENT_VOL, DRUM_PARAM_TRANSIENT_FREQ, DRUM_PARAM_VOICE_CHAIN, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
-    {{ DRUM_PARAM_FILTER_FREQ, DRUM_PARAM_FILTER_RESO, DRUM_PARAM_FILTER_TYPE, DRUM_PARAM_FILTER_DRIVE, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
+    {{ DRUM_PARAM_FILTER_FREQ, DRUM_PARAM_FILTER_RESO, DRUM_PARAM_FILTER_TYPE, DRUM_PARAM_FILTER_DRIVE, DRUM_PARAM_FILTER_ENV_AMOUNT, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
     /*
      * One wide LFO sub-page: oscillator controls, application shape/amounts,
      * then target selector pairs. Menu displays this 16-cell row as four-cell
@@ -434,7 +499,8 @@ const instrument_menu_page_t drum_menu_pages[] = {
      * below remains accessible.
      */
     {{ DRUM_PARAM_LFO_RATE, DRUM_PARAM_LFO_SYNC, DRUM_PARAM_LFO_WAVE, DRUM_PARAM_LFO_OFFSET, DRUM_PARAM_LFO_RETRIGGER_VOICE, DRUM_PARAM_LFO_POLARITY, DRUM_PARAM_LFO_AMOUNT, DRUM_PARAM_LFO_AMOUNT_2, DRUM_PARAM_LFO_TARGET_VOICE, DRUM_PARAM_LFO_TARGET_PARAM, DRUM_PARAM_LFO_TARGET_VOICE_2, DRUM_PARAM_LFO_TARGET_PARAM_2, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
-    {{ DRUM_PARAM_INSTRUMENT_VOL, DRUM_PARAM_INSTRUMENT_PAN, DRUM_PARAM_INSTRUMENT_DECIMATION, DRUM_PARAM_INSTRUMENT_DRIVE, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
+    /* S109: spc_tone on screen 2 (spt under Spc). */
+    {{ DRUM_PARAM_INSTRUMENT_VOL, DRUM_PARAM_INSTRUMENT_PAN, DRUM_PARAM_INSTRUMENT_DECIMATION, DRUM_PARAM_INSTRUMENT_DRIVE, DRUM_PARAM_SPC_TONE, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY, INSTRUMENT_MENU_EMPTY }},
 };
 
 /* Number of instrument-owned subpages exposed for Drum voice pages. */

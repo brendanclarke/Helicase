@@ -108,10 +108,17 @@ static const uint8_t gen_arpMul6[ARP_MUL_COUNT] = {
  * nearer code for safety.
  */
 static const uint8_t gen_arpPosCode[6] = { 0u, 1u, 1u, 2u, 3u, 3u };
-/* The aux descriptor: "mul" / "StepMult" on Generator sub-page 1. */
+/* The velocity pattern's names (the aux field's text). */
+static const char gen_arpVelNames[16][4] = {
+    "---", "h-l", "l-h", "hll", "hhl", "lhl", "hl3", "tre",
+    "cin", "zig", "zag", "rup", "rdn", "pk ", "rha", "rnd"
+};
+/* The aux descriptor (S109: the velocity pattern; it was the Step
+ * Multiple): "vel" / "Velocity" on Generator sub-page 1, not automatable,
+ * not Morphed, no held-step value; 16 values fill the aux field's 4 bits. */
 static const gen_field_desc_t gen_arpAux = {
-    "mul", "StepMult", gen_arpMulNames, GEN_LANE_AUX, GEN_AUX_SHIFT, 4u,
-    ARP_MUL_COUNT, 0u, GEN_FIELD_ORDERED
+    "vel", "Velocity", gen_arpVelNames, GEN_LANE_AUX, GEN_AUX_SHIFT, 4u,
+    16u, 0u, 0u
 };
 
 /* The lst condition (seq_conditionEval(): 26 fires when the track's last
@@ -126,7 +133,7 @@ static const gen_field_desc_t gen_arpAux = {
 
 /* Field indices: the page order (S106 P6 §3.2). */
 enum {
-    ARP_F_IN1 = 0u, ARP_F_IN2, ARP_F_IN3, ARP_F_OCT, ARP_F_DIR, ARP_F_VEL,
+    ARP_F_IN1 = 0u, ARP_F_IN2, ARP_F_IN3, ARP_F_OCT, ARP_F_DIR, ARP_F_MUL,
     ARP_F_NLN, ARP_F_COUNT
 };
 
@@ -153,10 +160,6 @@ static const char gen_arpOctNames[8][4] = {
 };
 static const char gen_arpDirNames[8][4] = {
     "up ", "dn ", "u-d", "out", "in ", "skp", "rnd", "shf"
-};
-static const char gen_arpVelNames[16][4] = {
-    "---", "h-l", "l-h", "hll", "hhl", "lhl", "hl3", "tre",
-    "cin", "zig", "zag", "rup", "rdn", "pk ", "rha", "rnd"
 };
 static const char gen_arpNlnNames[16][4] = {
     "  1", "  2", "  3", "  5", "  8", " 12", " 17", " 23",
@@ -200,7 +203,9 @@ static const gen_field_desc_t gen_arpFields[ARP_F_COUNT] = {
     { "oct", "Octaves ", gen_arpOctNames, 3u, 4u, 3u, 8u, 0u,
       GEN_FIELD_ORDERED },
     { "dir", "Directn ", gen_arpDirNames, 4u, 4u, 3u, 8u, 0u, 0u },
-    { "vel", "Velocity", gen_arpVelNames, 4u, 0u, 4u, 16u, 0u, 0u },
+    /* S109: mul (the Step Multiple) in lane 4's low bits, where vel was */
+    { "mul", "StepMult", gen_arpMulNames, 4u, 0u, 4u, ARP_MUL_COUNT, 0u,
+      GEN_FIELD_ORDERED },
     { "nln", "NoteLen ", gen_arpNlnNames, 3u, 0u, 4u, 16u, 15u,
       GEN_FIELD_ORDERED }
 };
@@ -460,8 +465,8 @@ static void gen_arpBuild(const gen_build_ctx_t *ctx)
     if (nIv == 0u || len == 0u)
         return;
     oct = gen_fieldGet(&gen_arpFields[ARP_F_OCT], ctx->lane);
-    velPat = gen_fieldGet(&gen_arpFields[ARP_F_VEL], ctx->lane);
-    m6 = gen_arpMul6[(ctx->aux < ARP_MUL_COUNT) ? ctx->aux : 0u];
+    velPat = (ctx->aux < 16u) ? ctx->aux : 0u;          /* S109: vel is the aux field */
+    m6 = gen_arpMul6[gen_fieldGet(&gen_arpFields[ARP_F_MUL], ctx->lane)];
     nlnPct = gen_arpNlnPct[gen_fieldGet(&gen_arpFields[ARP_F_NLN], ctx->lane)];
 
     /* U (octaves low -> high, intervals as entered) and S (U sorted);
@@ -610,7 +615,9 @@ const gen_type_desc_t gen_typeArp = {
     { PAT_SPECIAL_NOTE_BIT, PAT_SPECIAL_VEL_BIT, PAT_SPECIAL_FILL_BIT,
       GEN_SLOT_COND_POS },
     gen_arpBuild,
-    &gen_arpAux
+    &gen_arpAux,
+    /* S109: the build seed ignores mul (lane 4 bits 0..3) */
+    { 0u, 0u, 0u, 0u, 0x0Fu }
 };
 
 
@@ -709,9 +716,7 @@ uint8_t gen_arpLiveNote(uint8_t track, const uint8_t *keys, uint8_t nKeys,
             ofs[n++] = (int8_t)((d > ARP_LIVE_SPAN) ? ARP_LIVE_SPAN : d);
         }
     }
-    seed = ((uint32_t)track << 24) ^ ((uint32_t)scene << 16) ^
-           ((uint32_t)lane[0] << 8) ^ lane[1] ^ ((uint32_t)lane[2] << 4) ^
-           ((uint32_t)lane[3] << 12) ^ ((uint32_t)lane[4] << 20);
+    seed = gen_buildSeed(&gen_typeArp, track, scene, lane);
     gen_arpSeqInit(&q, ofs, n,
                    gen_fieldGet(&gen_arpFields[ARP_F_OCT], lane),
                    gen_fieldGet(&gen_arpFields[ARP_F_DIR], lane), seed);
@@ -721,13 +726,13 @@ uint8_t gen_arpLiveNote(uint8_t track, const uint8_t *keys, uint8_t nKeys,
     if (note > 127)
         note = 127;
     out->note = (uint8_t)note;
-    out->vel = gen_arpVelocity(gen_fieldGet(&gen_arpFields[ARP_F_VEL], lane),
+    out->vel = gen_arpVelocity((uint8_t)(gen_auxGet(scene, track) & 0x0Fu),
                                vel, p, seed ^ ((uint32_t)root << 16));
     out->fill = gen_arpNlnPct[gen_fieldGet(&gen_arpFields[ARP_F_NLN], lane)];
-    {
-        const uint8_t m = gen_auxGet(scene, track);
-
-        out->mul6 = gen_arpMul6[(m < ARP_MUL_COUNT) ? m : 0u];
-    }
+    /* S109: the Step Multiple from the effective lanes, so lane automation
+     * and Morph reach the live arp (MidiNoteModes.c republishes the mailbox
+     * every pass while a hold lasts; a changed multiple applies from the
+     * next note and the step event clamps a leftover phase) */
+    out->mul6 = gen_arpMul6[gen_fieldGet(&gen_arpFields[ARP_F_MUL], lane)];
     return 1u;
 }

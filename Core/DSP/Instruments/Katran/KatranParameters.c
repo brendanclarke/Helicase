@@ -99,8 +99,11 @@ const uint8_t katran_instrument_type_flags = KATRAN_INSTRUMENT_TYPE_FLAGS;
  * Why:        S105 P1 (§A1.4): the rows A3, A4 and A8 removed left indices
  *             6, 10..15, 34..37; the new rows took them in place, kat_rotate
  *             moved from 57 to 37 and kat_b_wave took 57, so the table stays
- *             contiguous at 58 rows. 58..59 are free (Part B's two rows);
- *             60..63 stay reserved for the insert effect.
+ *             contiguous at 58 rows. S109 appends kat_slew (58) and
+ *             kat_polarity (59), the two rows Part B had reserved (Part B
+ *             as designed is retired; a later coupling feature
+ *             takes the insert effect's rows or replaces rows). 60..63 stay
+ *             reserved for the insert effect.
  */
 typedef enum {
     KAT_PARAM_OSC1_PITCH_COARSE = 0u,
@@ -161,6 +164,8 @@ typedef enum {
     KAT_PARAM_LFO_TARGET_VOICE_2,
     KAT_PARAM_LFO_TARGET_PARAM_2,
     KAT_PARAM_B_WAVE,
+    KAT_PARAM_SLEW,          /* S109: 58 */
+    KAT_PARAM_POLARITY,      /* S109: 59 */
     KAT_PARAM_COUNT
 } kat_param_index_t;
 
@@ -216,9 +221,9 @@ const ParamDescriptor katran_param_descriptors[] = {
     ROW("kat_level_a", CAT_EXCITER, LONG_LEVEL, SHORT_EXC, DTYPE_0B127, MOD_0_127, levelA, TYPE_UINT8),
     ROW("kat_noise", CAT_EXCITER, LONG_NOISEMIX, SHORT_NOISE, DTYPE_0B127, MOD_0_127, noise, TYPE_UINT8),
     ROW("kat_sync", CAT_OSC1, LONG_SYNCTHR, SHORT_SYNC, DTYPE_0B127, MOD_0_127, sync, TYPE_UINT8),
-    /* --- click: the loop (Torcido, the delay) and its spread --- */
-    ROW("kat_drive", CAT_TORCIDO, LONG_DRIVE_WORD, SHORT_DRIVE, DTYPE_0B127, MOD_0_127, drive, TYPE_UINT8),
-    ROW("kat_wet", CAT_TORCIDO, LONG_BLEND, SHORT_BLN, DTYPE_0B127, MOD_0_127, wet, TYPE_UINT8),
+    /* --- click: the loop (Distortion, the delay) and its spread --- */
+    ROW("kat_drive", CAT_DISTORTN, LONG_DRIVE_WORD, SHORT_DRIVE, DTYPE_0B127, MOD_0_127, drive, TYPE_UINT8),
+    ROW("kat_wet", CAT_DISTORTN, LONG_BLEND, SHORT_BLN, DTYPE_0B127, MOD_0_127, wet, TYPE_UINT8),
     ROW("kat_time", CAT_DELAY, LONG_TIME, SHORT_MICROTIMING, DTYPE_0B127, MOD_0_127, time, TYPE_UINT8),
     ROW("kat_feedback", CAT_DELAY, LONG_FEEDBACK, SHORT_FBK, DTYPE_0B127, MOD_0_127, feedback, TYPE_UINT8),
     ROW("kat_drift", CAT_DELAY, LONG_WOWFLUTR, SHORT_WOW, DTYPE_0B127, MOD_0_127, drift_, TYPE_UINT8),
@@ -257,6 +262,34 @@ const ParamDescriptor katran_param_descriptors[] = {
     ROW_NOBIND("lfo_target_param_2", CAT_LFO, LONG_DSTPARAM2, SHORT_DS2, DTYPE_TARGET_SELECTION_LFO, INSTRUMENT_BIND_LFO_TARGET_PARAM_2),
     /* Osc 2's wave (S105 P1 A8; index 57) */
     ROW_MENU("kat_b_wave", CAT_OSC2, LONG_WAVE, SHORT_WAVE, MENU_WAVEFORM, MOD_WAVE, bWave, TYPE_UINT8),
+    /*
+     * kat_slew: slw, the pitch slew (S109; index 58).
+     *
+     * What:       0 instant (today); 1..127 a constant rate in log pitch,
+     *             1 octave per ms .. 1 octave per 10 s (katSlewStep[], the
+     *             Colloid's law). The first note after an init lands; every
+     *             later note glides, both oscillators together.
+     * Why:        "katran pitch slew parameter like colloid" (S109). Appended:
+     *             every existing index, automation ID, token, NRPN ID and Learn
+     *             row is unchanged; a file without the key loads 0 (today).
+     * Accessors:  kat_oscControl(); make_init_kat.py INIT ("0").
+     */
+    ROW("kat_slew", CAT_VOICE, LONG_SLEW, SHORT_SLW, DTYPE_0B127, MOD_0_127, slew, TYPE_UINT8),
+    /*
+     * kat_polarity: pol, the loop polarity (S109; index 59).
+     *
+     * What:       KAT_POL_POS 0 (+, today) or KAT_POL_NEG 1 (-): both cores'
+     *             loops negative, the odd-harmonic comb an octave down.
+     *             A DTYPE_ON_OFF selector with its own names
+     *             (ONOFF_TAG_KAT_POLARITY, katPolarityNames), automatable one
+     *             value per step (the sign change ramps through 0 inside one
+     *             block, so it is click-free), never morphed, not an LFO or
+     *             velocity target.
+     * Why:        "more comb type stuff in katran's delay line feedback" (S109).
+     *             A file without the key loads 0 (+, today).
+     * Accessors:  Katran_calcVoiceAsync() (grQ); make_init_kat.py INIT ("0").
+     */
+    ROW_SELECT_ONOFF("kat_polarity", CAT_DELAY, LONG_POLARITY, SHORT_POL, ONOFF_TAG_KAT_POLARITY, polarity, TYPE_UINT8),
 };
 
 const uint8_t katran_param_descriptor_count =
@@ -273,11 +306,11 @@ _Static_assert(sizeof(katran_param_descriptors) / sizeof(katran_param_descriptor
  * Katran voice menu layout (S103 P1; plan revision 3 §8.2).
  *
  * What:       eight SELECT pages of 16 cells (four-cell screens):
- *               0 osc     coa fin pos dtn | typ wav snc dmp     (Osc 1; S105 P1)
+ *               0 osc     coa fin pos dtn | typ wav snc dmp | slw  (Osc 1; S109 slw)
  *               1 aeg     run kik exc noi | chs cyc skw imd     (S105 P1 A3)
  *               2 mod     dst amt rot wid | rte slf dpt bal     (S105 P1)
  *               3 fm      coa fin pos typ | wav dpt r/f sdb     (Osc 2; S105 P1)
- *               4 click   drv bln tim fbk | wow dtk spr --- | (fx dpt rte mix)
+ *               4 click   drv bln tim fbk | wow dtk spr pol | (fx dpt rte mix)  (S109 pol)
  *               5 filter  cut wid ofs ---                       (the band, A4)
  *               6 LFO     the platform layout, unchanged
  *               7 mix     vol pan ton drv                       (S105 P1 A5)
@@ -287,7 +320,7 @@ _Static_assert(sizeof(katran_param_descriptors) / sizeof(katran_param_descriptor
  *             holds what feeds and moves the loop (run, kick, the exciter
  *             level and noise the kick boosts, the four chaos rows); mod the
  *             patch LFO, the VCA balance and the stereo pair; click the loop
- *             (Torcido, the delay, spr); filter the band; mix vol pan ton
+ *             (Distortion, the delay, spr); filter the band; mix vol pan ton
  *             drv, as Alkaline and Colloid. Click's screen 3 stays empty for
  *             the insert effect.
  */
@@ -295,7 +328,7 @@ const instrument_menu_page_t katran_menu_pages[] = {
     /* 0 OSC: Osc 1 */
     {{ KAT_PARAM_OSC1_PITCH_COARSE, KAT_PARAM_OSC1_PITCH_FINE, KAT_PARAM_OSC1_POSITION,
        KAT_PARAM_SPREAD_A, KAT_PARAM_OSC1_TYPE, KAT_PARAM_WAVE, KAT_PARAM_SYNC,
-       KAT_PARAM_DAMP, KAT_E, KAT_E, KAT_E, KAT_E, KAT_E, KAT_E, KAT_E, KAT_E }},
+       KAT_PARAM_DAMP, KAT_PARAM_SLEW, KAT_E, KAT_E, KAT_E, KAT_E, KAT_E, KAT_E, KAT_E }},
     /* 1 AEG: run, kick, the exciter, the four chaos rows */
     {{ KAT_PARAM_RUN, KAT_PARAM_KICK, KAT_PARAM_LEVEL_A, KAT_PARAM_NOISE,
        KAT_PARAM_CHAOS, KAT_PARAM_CHAOS_CYCLE, KAT_PARAM_CHAOS_SKEW, KAT_PARAM_CHAOS_IMOD,
@@ -308,10 +341,10 @@ const instrument_menu_page_t katran_menu_pages[] = {
     {{ KAT_PARAM_B_COARSE, KAT_PARAM_B_FINE, KAT_PARAM_B_POS, KAT_PARAM_B_TYPE,
        KAT_PARAM_B_WAVE, KAT_PARAM_RING_DEPTH, KAT_PARAM_RING_MODE, KAT_PARAM_RING_SIDEBAND,
        KAT_E, KAT_E, KAT_E, KAT_E, KAT_E, KAT_E, KAT_E, KAT_E }},
-    /* 4 click: Torcido, the delay and its spread; cells 8..11 are the reserved
+    /* 4 click: Distortion, the delay and its spread; cells 8..11 are the reserved
      * effect */
     {{ KAT_PARAM_DRIVE, KAT_PARAM_WET, KAT_PARAM_TIME, KAT_PARAM_FEEDBACK,
-       KAT_PARAM_DRIFT, KAT_PARAM_TRACK, KAT_PARAM_SPREAD, KAT_E,
+       KAT_PARAM_DRIFT, KAT_PARAM_TRACK, KAT_PARAM_SPREAD, KAT_PARAM_POLARITY,
        KAT_E, KAT_E, KAT_E, KAT_E, KAT_E, KAT_E, KAT_E, KAT_E }},
     /* 5 FILTER: the band */
     {{ KAT_PARAM_FLT_CUT, KAT_PARAM_FLT_WIDTH, KAT_PARAM_FLT_OFFSET, KAT_E,

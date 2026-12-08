@@ -20,7 +20,7 @@ What:       reads the descriptor rows of Core/DSP/Instruments/Katran/
             100, pan 63, spr 63, wid 63 (S103 P5: bipolar, 0 = full spread
             with no collapse); rot 34 (the stereo rotation, index 37 since
             S105 P1); the LFO and velocity rows off (the writer's own-slot
-            token, the target selectors 255).
+            token, the target selectors 255); slw 0 (S109, row 58).
             The Basic table has no fx_ key (the merge's rows are reserved but
             not built, P§9); --check fails if one appears.
 Why:        Instrument Load only lists files, and a slot's type only changes
@@ -77,6 +77,8 @@ INIT = {
     "lfo_target_voice_2": "self", "lfo_target_param_2": "255",
     # S105 P1 A8: Osc 2 as today (pwm Rec)
     "kat_b_wave": "2",
+    # S109: no slew (instant); loop polarity + (today's sound)
+    "kat_slew": "0", "kat_polarity": "0",
 }
 
 

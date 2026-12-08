@@ -107,11 +107,13 @@ static void ref_block(RefSpace *r, const VoiceSpace *sp, uint8_t spread, float f
 		const int32_t tl = al + VS_SMULWB((ref_ring(r, w - dL - 1) - al) << 1, b.fLR);
 		const int32_t tr = ar + VS_SMULWT((ref_ring(r, w - dR - 1) - ar) << 1, b.fLR);
 
+		const int32_t m15 = tl << 15;   /* S109: the time tap alone */
+
 		g += b.dg;
-		r->lp += VS_SMULWB(((tl + tr) << 14) - r->lp, b.fbK) << 1;
-		r->ring[w] = (int16_t)VS_SSAT16(x + (VS_SMULWB(r->lp, b.fbslv) >> 14));
-		outL[n] = (int16_t)VS_SSAT16(x + VS_SMULWT(tl << 1, b.fbslv));
-		outR[n] = (int16_t)VS_SSAT16(x + VS_SMULWT(tr << 1, b.fbslv));
+		r->lp += VS_SMULWB(m15 - r->lp, b.kslv) << 1;
+		r->ring[w] = (int16_t)VS_SSAT16(x + (VS_SMLAWT(r->lp, b.ab, VS_SMULWB(m15, b.ab)) >> 14));
+		outL[n] = (int16_t)VS_SSAT16(x + VS_SMULWT(tl << 1, b.kslv));
+		outR[n] = (int16_t)VS_SSAT16(x + VS_SMULWT(tr << 1, b.kslv));
 		r->w = (r->w + 1u) % VSPACE_RING;
 	}
 }
@@ -211,7 +213,7 @@ static void law_tap(void)
 		char msg[96];
 
 		tR = (tR < 32.0f) ? 32.0f : tR;
-		run_impulse(times[t], 64u, 63.0f / 127.0f, 127u, L, R, BL, 16000);
+		run_impulse(times[t], 64u, 63.0f / 127.0f, 63u, L, R, BL, 16000);
 		pl = peak_after(L, 1u, BL * 32u);
 		pr = peak_after(R, 1u, BL * 32u);
 		snprintf(msg, sizeof(msg), "SP-TAP time %u: left echo at %u, tap %.2f", times[t], pl, tL);
@@ -231,7 +233,7 @@ static void law_feedback(void)
 	int32_t maxabs = 0;
 
 	/* +0.97 (byte 127), tone open: bounded, decaying */
-	run_impulse(40u, 0u, 1.0f, 127u, L, R, BL, 16000);
+	run_impulse(40u, 0u, 1.0f, 63u, L, R, BL, 16000);
 	for (i = 1u; i < BL * 32u; i++)
 		maxabs = (abs(L[i]) > maxabs) ? abs(L[i]) : maxabs;
 	for (i = 0u; i < 4000u; i++)
@@ -241,7 +243,7 @@ static void law_feedback(void)
 	expect(maxabs < 32767, "SP-FB +0.97: the echoes stay below full scale");
 	expect(e1 < e0 * 0.01, "SP-FB +0.97: the tail decays (last 4,000 samples < 1 % of the first)");
 	/* -0.955 (byte 0): successive echoes alternate in sign */
-	run_impulse(40u, 0u, 0.0f, 127u, L, R, 40, 16000);
+	run_impulse(40u, 0u, 0.0f, 63u, L, R, 40, 16000);
 	{
 		const int32_t e1s = L[peak_after(L, d - 2u, d + 3u)];
 		const int32_t e2s = L[peak_after(L, 2u * d - 2u, 2u * d + 4u)];
@@ -262,7 +264,7 @@ static void law_dc(void)
 	/* +0.97: DC builds and saturates, never wraps */
 	voiceSpace_init(&sp);
 	voiceSpace_bind(&sp, unit);
-	sp.time = 10u; sp.tone = 127u; sp.level = 127u;
+	sp.time = 10u; sp.tone = 63u; sp.level = 127u;
 	for (blk = 0u; blk < 3000u; blk++) {
 		for (n = 0u; n < OUTPUT_DMA_SIZE; n++)
 			buf[n] = 8000;
@@ -274,7 +276,7 @@ static void law_dc(void)
 	/* -0.955: the line settles below the input */
 	voiceSpace_init(&sp);
 	voiceSpace_bind(&sp, unit);
-	sp.time = 10u; sp.tone = 127u; sp.level = 127u;
+	sp.time = 10u; sp.tone = 63u; sp.level = 127u;
 	for (blk = 0u; blk < 3000u; blk++) {
 		for (n = 0u; n < OUTPUT_DMA_SIZE; n++)
 			buf[n] = 8000;
@@ -454,6 +456,74 @@ static void law_lp1(void)
 	}
 }
 
+/*
+ * SP-TONE (S109): the tone byte in the feedback.
+ *
+ * What:       (a) the first feedback echo of an impulse falls as the byte
+ *             falls below 63 (the low-pass closes toward ~600 Hz); (b) above
+ *             63 the high-pass's corner rises (30 Hz at 64 .. 3 kHz at 127),
+ *             so the echo of the impulse falls as the byte rises and is
+ *             strictly smaller at 127 than at 64, and still non-zero (the
+ *             feedback never empties); (c) 64 differs from 63 (the form
+ *             switches from the low-pass term to the high-pass pair).
+ *             SP-RING checks every byte's arithmetic against the reference.
+ * Why:        "bipolar tone control for spatialize ... instead of unipolar
+ *             low pass" (S109).
+ */
+static double echo2_energy(uint8_t tone, uint32_t d)
+{
+	static int16_t L[16 * 32], R[16 * 32];
+	double e = 0.0;
+	uint32_t i;
+
+	run_impulse(40u, 0u, 1.0f, tone, L, R, 16, 16000);
+	for (i = 2u * d - 2u; i < 2u * d + 12u; i++)
+		e += (double)L[i] * (double)L[i];
+	return e;
+}
+
+static void law_tone(void)
+{
+	const uint32_t d = (uint32_t)vspaceTime[40];
+	const uint8_t tones[7] = { 0u, 31u, 62u, 63u, 64u, 96u, 127u };
+	double e[7];
+	uint32_t i;
+
+	for (i = 0u; i < 7u; i++)
+		e[i] = echo2_energy(tones[i], d);
+	if (getenv("VS_TONE_PRINT"))
+		for (i = 0u; i < 7u; i++)
+			printf("tone %3u: second echo energy %.4g\n", tones[i], e[i]);
+	expect(e[0] < e[1] && e[1] < e[2] && e[2] < e[3],
+	       "SP-TONE (a): the low-pass closes as the byte falls");
+	expect(e[4] > e[5] && e[5] > e[6] && e[6] > 0.0,
+	       "SP-TONE (b): the high-pass opens as the byte rises, never empties");
+	expect(e[4] != e[3], "SP-TONE (c): 64 is the high-pass form, not 63's");
+}
+
+/*
+ * SP-COMB (S109): the feedback takes the time tap alone.
+ *
+ * What:       spread 127, feedback +0.9, tone 63: the left output's echoes
+ *             after the first fall on multiples of tL; the spread tap only
+ *             reaches the right output's dry path.
+ * Why:        the two taps' mean laid two combs whose peaks did not line up.
+ */
+static void law_comb(void)
+{
+	static int16_t L[8 * 32], R[8 * 32];
+	const float tL = vspaceTime[40];
+	const float tR = tL * 0.5f;
+	const uint32_t dL = (uint32_t)tL, dR = (uint32_t)tR;
+
+	run_impulse(40u, 127u, 0.9f, 63u, L, R, 8, 16000);
+	expect(abs(L[peak_after(L, dL - 3u, dL + 4u)]) > 3000,
+	       "SP-COMB: the tL echo");
+	expect(abs(L[peak_after(L, dR - 3u, dR + 4u)]) <
+	       0.2f * (float)abs(L[peak_after(L, dL - 3u, dL + 4u)]),
+	       "SP-COMB: no feedback echo at tR");
+}
+
 int main(void)
 {
 	law_ring(0);
@@ -461,6 +531,8 @@ int main(void)
 	law_tap();
 	law_feedback();
 	law_dc();
+	law_tone();
+	law_comb();
 	law_dry_gain_min_nounit();
 	law_lp1();
 	printf("voice_space failures: %d\n", failures);

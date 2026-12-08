@@ -47,6 +47,10 @@
 #include "InstrumentManager.h"
 #include "voicePostChain.h"
 #include "voiceFold.h"   /* S089 P2: VOICE_CHAIN_*, voiceFold_process() */
+
+/* S109: the fm depth ramp's step is (end - start) x 1 / 31, a constant: the
+ * render is always OUTPUT_DMA_SIZE samples (mixer.c's only call). */
+_Static_assert(OUTPUT_DMA_SIZE > 1u, "the fm ramp needs a block of 2 or more");
 // TODO DSP_PORT
 // #include "TriggerOut.h"
 
@@ -186,6 +190,13 @@ void Drum_initVoice(DrumVoice *voice, uint8_t seed_index)
 	voice->snapshot.active = 0u;
 	voice->snapshot.counter = 0u;
 	voice->lastFmDepth = 0.0f;
+	/* S109: the constant FM depth and the filter envelope start at 0 (the
+	 * rows' reset values; the slot reset memset already cleared them). */
+	voice->fmModBase = 0.0f;
+	voice->fltEnvAmount = 0.0f;
+	voice->fmModGain = 0.0f;
+	voice->fmC2 = 0.0f;
+	voice->modEnv = 0.0f;
 	voice->decimationCnt = 0;
 	voice->decimationRate = 1;
 	/* S101 P3: no unit until the voice_chain writer binds one (Spc). */
@@ -491,22 +502,43 @@ void Drum_calcVoiceAsync(DrumVoice *voice, const uint8_t amp_eg_sync)
 	}
 
 	/*
-	 * Mod envelope: osc2 mod amount x the pitch envelope (S085 P1 follow-up).
+	 * Mod envelope: osc2 mod amount x the pitch envelope (S085 P1 follow-up;
+	 * S109: the constant depth and the filter envelope).
 	 *
-	 * What:       osc.fmMod = amt x env, where env (egPitchVal) is the
-	 *             PitchMod decay envelope: 1 at each trigger, decaying to 0.
-	 *             The PitchMod amount (egPitchModAmount) scales only the
-	 *             pitch sweep, not this.
-	 * Why:        fm reads it as its FM depth on a modulator block already
-	 *             scaled by amt, so the fm response is amt^2 x env.
-	 *             Drum_modEnvDepth() reuses it so that snc and rng follow the
-	 *             same amt^2 x env response.
-	 * Accessors:  calcNextOscSampleFmBlock() or, for a typed osc1 (S089 P3),
-	 *             osc_renderTypedFmRamp() (fm); Drum_modEnvDepth() (snc, rng),
-	 *             all in Drum_calcVoiceSyncBlock(); the fm depth ramp also
-	 *             stores it in lastFmDepth.
+	 * What:       osc.fmMod = amt x env (env = egPitchVal, the PitchMod decay
+	 *             envelope: 1 at each trigger, decaying to 0); the PitchMod
+	 *             amount (egPitchModAmount) scales only the pitch sweep.
+	 *             S109, with c = fmModBase:
+	 *               fmC2 = c^2;
+	 *               fm with c > 0: osc.fmMod = amt x (amt x env) + c^2 and the
+	 *                 modulator at gain 1, so the index is amt^2 env + c^2,
+	 *                 never below c^2;
+	 *               fm with c = 0: today's osc.fmMod and gain amt;
+	 *               mix: gain amt, or min(1, amt + c) while c > 0;
+	 *               snc / rng: osc.fmMod as today; Drum_modEnvDepth() adds
+	 *                 fmC2 (exact + 0.0f at c = 0);
+	 *               modEnv = env (the next block's filter recalc).
+	 * Why:        fm reads osc.fmMod as its FM depth on a modulator block
+	 *             already scaled by fmModGain. The association amt x (amt x
+	 *             env) is kept: (amt x amt) x env rounds differently. Both
+	 *             selects run every block (constant cost).
+	 * Accessors:  calcNextOscSampleFmBlock() / osc_renderTypedFmRamp() (fm);
+	 *             Drum_modEnvDepth() (snc, rng); the mix branch;
+	 *             Drum_recalcFilter() (modEnv); lastFmDepth stores osc.fmMod.
 	 */
-	voice->osc.fmMod = voice->fmModAmount * egPitchVal;
+	{
+		const float amt = voice->fmModAmount;
+		const float c = voice->fmModBase;
+		const float envAmt = amt * egPitchVal;
+		const uint8_t base = (uint8_t)(c > 0.0f);
+
+		voice->fmC2 = c * c;
+		voice->osc.fmMod = (base && voice->modMode == DRUM_MOD_FM)
+		                 ? amt * envAmt + voice->fmC2 : envAmt;
+		voice->fmModGain = !base ? amt
+		                 : ((voice->modMode == DRUM_MOD_MIX) ? fminf(1.0f, amt + c) : 1.0f);
+		voice->modEnv = egPitchVal;
+	}
 
 	/*
 	 * Amp envelope gain update (osc + noise vol EG).
@@ -585,14 +617,32 @@ void Drum_calcVoiceAsync(DrumVoice *voice, const uint8_t amp_eg_sync)
  *             Drum_calcVoiceAsync(), which the mixer runs before the
  *             render).
  * Outputs:    the depth, nominally 0..1.
- * Cost:       one multiply per block.
+ * Cost:       one multiply and one add per block.
  * Accessors:  Drum_calcVoiceSyncBlock() (snc and rng cases).
  * Affiliates: Oscillator.h osc_syncDepthQ30(), osc_ringDepthQ15(); DrumVoice.h
  *             DRUM_MOD_*.
+ *             S109: + fmC2 (c^2, the constant depth osc2_mod_base), so the
+ *             depth never falls below c^2; at c = 0 it is + 0.0f, exact.
  */
 static inline float Drum_modEnvDepth(const DrumVoice *voice)
 {
-	return voice->fmModAmount * voice->osc.fmMod;
+	return voice->fmModAmount * voice->osc.fmMod + voice->fmC2;
+}
+/* Contract: DrumVoice.h (S109). OSC_RUN_FILTER_SLEW's value (0.28,
+ * ResonantFilter.c) is repeated here as DRUM_FILTER_SLEW: the two must match. */
+#define DRUM_FILTER_SLEW    0.28f
+#define DRUM_FE_CEIL        0.4498f
+void Drum_recalcFilter(DrumVoice *voice)
+{
+	const float f = voice->filter.f;
+	const float add = fminf(voice->fltEnvAmount * 0.45f * voice->modEnv,
+	                        fmaxf(0.0f, DRUM_FE_CEIL - f));
+	const float fe = f + add;
+
+	if (voice->runMode != OSC_RUN_RST)
+		voice->filter.g += DRUM_FILTER_SLEW * (fastTan(M_PI * fe) - voice->filter.g);
+	else
+		voice->filter.g = fastTan(M_PI * fe);
 }
 //---------------------------------------------------
 void Drum_calcVoiceSyncBlock(DrumVoice *voice, int16_t* buf, const uint8_t size)
@@ -684,13 +734,13 @@ void Drum_calcVoiceSyncBlock(DrumVoice *voice, int16_t* buf, const uint8_t size)
 	{
 	case DRUM_MOD_MIX:
 		//calc next mod osc sampleBlock
-		calcNextOscSampleBlock(&voice->modOsc,modBuf,size,voice->fmModAmount);
+		calcNextOscSampleBlock(&voice->modOsc,modBuf,size,voice->fmModGain);
 		//calc main osc buffer
 		/* S087 D (A2): a typed osc1 renders through the S087 renderers. */
 		if (osc_isTyped(&voice->osc))
-			osc_renderTyped(&voice->osc, buf, size, 1.f - voice->fmModAmount);
+			osc_renderTyped(&voice->osc, buf, size, 1.f - voice->fmModGain);
 		else
-			calcNextOscSampleBlock(&voice->osc,buf,size, (1.f-voice->fmModAmount));
+			calcNextOscSampleBlock(&voice->osc,buf,size, (1.f-voice->fmModGain));
 		//add mod buffer to main osc buffer
 		bufferTool_addBuffersSaturating(buf,modBuf,size);
 		break;
@@ -762,7 +812,7 @@ void Drum_calcVoiceSyncBlock(DrumVoice *voice, int16_t* buf, const uint8_t size)
 	case DRUM_MOD_FM:
 	default:
 		//calc next mod osc sampleBlock
-		calcNextOscSampleBlock(&voice->modOsc,modBuf,size,voice->fmModAmount);
+		calcNextOscSampleBlock(&voice->modOsc,modBuf,size,voice->fmModGain);
 		/*
 		 * FM depth ramp, by carrier type (S088 P0 §3 Layer 2e, D1; S089 P3).
 		 *
@@ -836,8 +886,20 @@ void Drum_calcVoiceSyncBlock(DrumVoice *voice, int16_t* buf, const uint8_t size)
 				 * the carrier's depth never moves. No divide by the depth
 				 * (the S088 lastFmDepth / newDepth is gone on this path).
 				 */
-				dStep = (size > 1u)
-					? (newDepth - d0) / (float)(size - 1u) : 0.0f;
+				/*
+				 * The ramp's step by a constant (S109).
+				 * What:  (end - start) x 1/31, where it was / (size - 1).
+				 * Why:   size is always OUTPUT_DMA_SIZE (mixer.c is the
+				 *        only caller of the render, instrumentManager_
+				 *        calcSlotSyncBlock(..., OUTPUT_DMA_SIZE)); the
+				 *        constant states that. It saves nothing: LTO had
+				 *        already propagated size and -Ofast compiles a
+				 *        division by a constant as a multiply, so the
+				 *        image has the same instructions either way. The
+				 *        S109 Drum rows are paid for in
+				 *        osc_slpFmRampBlock() (Oscillator.c).
+				 */
+				dStep = (newDepth - d0) * (1.0f / (float)(OUTPUT_DMA_SIZE - 1u));
 				/* This block's depth is the next ramp's start. Stored
 				 * before the render, as the S088 code did, so newDepth is
 				 * not live across the carrier call (MEMORY.md S086 P3). */
@@ -857,8 +919,7 @@ void Drum_calcVoiceSyncBlock(DrumVoice *voice, int16_t* buf, const uint8_t size)
 				** multiply is the identity and the output matches the
 				** pre-S088 block. */
 				{
-					const float dstep = (size > 1u)
-						? (1.0f - start) / (float)(size - 1u) : 0.0f;
+					const float dstep = (1.0f - start) * (1.0f / (float)(OUTPUT_DMA_SIZE - 1u));
 					uint8_t k;
 					float s = start;
 

@@ -303,8 +303,8 @@ static const char alkPwmWaveNames[][4] = {
  *             ONOFF_TAG_COL_TYPE 8 (the Colloid's osc1_type, colTypeNames).
  *             The rows' dtype byte is DTYPE_ON_OFF | (tag << 4). Tags 1-3
  *             stay (osc1_run, voice_chain, the Alkaline typ), tag 7 is the
- *             Tetrakt's layers, 9 the effect type, 4 and 10 the Katran's
- *             (S103 P1); 11-15 are free (S095 P3 removed P2's int (4) and
+ *             Tetrakt's layers, 9 the effect type, 4, 10 and 11 the Katran's
+ *             (S103 P1; 11 S109); 12-15 are free (S095 P3 removed P2's int (4) and
  *             pmd (7) lists; 5 was fmd's and now names the route; 8 was free
  *             until S096 P3).
  * Why:        every DTYPE_MENU id is taken (S078); menu.c resolves the name
@@ -407,7 +407,8 @@ static const char tktLayerNames[][4] = {
  *
  * What:       ONOFF_TAG_FX_TYPE 9 (fx, fxTypeNames). The row's dtype byte is
  *             DTYPE_ON_OFF | (tag << 4). Tags 1-3, 5-8 stay; 9 is this row,
- *             4 and 10 are the Katran's (S103 P1); 11-15 are free.
+ *             4, 10 and 11 are the Katran's (S103 P1; 11, the polarity, S109);
+ *             12-15 are free.
  * Why:        every DTYPE_MENU id is taken (S078); menu_onoffTagNames()
  *             resolves the table per tag, so display, clamp, automation range
  *             and the step-edit line follow the count.
@@ -440,9 +441,13 @@ static const char fxDepthNames[][4] = {
  *             kat_b_type (Osc 2). wav / wtb / pwm are the table forms in
  *             alkTypeNames' order; buf reads the DTCM FxBuffer arena as a
  *             1,024-sample window (KAT_TYPE_*, KatranVoice.h).
- *             ONOFF_TAG_KAT_RING_MODE 10 (katRingModeNames: rng fmA fmB fAB):
- *             kat_ring_mode, whether Osc 2 rings a core's output or phase-
- *             modulates its loop, per core (KAT_RM_*).
+ *             ONOFF_TAG_KAT_RING_MODE 10 (katRingModeNames: rng fmA fmB fAB
+ *             srA srB sAB): kat_ring_mode, whether Osc 2 rings a core's
+ *             output, phase-modulates its loop or (S109) clocks a hold on its
+ *             delay read, per core (KAT_RM_*).
+ *             ONOFF_TAG_KAT_POLARITY 11 (S109; katPolarityNames: + -):
+ *             kat_polarity, the loops' sign (KAT_POL_*). The first of the
+ *             free tags 11..15.
  *             The rows' dtype byte is DTYPE_ON_OFF | (tag << 4).
  * Why:        S105 P1 A8 replaced the src selector (tag 4, off/A/B/AB: an
  *             override of the shared typ) with a type per oscillator, and A4
@@ -456,11 +461,15 @@ static const char fxDepthNames[][4] = {
  */
 #define ONOFF_TAG_KAT_OSC_TYPE     4u
 #define ONOFF_TAG_KAT_RING_MODE    10u
+#define ONOFF_TAG_KAT_POLARITY     11u
 static const char katOscTypeNames[][4] = {
     {4}, {"wav"},{"wtb"},{"pwm"},{"buf"},
 };
 static const char katRingModeNames[][4] = {
-    {4}, {"rng"},{"fmA"},{"fmB"},{"fAB"},
+    {7}, {"rng"},{"fmA"},{"fmB"},{"fAB"},{"srA"},{"srB"},{"sAB"},
+};
+static const char katPolarityNames[][4] = {
+    {2}, {" + "},{" - "},
 };
 /*
  * Wavefolder type names: the wav cell under WFd (S089 P2).

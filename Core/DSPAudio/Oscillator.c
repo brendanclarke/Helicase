@@ -3318,8 +3318,8 @@ static OSC_S089P3_LOOP void osc_smpFmRampBlock(OscInfo* osc,
  * Edge:       a block that starts in the lead-in and enters the loop keeps
  *             the lead-in read rule (clamp) for its remaining samples (as the
  *             original).
- * Cost:       the original's 50 (in the loop) / 39 (lead-in) instructions per
- *             sample + 1.
+ * Cost:       S109: 49 (in the loop) / 48 (lead-in) instructions per sample,
+ *             no stack access (51 / 50 before; see the loops' register form).
  * Accessors:  osc_renderTypedFmRamp().
  * Affiliates: osc_slpFmBlock() (keep in step); osc_slpBlockInc(),
  *             sampleMemory_sampleEntry() (loop points).
@@ -3355,18 +3355,47 @@ static OSC_S089P3_LOOP void osc_slpFmRampBlock(OscInfo* osc,
 	/* Per-block step: forward modulo the loop (a backward pos glide is a
 	 * forward wrap), so the per-sample wrap below needs one compare. */
 	inc = osc_slpBlockInc(osc->phaseInc, ph, loopStartPh, lenPh);
+	/*
+	 * The two loops' register form (S109).
+	 *
+	 * What:       inside the loop the phase is kept relative to loop_start
+	 *             (phr = ph - loopStart, wrapped at the loop length) and the
+	 *             samples are read from dl = data + loop_start with indices
+	 *             0 .. len - 1, the seam at len; ph is rebuilt after the loop.
+	 *             The lead-in wraps the phase with ph > lastPh, the same integer
+	 *             test as ph >= loopEndPh (lastPh = loopEndPh - 1).
+	 * Why:        the looped loop held data, ph, inc, lenPh, loopStartPh,
+	 *             loopEndPh, half, ls, le and the three pointers live at once and
+	 *             reloaded two of them from the stack every sample (51
+	 *             instructions). The relative form needs neither loopStartPh,
+	 *             loopEndPh nor ls in the loop: 49, no stack access; the lead-in
+	 *             50 -> 48. slp is the Drum's dearest fm carrier, so this pays for
+	 *             the S109 Drum rows (the constant FM depth and the filter
+	 *             envelope) on the Drum's dearest path.
+	 * Exactness:  integer index arithmetic only; every float operation is
+	 *             unchanged and in the same order, so the output is the same bits
+	 *             (checked on 2,000,000 random blocks of loop bounds, phases,
+	 *             steps, FM offsets and depth ramps against the previous form).
+	 *             No uint32 overflow either way: loop_end << 12 < 2^32 for any
+	 *             sample the catalogue can hold.
+	 * Affiliates: osc_slpFmBlock() keeps the absolute form (Cymbal / HiHat and
+	 *             the unramped Drum path); it is not on the Drum's dearest path.
+	 */
 	if (ph >= loopStartPh) {
 		const int32_t loopLen = (int32_t)lenPh;
 		/* Half a loop: the largest offset that still wraps only once. */
 		const int32_t half = loopLen >> 1;
+		/* S109: the loop's own samples and the phase relative to loop_start. */
+		const int16_t *const dl = data + ls;
+		uint32_t phr = ph - loopStartPh;
 
 		for (i = 0u; i < size; i++) {
 			/* FM read offset at this sample's depth (S0 when d == fmMod). */
 			int32_t off = (int32_t)__SSAT(
 				(int32_t)((float)mod[i] * d), 16) << OSC_FM_SAMPLE_SHIFT;
 			int32_t rp;
-			uint32_t idx;
-			uint32_t next;
+			uint32_t j;
+			uint32_t jn;
 			int16_t a;
 			int16_t b;
 			float out;
@@ -3377,20 +3406,21 @@ static OSC_S089P3_LOOP void osc_slpFmRampBlock(OscInfo* osc,
 			 * point (relative to loop_start) once in either direction. */
 			off = (off > half) ? half : off;
 			off = (off < -half) ? -half : off;
-			rp = (int32_t)(ph - loopStartPh) + off;
+			rp = (int32_t)phr + off;
 			rp = (rp < 0) ? rp + loopLen : rp;
 			rp = (rp >= loopLen) ? rp - loopLen : rp;
-			idx = ls + ((uint32_t)rp >> OSC_SAMPLE_PHASE_SHIFT);
+			j = (uint32_t)rp >> OSC_SAMPLE_PHASE_SHIFT;
 			/* The seam interpolates toward loop_start, not loop_end. */
-			next = (idx + 1u == le) ? ls : idx + 1u;
-			a = data[idx];
-			b = data[next];
+			jn = (j + 1u == len) ? 0u : j + 1u;
+			a = dl[j];
+			b = dl[jn];
 			out = (float)a + osc_frac12((uint32_t)rp) * (float)(b - a);
 			buf[i] = (int16_t)(out * g);
-			ph += inc;
-			if (ph >= loopEndPh)
-				ph -= lenPh;
+			phr += inc;
+			if (phr >= lenPh)
+				phr -= lenPh;
 		}
+		ph = phr + loopStartPh;
 	} else {
 		/* The last readable point before loop_end (lead-in clamp). */
 		const int32_t lastPh = (int32_t)loopEndPh - 1;
@@ -3418,7 +3448,8 @@ static OSC_S089P3_LOOP void osc_slpFmRampBlock(OscInfo* osc,
 			out = (float)a + osc_frac12((uint32_t)rp) * (float)(b - a);
 			buf[i] = (int16_t)(out * g);
 			ph += inc;
-			if (ph >= loopEndPh)
+			/* S109: ph > lastPh is ph >= loopEndPh (one register fewer). */
+			if (ph > (uint32_t)lastPh)
 				ph -= lenPh;
 		}
 	}
