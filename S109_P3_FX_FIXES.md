@@ -1,18 +1,24 @@
-# S109 P3 — Advanced FX fixes and the Alkaline level: plan
+# S109 P3 — Advanced FX fixes and the `pre` fader: plan
 
-Your review of the landed S109 P2 effects, item by item, with what is wrong, why, what to do
-about it, and what each fix costs. There are no code changes this turn.
+Your review of the landed S109 P2 effects, item by item: what is wrong, why, what to do about it,
+and what each fix costs. Revision 2 (2026-12-09) folds in your notes on it:
+- the phaser's depth becomes bipolar, selecting the stage count;
+- the octave doubler slews;
+- the Colloid gets every fold type in its mono routes;
+- volume under the `pre` fader: it now also sets the FX send (revision 3);
+- the Alkaline level is deferred.
 
-**What the figures rest on (2026-12-09):**
+There are no code changes this turn.
+
+**What the figures rest on:**
 - **Loop costs:** measured on compiled candidate loops. A scratch file, built with the firmware's
   own DSP flags around the landed `AdvFx.c`, was measured with `elf_looppath.py`. The same
   method reproduces the landed loops exactly, which checks it.
-- **The Alkaline levels:** measured by rendering the landed Alkaline code on the host.
+- **The Alkaline figures:** measured by rendering the landed Alkaline code on the host.
 - **Records:** `tools/dsp_test/baselines/s109/p3/` holds `loops.txt` and `alk_level.txt`, and the
   probe sources (`probe.c`, `alk_level.c`, `alk_sweep.c`).
-- **Not yet measured:** where a figure includes a per-block control part that does not exist
-  yet, it says so. Those parts are built and measured in the schedule (§12), before anything
-  is handed over.
+- **Marked (est.):** where a total includes a per-block control part that does not exist yet. Every
+  (est.) is replaced by a measured figure from a built prototype before the schedule is written.
 
 Budgets (instructions a sample, from `advfx_cpu.py` on the landed image): every Advanced effect
 type must cost no more than the chorus on its engine, **Alkaline 47.59, Colloid 46.75**.
@@ -25,76 +31,99 @@ type must cost no more than the chorus on its engine, **Alkaline 47.59, Colloid 
 
 | # | Item | Needs |
 |---|---|---|
-| O1 | **The Alkaline level: two causes found, and one thing only you can check.** It is quiet against everything else: it peaks 10 to 17 dB below full scale at any setting. Its level also moves 11 to 12 dB with its drive knob. What changed after your reboot cannot be reproduced on the host: the voice's own level does not drift over time. Your `AlkxTime` Scene file loads with the **bus compressor on** (`bus_comp_mode=1`, amount 62, sidechain 3), whatever was set by hand before the reboot. §8. | your answers in §8.4 |
-| O2 | Decisions P3-D1 to P3-D8 (§11). Each has a recommendation. | you |
-| O3 | **Several numbers are not final.** The per-block parts of the new phaser rate law, the fold types' control and the anti-click ramps on the stereo forms are not built yet. Their loops are measured; the totals in §9 use today's per-block figures for them and are marked. | the schedule's prototype |
+| O1 | **The `pre` fader change (§8) is expected to cost nothing,** but that rests on reading the code, not on a measurement. It is inlined into the mixer's LTO function, so the schedule's first step confirms it on the disassembly and the mixer's gates. | measurement |
+| O2 | Decisions P3-D1 to P3-D10 (§12). Each has a recommendation. | you |
+| O3 | **Several totals are (est.):** the per-block parts of the new phaser control, the fold types' control and the stereo anti-click ramps are not built. Their loops are measured. | the prototype |
 | O4 | The P2 device items (the two-Advanced Scenes, by ear) and S109 P1's steps 9–10 and K5c are still open. P3 changes what P2's device run would test, so P2's run should be done on P3's code. | — |
+| O5 | The Alkaline level is **deferred** at your request (§9 keeps what was measured). | — |
 
 ### 0.2 Your points, short answers
 
 | You asked | Answer |
 |---|---|
 | How many poles is the phaser, why so weak? | **4 poles** (4 first-order allpass stages, 2 notches). It is weak for three reasons I caused (§1), worst first: (1) its output is **dry + wet on the left and dry − wet on the right**, so the notches on each side are the other side's peaks, and in mono they cancel completely; (2) at mix 127 you hear the allpass chain alone, **which has no notches at all**; (3) feedback stops at 0.7. Then 4 stages is a mild phaser even when wired right. |
-| Is mix 127 full wet? | For `chr`, `fld`, `phs` and `cmb`: yes, measured: dry 0.000, wet 1.000 at 127. For the phaser, "wet" was the allpass chain, which is why 127 sounded like nothing. **`oct` is the exception: its third row was `lvl`, with the dry stuck at 100 %.** |
-| Do all three rows behave alike across types? | **No.** `oct`'s third row was a level over a fixed dry, not a mix. The fix: every type's third row is `mix`, fully dry at 0 and fully wet at 127 (§3). |
-| The rate range | It is the chorus's 0.1–10 Hz log table, with no stop and no audio range. The new law: 0 = stopped at the reset phase, 1 = stopped where it is, then LFO rates, then audio rates tuned to the played note (§2). |
-| `oct` steps | Today `int` maps 128 values onto 7 stops and `dtn` maps ±25 cents across 127 values, so many pot steps change nothing you can see or hear. New: `int` one semitone a step, −63 … +64; `dtn` one cent a step, −63 … +64 (§4). |
-| Wavefolders | One effect type per Drum fold type (`Tri TrD Sin SnD Asn Chb TrI Fd2`) after `oct`, rows `vol frq mix`. The Alkaline gets all eight. **The Colloid gets the four that fit in stereo: `Tri TrD TrI Chb`** (§6). Today's fold is also nearly inaudible for a reason I missed (§6.3). |
-| Clicks | Found per type: most come from per-block steps in gains, bias and feedback, and from the comb's period jumping in one block (§7). |
-| Alkaline level | §8. |
+| Bipolar phaser depth | `dpt` 63 = no sweep. Below 63: the smaller chain. Above 63: the larger chain. Alkaline 4 / 8 stages. Colloid in stereo 4 / 6 if 6 fits, else 2 / 4; in its mono routes, the Alkaline's 4 / 8 (§1.4). |
+| Is mix 127 full wet? | For `chr`, `fld`, `phs` and `cmb`: yes, measured (dry 0.000, wet 1.000 at 127). For the phaser, "wet" was the allpass chain, which is why 127 sounded like nothing. **`oct` was the exception: its third row was `lvl`, with the dry stuck at 100 %.** |
+| Do all three rows behave alike across types? | **No.** The fix: every type's third row is `mix`, fully dry at 0 and fully wet at 127 (§3). |
+| The rate range | It is the chorus's 0.1–10 Hz log table, with no stop and no audio range. New law: 0 = stopped at the reset phase, 1 = stopped where it is, then LFO rates, then audio rates tuned to the played note (§2). |
+| `oct` steps and slew | `int` one semitone a step, −63 … +64; `dtn` one cent a step, −63 … +64. The interval slews when changed: the Colloid at its own `slw` rate, the Alkaline at its slide's rate (§4). |
+| Wavefolders | One effect type per Drum fold type after `oct`, with rows `vol frq mix`. **The Alkaline gets all eight; so does the Colloid in its mono routes** (its outputs are identical there, and the voice itself costs 26.8 less). In the stereo route the four dear types fall back to the matching triangle type (§6). Today's fold is nearly inaudible for a reason I missed (§6.4). |
+| Clicks | Most come from gains, bias and feedback stepping once a block, and from the comb's period jumping within one block (§7). |
+| Volume and the send under `pre` | Confirmed: today the volume (and so its modulation) moves only the dry; it is not fixed in any session log. Your choice (revision 3): under `pre`, the volume sits ahead of the split with the fader, so the volume, its modulation and the fader set the dry and the send alike. The other modes are unchanged (§8). |
 
 ---
 
-## 1. The phaser: why it is weak, and how to fix it
+## 1. The phaser
 
 ### 1.1 What was built
 
-- **The chain:** four first-order allpass stages (4 poles, 2 notches). The coefficient is swept by
-  a triangle LFO over 100 Hz … 6.4 kHz (each stage's −90° point). Feedback rises from 0 to 0.7
-  over `dpt` 65 … 127; `dpt` 0 … 64 is the sweep depth.
+- **The chain:** four first-order allpass stages (4 poles, 2 notches), swept by a triangle LFO over
+  100 Hz … 6.4 kHz (each stage's −90° point). Feedback rises from 0 to 0.7 over `dpt` 65 … 127;
+  `dpt` 0 … 64 is the sweep depth.
 - **The output** (`AdvFx.c adv_phsRender*`): `L = gd·x + gw·ap`, `R = gd·x − gw·ap`, where `ap`
   is the chain's output and gd / gw are the chorus's equal-power mix gains.
 
 ### 1.2 Why it sounds weak (most to least)
 
-1. **The ± stereo.** A phaser's notches come from the dry and the allpass output cancelling.
-   With + on one side and − on the other, every notch on the left is a peak on the right. Your
-   ears hear the two summed, and in any mono path (a mono speaker, or the Alkaline panned
-   centre into a mono bus) the wet cancels exactly. This came from the draft's "form C" and was
-   my choice. It is the wrong one for a phaser you want to hear.
-2. **Mix 127 = allpass only.** A pure allpass has a flat magnitude: no notches. The notches are
-   deepest where dry and wet are equal (mix 64 here), and they vanish as mix goes to 127.
-3. **Feedback is capped at 0.7.** The resonant peaks between the notches are what make a phaser
-   "speak".
-4. **4 stages** give 2 notches. 8 stages give 4.
+1. **The ± stereo.** A phaser's notches come from the dry and the allpass output cancelling. With
+   + on one side and − on the other, every notch on the left is a peak on the right. Your ears
+   hear the two summed, and in any mono path the wet cancels exactly. This came from the
+   draft's "form C" and was my choice. It is the wrong one for a phaser you want to hear.
+2. **Mix 127 = allpass only:** a flat magnitude, no notches.
+3. **Feedback capped at 0.7.**
+4. **4 stages**, 2 notches.
 
-### 1.3 The fixes
+### 1.3 The output and feedback fixes
 
 - **Same-sign output, with "wet" defined as the phaser's own output** (the dry and the allpass
   summed equally, which is what a phaser pedal outputs). The mix crossfades the clean input with
-  that. So at 127 the output is the phaser at full notch depth with no extra dry, and at 0 it is
-  dry. Implemented as a gain law on today's arithmetic: `gd = 1 − m/2`, `gw = m/2` (m 0..1),
-  both sides `+`. **Cost: measured −3 a sample (mono 36 → 33) and +2 on the stereo form (40 →
-  42)**, from removing the second output on mono and from register allocation on stereo.
-- **Feedback up to 0.9**, bipolar if you want it (P3-D2; negative feedback moves the emphasis
-  between notch and peak). It is control-rate only, with no per-sample cost.
-- **More stages, at half rate.** The chain runs once per output pair (the chorus's half-rate
-  trade): the wet band is 11 kHz, and the sweep's top, 6.4 kHz, stays below it. Measured loops,
-  instructions per pair (÷ 2 for a sample). Each includes the audio-rate coefficient of §2:
+  that, so 127 is the phaser at full notch depth with no extra dry. It is only a gain law on
+  today's arithmetic: `gd = 1 − m/2`, `gw = m/2`, both sides `+`. **Measured: −3 a sample on the
+  mono form (36 → 33), +2 on the stereo form (40 → 42).**
+- **Feedback:** with `dpt` now the bipolar depth (§1.4), feedback has no row of its own. It
+  becomes one fixed amount, set by ear on the device, with 0.7 as the starting value (P3-D2). It
+  is control-rate only.
 
-  | Form | Loop | A sample | Fits? |
-  |---|---|---|---|
-  | Alkaline, 8 stages, half rate | 71 a pair | 35.5 | **yes**: ≈ 40.3 with today's per-block figures, under 47.59 |
-  | Colloid, 4 stages, half rate | 75 a pair | 37.5 | **yes**, ≈ 42.5 |
-  | Colloid, 6 stages, half rate | 83 a pair | 41.5 | ≈ 46.5 against 46.75: **0.25 of margin**, too thin to promise before the control is built |
-  | Colloid, 8 stages, half rate | 91 a pair | 45.5 | **no**, ≈ 50.5 |
+### 1.4 Bipolar depth: the stage count follows the sign
 
-  At full rate, measured for comparison (same-sign, no audio rate): Alkaline 4 / 6 / 8 stages
-  loop 33 / 41 / 49 (8 does not fit). Colloid 42 / 50 / 58, of which **not even 4 stages fits**
-  (≈ 47.0). So the Colloid's phaser must go to half rate anyway for the audio-rate sweep.
+| `dpt` | Meaning |
+|---|---|
+| 63 | depth 0 (no sweep; the notches sit where the LFO's phase puts them) |
+| 62 … 0 | depth rising to full, the **smaller** chain |
+| 64 … 127 | depth rising to full, the **larger** chain |
 
-Recommendation (P3-D1): **Alkaline 8 stages, Colloid 6 stages if the built control leaves ≥ 0.25,
-else 4**, both at half rate. The engines then differ in notch count; the alternative is 4 on both.
+- **How:** one chain of the larger count, with the output (and the feedback) taken after the
+  smaller count on the negative side. The loop costs the larger chain whichever side is chosen
+  (constant CPU), plus a tap select, about 1 an output (**not measured**).
+- **Crossing 63:** the two taps differ even at zero depth (the static notches move), so the
+  switch crossfades the two taps over one block instead of jumping.
+
+The chain runs at half rate (once per output pair, the chorus's trade), which makes room for
+more stages and for the audio-rate sweep of §2. The wet band is 11 kHz; the sweep's top, 6.4 kHz,
+stays below it.
+
+Measured loops, including the audio-rate coefficient (instructions per output pair; ÷ 2 for a
+sample):
+
+| Engine, form | Pair (stages) | Loop of the larger chain | Total, a sample | Fits? |
+|---|---|---|---|---|
+| Alkaline | 4 / 8 | 71 a pair (8) | ≈ 40.3 (est.) | yes (47.59) |
+| Colloid stereo | 4 / 6 | 83 a pair (6) | ≈ 46.5 (est.) | **0.25 of margin**: only if the built control allows |
+| Colloid stereo | 2 / 4 | 75 a pair (4) | ≈ 42.5 (est.) | yes (46.75) |
+| Colloid stereo | 4 / 8 | 91 a pair (8) | ≈ 50.5 | no |
+| Colloid mono route | 4 / 8, the Alkaline's form | 71 a pair (8) | ≈ 40.5 (est.) | yes, with room: the voice itself costs 26.8 less in its mono routes (§6.2) |
+
+For comparison, at full rate (same-sign, no audio rate), the measured loops are:
+- Alkaline 4 / 6 / 8 stages: 33 / 41 / 49 (8 does not fit).
+- Colloid stereo 4 / 6 / 8 stages: 42 / 50 / 58. **Not even 4 fits** (≈ 47.0).
+
+So the Colloid's stereo phaser must go to half rate whatever else is decided.
+
+Recommendation (P3-D1):
+- **Alkaline 4 / 8.**
+- **Colloid stereo 4 / 6 if the built prototype fits under 46.75, else 2 / 4.**
+- **Colloid mono routes 4 / 8.** The type's stage counts then follow the Colloid's route, as the
+  chorus's source does today.
 
 ---
 
@@ -103,33 +132,31 @@ else 4**, both at half rate. The engines then differ in notch count; the alterna
 ### 2.1 Today
 
 `bbdRateHz[rte]`, the chorus's table: 0.1 Hz at 0 to 10 Hz at 127, log. It has no stop, no
-reset and no audio range. The coefficient is computed once a block and ramped, so the sweep
-cannot follow anything faster than the 1.4 kHz block rate.
+reset and no audio range. The coefficient is set once a block, so nothing faster than the
+1.4 kHz block rate is possible.
 
 ### 2.2 Proposed law (P3-D3)
 
 | `rte` | Meaning |
 |---|---|
-| 0 | stopped, phase held at the reset point (the sweep's start), so `dpt` then places the notches by hand at a repeatable spot |
+| 0 | stopped, phase held at the reset point (the sweep's start), so the notches sit at a repeatable spot set by `dpt` |
 | 1 | stopped, phase frozen wherever it was |
 | 2 … 63 | free LFO, 0.05 … 20 Hz, log |
 | 64 … 127 | audio rate, **tuned**: the played note's frequency × 2^((rte − 96) / 12): 96 = the note, one semitone a step, −32 … +31 semitones |
 
-"Tuned" here means the rate follows the note being played (the Alkaline's `osc.freq`, the
-Colloid's root note, the same pitch source as the comb), so the sidebands an audio-rate sweep
-makes are harmonic, in semitone steps. If you meant absolute note frequencies instead (C0, C#0
-… regardless of the played note), it is the same table with a fixed base.
+"Tuned" follows the played note (the Alkaline's `osc.freq`, the Colloid's root, the same pitch
+source as the comb), so the sidebands an audio-rate sweep makes are harmonic, in semitone steps.
+If you meant absolute note frequencies instead, it is the same table with a fixed base.
 
 ### 2.3 Cost
 
-An audio-rate sweep needs the coefficient every pass, not once a block: a triangle per pass and
-a linear map to the coefficient. That is included in the half-rate loops of §1.3. At full rate it
-costs +6 a sample (measured 33 → 39 mono). The sweep at audio rate is then linear in the
-coefficient, not exactly the table's log-frequency spacing; a second-order map to bring it
-closer costs about 2 more per pass (**not measured**).
+An audio-rate sweep needs the coefficient every pass: a triangle and a linear map to the
+coefficient. That is included in the half-rate loops of §1.4. The sweep at audio rate is linear in
+the coefficient, not exactly the table's log spacing; a second-order map that comes closer costs
+about 2 more a pass (**not measured**).
 
-The chorus uses the same rate table. Its Juno modes need their fixed rates, so this plan leaves
-it alone unless you say otherwise (P3-D4).
+The chorus shares the rate table. Its Juno modes need their fixed rates, so this plan leaves it
+alone (P3-D4).
 
 ---
 
@@ -149,15 +176,15 @@ the effect's own output:
 
 The mix is one table (`bbdMixGain`), today equal-power (−3 dB each at 64).
 
-- **`oct` with a true mix:** in equal-power form its Colloid loop is 87 a pair, measured: ≈ 48.0
-  in total, **over** 46.75. A linear crossfade (`x + (wet − x)·m`, three instructions an output
+- **`oct` with a true mix:** in equal-power form its Colloid stereo loop is 87 a pair, measured: ≈
+  48.0 in total, **over** 46.75. A linear crossfade (`x + (wet − x)·m`, three instructions an output
   instead of four) measures 82 a pair: ≈ 45.5, fits. Mono: 68 a pair, ≈ 38.3.
 - **Everyone else:** a linear law is only a different table for the other types, with no extra
   cost.
 
 Recommendation: **linear for all six types, the chorus included**, so the row means exactly the
 same thing everywhere. The audible difference is only at the middle of the knob: −6 dB each at 64
-instead of −3 dB, so the chorus's middle settings get about 3 dB quieter.
+instead of −3 dB.
 
 ---
 
@@ -166,10 +193,28 @@ instead of −3 dB, so the chorus's middle settings get about 3 dB quieter.
 | Row | Today | New |
 |---|---|---|
 | `dpt` → `int` | 7 stops (−24 −12 −5 +7 +12 +19 +24), 18 pot steps each | **one semitone a step, −63 … +64** (63 = 0, the project's bipolar convention). The ratio reaches 2^(64/12) ≈ 40; the head's step still fits its 32-bit phase word. At the extremes the shifter is very grainy: that is the method. |
-| `rte` → `dtn` | ±25 cents over 127 steps (about 0.4 cent a step; the display repeats) | **one cent a step, −63 … +64.** Bipolar is right for a doubler: a copy a few cents flat and one a few cents sharp sound different against the dry, and stacking `int` and `dtn` lets you land anywhere. |
+| `rte` → `dtn` | ±25 cents over 127 steps (about 0.4 cent a step; the display repeats) | **one cent a step, −63 … +64.** Bipolar is right for a doubler: a copy slightly flat and one slightly sharp sound different against the dry, and with `int` it lands anywhere. |
 | `mix` (was `lvl`) | the shifted voice over a dry fixed at 100 % | **dry 0 → wet 127** (§3) |
 
-Costs: the two rows are control only (a stop table in place of a law). The mix is §3.2.
+### 4.1 Slew
+
+When `int` or `dtn` changes (automation, a knob, Morph, an LFO), the shifted pitch glides to
+the new interval instead of jumping. There is no new control: the glide follows the host
+instrument's own setting.
+
+| Host | Glide | Source |
+|---|---|---|
+| Colloid | its `slw` row's law: a constant rate in log pitch; 0 = instant, 1 = 1 octave per ms … 127 = 1 octave per 10 s | `ColloidVoice.c` (`COL_SLEW_STEP_MAX`, `COL_SLEW_OCT`) |
+| Alkaline | always at its slide's rate: exponential, a 22 ms time constant, as when `slide` is on | `AlkalineVoice.c` `ALK_SLIDE_KEEP` (0.967561 a block) |
+
+- **How:** the shifter keeps its interval in octaves and moves it toward the target once a block
+  by the host's law. The head's rate is then computed from the glided interval, so the pitch
+  moves in 1.4 kHz steps, below audibility.
+- **The control record** gains the Colloid's `slw` byte (the record grows from 12 to 16 bytes, on
+  the stack).
+- **Cost:** control only. The Colloid's rate law needs one `alk_exp2f()` a block (about 0.5 a
+  sample, **not measured**), or a 128-entry table (512 B of flash, the precedent being the
+  Katran's slew table).
 
 ---
 
@@ -195,52 +240,64 @@ SnD Asn Chb TrI Fd2`**. The rows are the Drum's:
 - `frq`: each type's second control (bias, decay time, accent, blend or ratio, as on the Drum);
 - `mix`: dry 0 → wet 127.
 
-The decay types (`TrD`, `SnD`) need a note trigger to restart their decay, so the control record
-gains a "note started" flag. Today's `fld` is the Drum's `Tri` with different row names.
-Recommendation (P3-D6): **remove `fld`**. The new `Tri` replaces it, and under the no-migration
-rule the ids are simply renumbered: `off chr phs cmb oct Tri TrD Sin SnD Asn Chb TrI Fd2`.
+The decay types (`TrD`, `SnD`) restart their decay on each note, so the control record gains a
+"note started" flag. Today's `fld` is the Drum's `Tri` with other row names; recommendation
+(P3-D6): **remove `fld`**. Under the no-migration rule the ids are simply renumbered: `off chr
+phs cmb oct Tri TrD Sin SnD Asn Chb TrI Fd2`.
 
-### 6.2 What fits
+### 6.2 The Colloid: every type in its mono routes
 
-Measured loops with the mix fused in, depth ramped per sample. Totals use the Drum's own
-per-block entry (`voiceFold_process()`, 124 a block, up to 4 divides) as the stand-in for the new
-control (**not built**).
+- **Checked in the source:** in the Colloid's mono routes (`rte` = a filter type, not `str`) the
+  output loop writes the same value to both sides (`ColloidVoice.c:1906`: `outL[n] = right[n]`).
+  The effect can therefore run the one-channel form the Alkaline runs, on the left, and write
+  both.
+- **Fits with room:** the same comment records that the mono routes cost **26.8 instructions a
+  sample less** than the stereo routes. The stereo routes set the Colloid's charge, so a mono-form
+  effect in a mono route has that 26.8 on top of the 46.75.
+- **Stereo route (`str`):** the four dear types play the matching triangle type, using the same
+  rows:
 
-| Type | Kernel | Alkaline loop | Alkaline total | Colloid loop (stereo) | Colloid total |
+  | Chosen | Plays in `str` | Why that one |
+  |---|---|---|
+  | `Sin` | `Tri` | the same fold without the sine rounding; `frq` is the bias in both |
+  | `SnD` | `TrD` | the same decaying fold; `frq` is the decay time in both |
+  | `Asn` | `Tri` | the nearest plain fold; `frq` becomes the bias (it was the accent) |
+  | `Fd2` | `TrI` | the dense multi-fold; `frq` becomes the bias (it was the stage-2 ratio) |
+
+  The cell keeps showing the chosen type, so switching the route back gives the dear type again.
+  P3-D7 decides whether the cell should also mark that it is playing a fallback.
+- **Switching routes live:** the form changes at the next block. The folds keep no ring, only the
+  depth ramp, which carries over, so there is no state to rebuild.
+
+The same route rule applies to every type: in a mono route, the Colloid uses the Alkaline's
+mono form. So it also gets the 4 / 8 phaser (§1.4) and the mono `oct` and `cmb`.
+
+### 6.3 What fits (measured loops, mix fused in, depth ramped per sample)
+
+Totals use the Drum's own per-block entry (`voiceFold_process()`, 124 a block, up to 4 divides)
+as the stand-in for the new control (**not built**: est.).
+
+| Type | Kernel | Mono loop (Alkaline; Colloid mono routes) | Total | Stereo loop (Colloid `str`) | Total |
 |---|---|---|---|---|---|
-| `Tri`, `TrD`, `TrI` | triangle | 19 | ≈ 26.3 | 31 | ≈ 38.5 ✓ |
-| `Sin`, `SnD` | sine poly | 29 | ≈ 36.3 | 51 | ✗ (the loop alone is over 46.75) |
-| `Asn` | sine + accent | 29 | ≈ 36.3 | 51 | ✗ (loop alone over) |
-| `Chb` | Chebyshev T3 | 21 | ≈ 28.3 | 35 | ≈ 42.5 ✓ |
-| `Fd2` | double fold | 27 | ≈ 34.3 | 47 | ✗ (loop alone over) |
+| `Tri` `TrD` `TrI` | triangle | 19 | ≈ 26.3 (est.) | 31 | ≈ 38.5 (est.) ✓ |
+| `Chb` | Chebyshev T3 | 21 | ≈ 28.3 (est.) | 35 | ≈ 42.5 (est.) ✓ |
+| `Fd2` | double fold | 27 | ≈ 34.3 (est.) | 47 | ✗ the loop alone is over 46.75 |
+| `Sin` `SnD` | sine poly | 29 | ≈ 36.3 (est.) | 51 | ✗ loop alone over |
+| `Asn` | sine + accent | 29 | ≈ 36.3 (est.) | 51 | ✗ loop alone over |
 
-- **Alkaline:** all eight fit.
-- **Colloid:** `Tri TrD TrI Chb` fit in stereo, in the same row format. `Sin SnD Asn Fd2` cannot,
-  whatever the control costs, because their stereo loops alone exceed the budget. As you
-  preferred, there is no mid-only variant.
-- **Colloid's list:** the four that do not fit are left out of its type list (not shown, not
-  selectable). The table gains a per-engine "available" flag that the writer and the menu
-  follow.
-
-### 6.3 Why today's fold sounds bad (and why the Drum types would too, unfixed)
-
-Two reasons, both mine:
+### 6.4 Why today's fold sounds bad (and the Drum types would too, unfixed)
 
 1. **Level.** A triangle fold only folds where the drive takes the input past full scale. The
-   Alkaline peaks around −17 dBFS at its init settings (§8), 4,700 of 32,767, so with drive ×1 …
+   Alkaline peaks around −17 dBFS at its init settings (§9), 4,700 of 32,767, so with drive ×1 …
    ×8 it does not fold at all until about ×7. Most of the knob is just gain. The Drum avoids this
    with a per-engine input gain (`VOICE_FOLD_IN_GAIN_MAX`, up to ×16) that brings its signal up
-   to full scale first.
-   - **Fix:** a fixed input gain per engine, set from that engine's measured nominal peak, so
-     folding starts in the first quarter of `vol`.
-   - Fixing the Alkaline's own level (§8) changes what that gain must be, so §8 goes first.
-2. **Position.** On the Drum, the fold sits **before the filter** (on the tone oscillator for the
-   Snare), so the filter smooths what the fold adds. On the Advanced types the effect slot is
-   **after the whole voice**, so every fold harmonic and its aliasing goes straight out.
-   - The same type will sound harsher here than on a Drum.
-   - Putting a fold before the Alkaline's ladder is a different, much bigger job: its oscillator
-     read is fused into the ladder loop, so it needs a new fused ladder mode per wave. It is not
-     part of this plan (P3-D7: say if you want it investigated).
+   to full scale first. **Fix:** a fixed input gain per engine, set from that engine's measured
+   nominal peak, so folding starts in the first quarter of `vol`.
+2. **Position.** On the Drum, the fold sits before the filter (on the tone oscillator for the
+   Snare), so the filter smooths what the fold adds. Here the effect is after the whole voice,
+   so every fold harmonic and its aliasing goes straight out; the same type will sound harsher.
+   A fold before the Alkaline's ladder is a much bigger job (its oscillator read is fused into the
+   ladder loop) and is not part of this plan (P3-D8).
 
 ---
 
@@ -254,157 +311,206 @@ schedule.
 | `cmb` | `tun`, and a new note | the read position glides to the new period within **one block** (0.7 ms): the ringing content is resampled abruptly | slew the period in the log domain over about 20 ms (per block; the per-sample ramp already exists) | per-block only |
 | `cmb` | `fbk` | the feedback steps once a block | ramp it per sample | ≈ +1 a sample (not measured) |
 | all | `mix` | the gains step once a block (1.4 kHz zipper) | ramp the packed gain pair per sample (one `SADD16`) | **+2 a sample, measured** on `cmb` mono (33 → 35); the stereo forms are not measured |
-| `fld` / the fold types | `frq` (bias) | the bias and its DC term step once a block: a DC step | ramp the bias per sample, as the depth already is | ≈ +1 (not measured) |
-| `phs` | `dpt` (feedback), `mix` | feedback and gains step once a block | ramp per pass (the half-rate forms halve the cost) | not measured |
-| `oct` | `int`, `dtn` | the head rate jumps: inherent, a pitch change | no fix needed beyond the mix ramp | — |
+| fold types | `frq` (bias) | the bias and its DC term step once a block: a DC step | ramp the bias per sample, as the depth already is | ≈ +1 (not measured) |
+| `phs` | `mix`, the depth sign change | gains step once a block; the tap switch at 63 | ramp per pass; crossfade the taps (§1.4) | not measured |
+| `oct` | `int`, `dtn` | the head rate jumps | the slew of §4.1 | control only |
 | any | `fx` (type change) | the unit is re-seeded | inherent to a type change | — |
 
-**Budget watch:** the Colloid's `oct` (≈ 45.5 with the true mix) has about 1.2 left. A mix ramp
-there may not fit; if not, its gains are slewed per block (a smaller step every block) instead.
+**Budget watch:** the Colloid's stereo `oct` (≈ 45.5 with the true mix) has about 1.2 left. If a
+per-sample mix ramp does not fit there, its gains are slewed per block (a smaller step every
+block) instead.
 
 ---
 
-## 8. The Alkaline's level
+## 8. Volume under the `pre` fader: ahead of the send split
 
-### 8.1 Measured on the host (`alk_level.txt`; the landed Alkaline code)
+### 8.1 What happens now (checked in the code)
 
-**Against everything else, it is quiet at any setting.** At velocity 100, 16th notes:
+`mixer_faderGains()` (`mixer.c:547`), per slot, per block:
 
-| Patch | Peak | RMS |
+| Mode | Dry gain | Send gain |
 |---|---|---|
-| Init (all 64, drive 0) | −16.8 dBFS | −34.1 dBFS |
-| Your `AlkxTime` patch (cutoff 15, reso 66, env 127, decay 15, accent 66, drive 36) | −12.0 | −29.9 |
-| Init with drive 127 | −10.3 | −21.7 |
-| Cutoff 127, reso 0, env 0, drive 127 | −10.7 | −19.1 |
+| `pre` (default) | `volume × fader` | `send × fader` |
+| `pst` | `volume × fader` | `send` |
+| `fx` | `volume` | `send × fader` |
+| `xfd` | `volume × fader` | `send × mirrored fader` |
 
-No setting comes within 10 dB of full scale. At max volume it will sit well under instruments
-that are normalised near full scale.
+`volume` is `instrumentManager_runtimeVolume()`: the voice's `vol` field, which the menu, a
+load, Morph and every modulation of `instrument_vol` write. In particular, an LFO writes it
+through its adapter (`InstrumentManager.c:5380–5398`), and velocity modulation through its
+pointer. So in every mode the volume and its modulation reach the dry only; the send was left
+pre-volume on purpose ("the voice volume remains on the dry tap for all modes").
 
-**Its level depends on drive, a lot.** RMS relative to `alk_drive` 64:
+The session logs cover the fader modes (S072, S074 `xfd`) and the fader smoothing (S088), but
+nothing about volume modulation and the send.
 
-| Knob | Saw | Square |
-|---|---|---|
-| `alk_drive` 0 → 127 | −7.6 → +4.5 dB | −3.1 → +8.0 dB |
-| `instrument_drive` (Overdrive) 0 → 127 | −7.6 → −0.1 dB | −3.1 → +3.3 dB (peaks near 96) |
+### 8.2 The change (your decision, revision 3)
 
-The make-up gains (`alkDriveMakeup[]`, `alkOvdMakeup[]`) were meant to hold the level, and they
-don't.
+Under **`pre` only**, the volume joins the fader **ahead of the split**, so one gain feeds both
+taps:
 
-**Over time it does not drift.** 32 identical notes from a fresh voice sit within 0.86 dB of each
-other at drive 0 (and at drive 0.5, and Overdrive 64). The only slow-acting state is the 303
-accent sweep (`accNet`): successive accented notes rise about +1.3 dB RMS over the first five,
-as on the original. That is too small to be what you hear.
+```c
+const float pre = volume * fader;   /* ahead of the dry / send split */
+*mix_gain  = pre;
+*send_gain = send * pre;
+```
 
-### 8.2 What the files show (`SD_CARD_S109`)
+- **In `pre`:** turning `vol` down (menu, Morph, automation) lowers the dry and the FX send
+  together. Its modulation (an LFO, velocity) does the same. The fader does as it does now.
+- **`pst`, `fx`, `xfd`:** unchanged; their branches set the taps exactly as today. The send stays
+  independent of the volume there.
+- **The roll gate fade** (`instrumentManager_gateGain()`) still multiplies both taps afterwards,
+  unchanged.
+- **Pan:** unchanged. The send is panned for bus Effects with a stereo input and enters
+  mono-input Effects unpanned, in every mode, as now.
+- **Ramps:** both taps keep their per-block gain ramps (the caller interpolates from the last
+  block's gains), so a volume move or an LFO stays click-free on the send as on the dry.
 
-- `Scene/002 AlkxTime/sceneset.scg` has **`bus_comp_mode=1` (ST1: on), `bus_comp_amount=62`,
-  `bus_comp_sidechain=3`**. Loading that Scene, which includes booting into it, turns the bus
-  compressor on, keyed from source 3. If you switched it off by hand and did not save, a reboot
-  brings it back. A compressor keyed from a drum makes the whole mix, the Alkaline included,
-  pump with that drum.
-- The Alkaline's file in that kit has `[params]` and `[morph]` sets that differ (the morph set is
-  init: cutoff 64, drive 0). Measured, the two differ by 4.2 dB RMS (4.9 dB peak). The Scene
-  stores `morph_amount=0`, so after a load the patch plays its `[params]` set. Any Morph move
-  changes the level.
-- `Instrument/Alkaline/init.alk` has `alk_drive=0` (the quietest end of the drive curve) and no
-  `instrument_drive` key, so that row loads its reset value.
+**What changes for saved Scenes:** in `pre` mode (the default), an instrument whose volume is
+below 127 now sends less to the Effect than before, by its volume (volume 100 sends 100/127 of
+what it did). Nothing is converted (the no-migration rule). If a Scene's effect level drops,
+raise its send.
 
-### 8.3 The fixes (P3-D8)
+### 8.3 Cost
 
-1. **Normalise the Alkaline's output level:** a fixed output gain so a typical patch peaks near
-   the other instruments' level (the target to be measured against the Drum and the Colloid on
-   the host, then confirmed on the device).
-2. **Flatten the drive knobs:** regenerate the two make-up tables by RMS-matching on the host,
-   with a law that checks the level stays within ±1 dB across both knobs and both waves. They
-   are already looked up per block, so there is no CPU change. If the two knobs do not combine
-   as a product (the current form assumes they do), a small 2-D table, to be decided when
-   measured.
+- **Instructions:** two multiplies a slot per block, as now (`volume × fader`, then `send × pre`,
+  in place of `volume × fader` and `send × fader`). No load, no divide, no state. **Expected: no
+  change.**
+- **To be confirmed:** this code is inlined into `mixer_calcNextSampleBlock()` (the LTO unit),
+  so the schedule confirms it on the disassembly and runs the mixer's gates: `ui_os_check`, the
+  mixer's hot loops, `crumpbit_cpu_check`.
+- **RAM:** none.
 
-   This changes every saved Alkaline's loudness, and both the Basic and the Advanced Alkaline
-   (one engine). Under the no-migration rule nothing is converted; the sound simply gets
-   louder and evener.
+### 8.4 Laws
 
-### 8.4 What I need from you to find the "changes over time" part
-
-The host voice does not do it, so it is outside the voice: the compressor, Morph, the bus
-Effect send (`fx_send_amount` is 127 for the Alkaline in this Scene), or something on the device
-only. Three answers would narrow it:
-
-1. When it changes: over one held note, over the first bars after Play, or only after a load or
-   reboot?
-2. Does it still happen with the bus compressor confirmed **off on the screen** after the reboot?
-3. Does it happen with the Effect send at 0?
+A host law on the extracted `mixer_faderGains()`:
+- `pre`: dry = volume × fader and send = send × volume × fader, for volume, fader and send each
+  at 0, a middle value and 1, with the gate at 1 and at a middle value;
+- `pst`, `fx`, `xfd`: their gains exactly as before the change (a reference copy of today's
+  function);
+- volume 1 in `pre`: the send equals today's exactly.
 
 ---
 
-## 9. Cost summary (instructions a sample; budget Alkaline 47.59, Colloid 46.75)
+## 9. The Alkaline's level (deferred, findings kept)
 
-"Loop" is measured. The total adds today's per-block figures, so a total is marked (est.) where
-the new per-block control is not built.
+Deferred at your request ("possibly related to Morph"). What was measured stays here for when it
+comes up again (`alk_level.txt`):
 
-| Type, form | Alkaline | Colloid |
-|---|---|---|
-| `phs` 8 stages, half rate, audio-rate sweep | 35.5 loop, ≈ 40.3 (est.) | — |
-| `phs` 6 stages, half rate, audio-rate | — | 41.5 loop, ≈ 46.5 (est.), thin |
-| `phs` 4 stages, half rate, audio-rate | — | 37.5 loop, ≈ 42.5 (est.) |
-| `oct` true mix (linear) | 34 loop, ≈ 38.3 | 41 loop, ≈ 45.5 |
-| `cmb` + mix ramp | 35 loop, ≈ 43.9 | not measured |
-| `Tri` `TrD` `TrI` | 19 loop, ≈ 26.3 (est.) | 31 loop, ≈ 38.5 (est.) |
-| `Chb` | 21, ≈ 28.3 (est.) | 35, ≈ 42.5 (est.) |
-| `Sin` `SnD` `Asn` | 29, ≈ 36.3 (est.) | 51: does not fit |
-| `Fd2` | 27, ≈ 34.3 (est.) | 47: does not fit |
+- **Against everything else, it is quiet at any setting.** At velocity 100, 16th notes:
+
+  | Patch | Peak | RMS |
+  |---|---|---|
+  | Init | −16.8 dBFS | −34.1 dBFS |
+  | Your `AlkxTime` patch (cutoff 15, reso 66, env 127, decay 15, accent 66, drive 36) | −12.0 | −29.9 |
+  | Init with drive 127 | −10.3 | −21.7 |
+  | Cutoff 127, reso 0, env 0, drive 127 | −10.7 | −19.1 |
+
+  No setting comes within 10 dB of full scale.
+- **Its level depends on drive, a lot.** RMS relative to `alk_drive` 64:
+
+  | Knob | Saw | Square |
+  |---|---|---|
+  | `alk_drive` 0 → 127 | −7.6 → +4.5 dB | −3.1 → +8.0 dB |
+  | `instrument_drive` (Overdrive) 0 → 127 | −7.6 → −0.1 dB | −3.1 → +3.3 dB (peaks near 96) |
+
+  The make-up tables don't hold the level.
+- **Over time the voice does not drift.** 32 identical notes sit within 0.86 dB of each other.
+  The 303 accent sweep adds about +1.3 dB over five successive accents.
+- **The files:**
+  - `Scene/002 AlkxTime/sceneset.scg` loads with the bus compressor **on** (`bus_comp_mode=1`,
+    amount 62, sidechain 3).
+  - Its Alkaline's `[morph]` set (the init values) plays 4.2 dB quieter in RMS than its `[params]`
+    set, so a Morph move changes the level. That fits your Morph suspicion.
+
+Possible fixes when you want them:
+- an output gain to bring the Alkaline up to the other instruments' level;
+- make-up tables regenerated so drive no longer changes the level.
+
+Neither costs CPU.
 
 ---
 
-## 10. Memory
+## 10. Cost summary (instructions a sample; budget Alkaline 47.59, Colloid 46.75)
 
-- **RAM:** no change. The new state lives in the voice unit, which already holds every type's
-  state, and every proposed state fits its 288 B tail.
-- **Flash:** the eight fold types and the phaser's new loops add code. This is not measured yet;
-  headroom today is 52,564 B.
+"Loop" is measured. "(est.)" totals add today's per-block figures for control that is not built.
+
+| Type, form | Alkaline | Colloid stereo (`str`) | Colloid mono routes |
+|---|---|---|---|
+| `phs` 4 / 8, half rate, audio-rate sweep | 35.5 loop, ≈ 40.3 (est.) | — | 35.5 loop, ≈ 40.5 (est.) |
+| `phs` 4 / 6, half rate | — | 41.5 loop, ≈ 46.5 (est.), thin | — |
+| `phs` 2 / 4, half rate | — | 37.5 loop, ≈ 42.5 (est.) | — |
+| `oct` true mix (linear) | 34 loop, ≈ 38.3 | 41 loop, ≈ 45.5 | as the Alkaline |
+| `cmb` + mix ramp | 35 loop, ≈ 43.9 | not measured | as the Alkaline |
+| `Tri` `TrD` `TrI` | 19, ≈ 26.3 (est.) | 31, ≈ 38.5 (est.) | 19, ≈ 26.4 (est.) |
+| `Chb` | 21, ≈ 28.3 (est.) | 35, ≈ 42.5 (est.) | 21, ≈ 28.4 (est.) |
+| `Fd2` | 27, ≈ 34.3 (est.) | falls back to `TrI` | 27, ≈ 34.4 (est.) |
+| `Sin` `SnD` `Asn` | 29, ≈ 36.3 (est.) | fall back to `Tri` / `TrD` | 29, ≈ 36.4 (est.) |
+
+The Colloid's mono routes are charged against the same 46.75, though the voice itself is 26.8
+cheaper there.
 
 ---
 
-## 11. Decisions
+## 11. Memory
+
+- **RAM:**
+  - The effects: no change. Their state lives in the voice unit, and every proposed state fits its
+    288 B tail.
+  - The `pre` fader: none (§8.3).
+- **Flash:** the eight fold types, the phaser's new loops, and possibly a 512 B slew table. Not
+  measured; headroom today is 52,564 B.
+
+---
+
+## 12. Decisions
 
 | # | Decision | Recommendation |
 |---|---|---|
-| P3-D1 | Phaser stages | Alkaline 8, Colloid 6 if it fits after the control is built, else 4; half rate on both |
-| P3-D2 | Phaser feedback: up to 0.9, positive only, or bipolar (the low half of `dpt` negative) | positive only, to 0.9, unless you want both |
-| P3-D3 | Phaser rate law (§2.2), and "tuned" = relative to the played note | as §2.2 |
-| P3-D4 | The chorus's rate | unchanged (its Juno modes need theirs) |
+| P3-D1 | Phaser stage pairs | Alkaline 4 / 8; Colloid stereo 4 / 6 if it fits once built, else 2 / 4; Colloid mono routes 4 / 8 |
+| P3-D2 | Phaser feedback, now without a row | one fixed amount set by ear on the device, starting at 0.7 |
+| P3-D3 | Phaser rate law (§2.2); "tuned" relative to the played note | as §2.2 |
+| P3-D4 | The chorus's rate | unchanged |
 | P3-D5 | The mix law for all six types | linear |
 | P3-D6 | Remove `fld`, renumber | yes |
-| P3-D7 | A fold before the Alkaline's ladder | not now |
-| P3-D8 | Normalise the Alkaline's output and flatten its drive knobs | yes |
+| P3-D7 | In the Colloid's stereo route, should a fallback fold type show it on the cell (e.g. the chosen name with a mark)? | show the chosen name only; the fallback is in the manual |
+| P3-D8 | A fold before the Alkaline's ladder | not now |
+| P3-D9 | Under `pre`, the volume sits ahead of the send split (§8) | **decided (yours)** |
+| P3-D10 | The Colloid's effects follow its route (mono routes use the Alkaline's mono forms) | yes |
 
-The row changes of §4 and §5 follow what you asked and need no decision.
+The row changes of §4 and §5 and the slew of §4.1 follow what you asked and need no decision.
 
 ---
 
-## 12. Order of work
+## 13. Order of work
 
 0. Baselines on the landed image.
-1. The Alkaline level (§8.3): host-measured tables and output gain, a level law, then by ear.
-2. The mix law and `oct` / `cmb` rows (§3–§5).
-3. The phaser: topology, feedback, half-rate stages, the rate law.
-4. The fold types: the table's per-engine availability, the per-engine input gain, the trigger
-   flag.
+1. The `pre` fader (§8): the change, its host law, the disassembly and the mixer's gates.
+2. The mix law, the `oct` and `cmb` rows, the `oct` slew (§3–§5).
+3. The phaser: topology, bipolar depth with the tap select, half rate, the rate law, by route.
+4. The fold types: per-route forms and fallbacks, the per-engine input gain, the trigger flag.
 5. The anti-click ramps (§7).
-6. The menu (labels, value texts, the per-engine type list).
+6. The menu (labels, value texts, the type list).
 7. Release build, then the device run, which also covers P2's open device items.
 
-Each step is gated by `advfx_cpu.py` (every type ≤ the chorus on its engine), the host laws
-(extended for the new rows), `ui_os_check` and the usual engine gates. Before the schedule is
-written, every (est.) above is replaced by a measured figure from a built prototype.
+Each step is gated by:
+- `advfx_cpu.py`, extended to charge each type per route;
+- the host laws, extended for the new rows, the slew and the route forms;
+- `ui_os_check` and the usual engine gates;
+- the mixer's hot loops for step 1.
+
+Every (est.) above is replaced by a measured figure from a built prototype before the schedule
+is written.
 
 ---
 
-## 13. Statements this makes out of date
+## 14. Statements this makes out of date
 
 - `S109_P2_EXPANDED_ADV_FX.md` §3 (the four types' rows and forms) and §11's list.
 - `MEMORY.md` (root):
   - the Advanced effect page;
   - the chorus's mix law, if P3-D5;
-  - the Alkaline's level and drive make-up.
-- `ALKALINE_MODULE_REFERENCE.md`: the make-up tables and the drive laws.
+  - the fader modes (under `pre`, the volume also sets the send).
+- `EFFECTS_MIXER_DSP_REFERENCE.md`: the fader modes and their gains (`pre`: send = send ×
+  volume × fader).
+- `COLLOID_MODULE_REFERENCE.md`: the Advanced effects by route.
