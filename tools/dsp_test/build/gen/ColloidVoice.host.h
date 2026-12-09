@@ -578,13 +578,16 @@ typedef struct ColloidVoiceStruct
 	 * §2, §7).
 	 *
 	 * What:       choUnit: the slot's FxBuffer voice unit while fx is not
-	 *             off (the rings, guards and BbdChorusState, BbdChorus.h), else
-	 *             NULL; fxType fx (ADV_FX_*), fxDepth dpt (BBD_DPT_*: the
-	 *             chorus's mode and depth), fxRate rte, fxMix mix: the clx
-	 *             type's four rows, the descriptor bytes as they are (S099
-	 *             P2: the fx rows, were cho crt cdp cmx; csr removed, the
-	 *             source follows the route).
-	 * Why:        the clx type runs this engine unchanged, then the chorus pass
+	 *             off (the type's rings and state: the chorus's BbdChorusState,
+	 *             BbdChorus.h; S109 P2 the other types', AdvFx.c), else NULL;
+	 *             fxType fx (ADV_FX_*; S109 P2: written with choUnit only, by
+	 *             instrumentManager_advFxBind(), so fx != off exactly while a
+	 *             unit is bound), fxDepth dpt (the chorus's mode and depth,
+	 *             BBD_DPT_*; each other type's own meaning), fxRate rte, fxMix
+	 *             mix: the clx type's four rows, the descriptor bytes as they
+	 *             are (S099 P2: the fx rows, were cho crt cdp cmx; csr
+	 *             removed, the source follows the route).
+	 * Why:        the clx type runs this engine unchanged, then the effect pass
 	 *             (instrumentManager_calcSlotSyncBlock()). A Basic Colloid (col,
 	 *             59 rows) never writes these bytes, and choUnit stays NULL
 	 *             (the slot reset clears the whole member).

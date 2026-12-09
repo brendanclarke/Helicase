@@ -68,6 +68,7 @@
 #include "AlkalineVoice.h"     /* S094 P4: ALK_WAVE_COUNT (the name assert) */
 #include "ColloidVoice.h"      /* S095 P2: COL_WAVE_COUNT, the COL_* counts (the name asserts) */
 #include "BbdChorus.h"         /* S099 P2: BBD_DPT_VAR (the dpt names and their assert) */
+#include "AdvFx.h"             /* S109 P2: advFxTypes[] (the fx rows' labels and value texts) */
 #include "TetraktVoice.h"      /* S096 P1: TKT_LAYER_MASK_COUNT (the name assert) */
 #include "KatranVoice.h"       /* S103 P1 / S105 P1: KAT_TYPE_COUNT, KAT_RM_COUNT (the name asserts) */
 #include "KatranParameters.h"  /* S105 P1 A2: katranParameters_rateName3() */
@@ -2493,6 +2494,11 @@ static uint8_t menu_cellSpaceRole(const menu_cell_t *cell);
 static uint8_t menu_formatSpaceValue3(uint8_t role, uint8_t value, char *out);
 static const char *menu_instrumentShortLabel(uint8_t slot,
                                              const ParamDescriptor *descriptor);
+/* S109 P2: the Advanced fx rows under a table type; defined beside the Spc rules. */
+static uint8_t menu_fxRow(uint8_t slot, const ParamDescriptor *descriptor);
+static uint8_t menu_formatCellFxValue3(const menu_cell_t *cell, uint8_t value, char *out);
+static uint8_t menu_formatFxValue3(uint8_t slot, const ParamDescriptor *descriptor,
+                                   uint8_t value, char *out);
 
 /* S078 P2 §B STEP overlay helpers. Definitions stay adjacent to the va_*
  * state/logic below; these declarations keep the same forward-reference style
@@ -3694,6 +3700,9 @@ static void va_formatValue3(const menu_cell_t *cell, uint8_t value,
     if (cell && cell->kind == MENU_CELL_INSTRUMENT && cell->bit_plus1)
         value = (uint8_t)((value >> (cell->bit_plus1 - 1u)) & 1u);
 
+    /* S109 P2: an Advanced effect row's text by its type (fld phs cmb oct). */
+    if (menu_formatCellFxValue3(cell, value, out))
+        return;
     /* S101 P3: the Spc spread and feedback texts. */
     if (menu_formatSpaceValue3(menu_cellSpaceRole(cell), value, out))
         return;
@@ -7509,6 +7518,9 @@ static void menu_formatCellValue3(const menu_cell_t *cell, char *valueAsText)
         return;
     }
 
+    /* S109 P2: an Advanced effect row's text by its type (fld phs cmb oct). */
+    if (menu_formatCellFxValue3(cell, value, valueAsText))
+        return;
     /* S101 P3: the Spc spread and feedback texts. */
     if (menu_formatSpaceValue3(menu_cellSpaceRole(cell), value, valueAsText))
         return;
@@ -13685,13 +13697,69 @@ static uint8_t menu_formatSpaceValue3(uint8_t role, uint8_t value, char *out)
     }
 }
 
+/*
+ * The Advanced effect rows under a table type (S109 P2).
+ *
+ * What:       menu_fxRow() is 1 + the row (ADVFX_ROW_DPT / _RTE / _MIX) when
+ *             the descriptor is an Advanced type's fx_depth / fx_rate / fx_mix
+ *             and the slot's effect type is past the chorus (fld phs cmb
+ *             oct), else 0. menu_formatFxValue3() writes that row's value text
+ *             by the type (advFxTypes[].valueText3: cmb's dpt -63 .. +64 and
+ *             rte -24 .. +24 semitones, oct's interval stop and detune, fld's
+ *             bias; plain numbers otherwise, so dpt 0 .. 2 never shows the
+ *             chorus's Juno names); menu_formatCellFxValue3() is the same for a
+ *             cell. The short and long labels (menu_instrumentShortLabel(),
+ *             menu_instrumentCellLabels()) take the type's label3 / label8
+ *             where it names one.
+ * Why:        the three rows' bytes are the same in every type (switching
+ *             back restores them); what they mean is the type's, as the Spc
+ *             chain's cells (S101 P3). Keyed by file key, as the Spc rule.
+ * Accessors:  the cell and automation value painters, the single-parameter
+ *             view, the page header (the Spc rule's call sites).
+ */
+static uint8_t menu_fxRow(uint8_t slot, const ParamDescriptor *descriptor)
+{
+    if (!descriptor || instrumentManager_slotAdvFxType(slot) <= ADV_FX_CHORUS)
+        return 0u;
+    if (strcmp(descriptor->file_key, "fx_depth") == 0)
+        return 1u + ADVFX_ROW_DPT;
+    if (strcmp(descriptor->file_key, "fx_rate") == 0)
+        return 1u + ADVFX_ROW_RTE;
+    if (strcmp(descriptor->file_key, "fx_mix") == 0)
+        return 1u + ADVFX_ROW_MIX;
+    return 0u;
+}
+
+static uint8_t menu_formatFxValue3(uint8_t slot, const ParamDescriptor *descriptor,
+                                   uint8_t value, char *out)
+{
+    const uint8_t row = menu_fxRow(slot, descriptor);
+    const adv_fx_type_t *t;
+
+    if (!row)
+        return 0u;
+    t = advFx_type(instrumentManager_slotAdvFxType(slot));
+    return t->valueText3 ? t->valueText3((uint8_t)(row - 1u), value, out) : 0u;
+}
+
+static uint8_t menu_formatCellFxValue3(const menu_cell_t *cell, uint8_t value, char *out)
+{
+    if (!cell || cell->kind != MENU_CELL_INSTRUMENT || !cell->descriptor)
+        return 0u;
+    return menu_formatFxValue3(cell->slot, cell->descriptor, value, out);
+}
+
 static const char *menu_instrumentShortLabel(uint8_t slot,
                                              const ParamDescriptor *descriptor)
 {
     const uint8_t role = menu_spaceRole(slot, descriptor);
+    const uint8_t fx = menu_fxRow(slot, descriptor);
 
     if (role != MENU_SPC_NONE)
         return menu_spcShort[role];
+    /* S109 P2: the type's name for an fx row (fld drv sym, cmb fbk tun, ...) */
+    if (fx && advFx_type(instrumentManager_slotAdvFxType(slot))->label3[fx - 1u])
+        return advFx_type(instrumentManager_slotAdvFxType(slot))->label3[fx - 1u];
     return descriptor ? menuLabel_short(descriptor->short_id) : "";
 }
 
@@ -13733,6 +13801,19 @@ static void menu_instrumentCellLabels(uint8_t slot,
         if (role != MENU_SPC_NONE) {
             *cat = "Spatial";
             *lng = menu_spcLong[role];
+            return;
+        }
+    }
+    /* S109 P2: an Advanced fx row's long name by the type (Drive, Feedback,
+     * Interval, ...); the category stays the row's (Effect). */
+    {
+        const uint8_t fx = menu_fxRow(slot, descriptor);
+
+        if (fx) {
+            const char *const l = advFx_type(instrumentManager_slotAdvFxType(slot))->label8[fx - 1u];
+
+            if (l)
+                *lng = l;
             return;
         }
     }
@@ -14020,7 +14101,7 @@ _Static_assert((sizeof(katPolarityNames) / sizeof(katPolarityNames[0])) - 1u == 
                "katPolarityNames must list + and -");
 /* S099 P1: the chorus lists name every stored value (BbdChorus.h). */
 _Static_assert((sizeof(fxTypeNames) / sizeof(fxTypeNames[0])) - 1u == ADV_FX_COUNT,
-               "fxTypeNames must list off and chr (ADV_FX_*)");
+               "fxTypeNames must list off chr fld phs cmb oct (ADV_FX_*)");
 /* S099 P2: dpt names its first three values, the Juno modes (BBD_DPT_*). */
 _Static_assert((sizeof(fxDepthNames) / sizeof(fxDepthNames[0])) - 1u == BBD_DPT_VAR,
                "fxDepthNames must name dpt 0 .. BBD_DPT_VAR - 1 (I II 1+2)");
@@ -15516,6 +15597,10 @@ static void menu_formatVoiceAutomationValue3(uint16_t target,
         menu_formatWaveValue3(&cell, value, buf);
         return;
     }
+    /* S109 P2: an Advanced effect row's automation text by its type. */
+    if (instrumentParam_isVoiceParameter(target) &&
+        menu_formatFxValue3(instrumentParam_slot(target), descriptor, value, buf))
+        return;
     /* S101 P3: an Spc slot's spread and feedback automation texts. */
     if (instrumentParam_isVoiceParameter(target) &&
         menu_formatSpaceValue3(menu_spaceRole(instrumentParam_slot(target),
@@ -16710,6 +16795,8 @@ static void menu_repaintGeneric(void)
             } else if (menu_getMidiStaticName(&cell, value,
                                        &editDisplayBuffer[1][13])) {
                 /* S083 MIDI names: off / glb / on / channel / note. */
+            } else if (menu_formatCellFxValue3(&cell, value, &editDisplayBuffer[1][13])) {
+                /* S109 P2: an Advanced effect row by its type. */
             } else if (menu_formatSpaceValue3(menu_cellSpaceRole(&cell), value,
                                               &editDisplayBuffer[1][13])) {
                 /* S101 P3: the Spc spread (number) and feedback (bipolar). */

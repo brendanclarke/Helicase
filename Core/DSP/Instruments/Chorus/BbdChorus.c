@@ -693,9 +693,12 @@ static inline __attribute__((always_inline)) void bbd_sidePlan(BbdSide *s, const
 	s->kk = (uint32_t)(uint16_t)kPre | ((uint32_t)(uint16_t)kPost << 16);
 }
 
+_Static_assert(BBD_ALK_TONE == BBD_COL_TONE,
+               "bbdChorus_control() uses one fixed wet tone for both engines");
+
 void bbdChorus_control(int16_t *unit, const uint8_t dpt, const uint8_t rate,
-                       const uint8_t mix, const uint8_t tone,
-                       const uint8_t drive, const uint8_t width, const uint8_t quiet)
+                       const uint8_t mix, const uint8_t drive, const uint8_t width,
+                       const uint8_t quiet)
 {
 	/*
 	 * The block's control (S099 P1; draft §2.2, about 34 instructions in the
@@ -725,8 +728,9 @@ void bbdChorus_control(int16_t *unit, const uint8_t dpt, const uint8_t rate,
 	float t, tri;
 
 	bbd_target(dpt, rate, &hz, &centreT, &depthT);
-	st->idleBlocks = quiet ? (uint16_t)((st->idleBlocks < 0xFFFFu) ? st->idleBlocks + 1u : 0xFFFFu)
-	                       : 0u;
+	/* S109 P2: held at BBD_TAIL_BLOCKS (was 0xFFFF): tailDone() tests that
+	 * bound only; 2 instructions a block less (no 0xFFFF constant, no uxth) */
+	st->idleBlocks = quiet ? (uint16_t)(st->idleBlocks + (st->idleBlocks < BBD_TAIL_BLOCKS)) : 0u;
 	st->lfoPh += (uint32_t)(hz * BBD_LFO_PH_PER_HZ);
 	t = (float)(int32_t)st->lfoPh * (1.0f / 2147483648.0f);
 	tri = 1.0f - 2.0f * fabsf(t);
@@ -734,7 +738,10 @@ void bbdChorus_control(int16_t *unit, const uint8_t dpt, const uint8_t rate,
 	st->cNow += fminf(fmaxf(centreT - st->cNow, -BBD_CENTRE_STEP), BBD_CENTRE_STEP);
 	{
 		const float sw = st->depthNow * tri;
-		const int32_t kPre = bbdKcTone[tone & 127u];
+		/* S109 P2: the fixed wet tone (BBD_COL_TONE = BBD_ALK_TONE, 9 kHz;
+		 * the cbw row went in S099 P2, the argument now too: a constant
+		 * load in place of a stacked byte, its mask and an indexed load) */
+		const int32_t kPre = bbdKcTone[BBD_COL_TONE];
 
 		bbd_sidePlan(&st->side[0], st->w, st->cNow + sw, kPre, st->half);
 		bbd_sidePlan(&st->side[1], st->w, st->cNow - wd * sw, kPre, st->half);

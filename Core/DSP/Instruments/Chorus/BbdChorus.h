@@ -49,7 +49,8 @@
  *               65 .. 127: the centre rising linearly to the doubler's 662
  *                 samples and the depth to its 110, so 127 is dbl at full
  *                 depth.
- *             Off is the fx row's (Effect Type: off, chr), not this row's.
+ *             Off is the fx row's (Effect Type: off chr fld phs cmb oct,
+ *             S109 P2), not this row's.
  * Why:        the user's layout: one depth control that covers the Juno
  *             modes and the variable chorus-to-doubler range; the centre's
  *             step-limited slew (BBD_CENTRE_STEP) and the depth's slew keep
@@ -80,7 +81,10 @@
  * Accessors:  InstrumentManager.c (the alx async case).
  */
 #define BBD_ALK_TONE        73u
-#define BBD_ALK_WIDTH(dpt)  ((uint8_t)(((dpt) < BBD_DPT_VAR) ? 127u : ((dpt) > 127u ? 127u : (dpt))))
+/* S109 P2: no upper clamp: every writer bounds the fx_depth byte to 127 (the
+ * descriptor's max, the modulation domain's), and bbdChorus_control() masks
+ * the width with 127; 3 instructions a block off the alx async. */
+#define BBD_ALK_WIDTH(dpt)  ((uint8_t)(((dpt) < BBD_DPT_VAR) ? 127u : (dpt)))
 /* csr (the Colloid's source switch, draft §2.5) */
 #define BBD_SRC_LR        0u
 #define BBD_SRC_MID       1u
@@ -195,7 +199,9 @@ typedef struct {
  *             input gain, Q13, x1 .. x4); lfoPh (the triangle's phase, 2^32 a
  *             cycle); depthNow / cNow (the slewed sweep depth and centre, in
  *             samples); idleBlocks (blocks since the host went quiet, held at
- *             0xFFFF); mono (1 for the Alkaline's one-ring form); half (1
+ *             BBD_TAIL_BLOCKS: S109 P2, was 0xFFFF; only bbdChorus_tailDone()
+ *             reads it, against that bound); mono (1 for the Alkaline's
+ *             one-ring form); half (1
  *             when the rings run at half rate: the Colloid with
  *             BBD_COL_HALF_RATE, the Alkaline with BBD_ALK_HALF_RATE (S101);
  *             w then counts ring samples, 16 a block).
@@ -232,7 +238,9 @@ _Static_assert((BBD_RING_R_OFS % 2u) == 0u && (BBD_STATE_OFS % 2u) == 0u,
  *             depth 0 (it slews in), the delay ends at the centre, the gains
  *             dry only (until the first control block).
  *   Context:  foreground (the fx writer, a first bind after a slot reset).
- * bbdChorus_control(unit, dpt, rate, mix, tone, drive, width, quiet)
+ * bbdChorus_control(unit, dpt, rate, mix, drive, width, quiet)
+ *   (S109 P2: no tone argument; both engines' wet tone is the fixed
+ *   BBD_COL_TONE = BBD_ALK_TONE)
  *   What:     the block's control: dpt's target (BBD_DPT_*: rate, centre,
  *             depth), the LFO step, the depth and centre slew,
  *             each side's delay at the block's end and its read plan
@@ -249,7 +257,7 @@ _Static_assert((BBD_RING_R_OFS % 2u) == 0u && (BBD_STATE_OFS % 2u) == 0u,
  */
 void bbdChorus_init(int16_t *unit, uint8_t mono, uint8_t dpt);
 void bbdChorus_control(int16_t *unit, uint8_t dpt, uint8_t rate,
-                       uint8_t mix, uint8_t tone, uint8_t drive, uint8_t width,
+                       uint8_t mix, uint8_t drive, uint8_t width,
                        uint8_t quiet) __attribute__((noinline));
 void bbdChorus_renderColloid(int16_t *unit, int16_t *left, int16_t *right,
                              uint8_t src) __attribute__((noinline));

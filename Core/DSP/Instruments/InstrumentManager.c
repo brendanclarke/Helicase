@@ -21,6 +21,7 @@
 #include "TetraktVoice.h"         /* S096 P1: the runtime member and its entry points */
 #include "KatranVoice.h"          /* S103 P1: the runtime member and its entry points */
 #include "BbdChorus.h"            /* S099 P1: the Advanced types' chorus (unit, control, render) */
+#include "AdvFx.h"                /* S109 P2: the Advanced types' effect table (advFxTypes[]) */
 #include "FxBuffer.h"             /* S096 P1: the voice unit (claim, release, borrow) */
 #include "sequencer.h"            /* S093 P4: seq_trackStepSamples() (read-only) for the
                                    * Alkaline gate */
@@ -754,7 +755,7 @@ static uint8_t instrumentManager_unitsWanted(const kit_instrument_slot_t *incomi
  * Why:        the FxBuffer contract: units belong to the slot's runtime. A
  *             Tetrakt's unit is claimed at type assignment; an Advanced type's
  *             follows its chorus_type row (Q-8), also at type assignment here
- *             and then at every fx write (instrumentManager_chorusBind()).
+ *             and then at every fx write (instrumentManager_advFxBind()).
  *             With six Tetrakts, or four plus two Advanced choruses, six of
  *             the twelve units are owned. Six Katrans own all twelve.
  * Inputs:     slot, wanted (0..2; S103 P1: 2 for a Katran).
@@ -2505,10 +2506,12 @@ uint8_t instrumentManager_ampEnvelopeQuiet(uint8_t slot)
 
         if (!voice)
             return 1u;
-        /* S099 P1: an Advanced Alkaline's chorus still sounds after the voice
-         * is quiet; it is quiet once the wet tail has passed */
+        /* S099 P1: an Advanced Alkaline's effect still sounds after the voice
+         * is quiet; it is quiet once the wet tail has passed (S109 P2: the
+         * type's own tail, advFxTypes[].tailDone) */
         return (uint8_t)(Alkaline_isQuiet(voice) &&
-                         (!voice->choUnit || bbdChorus_tailDone(voice->choUnit)));
+                         (!voice->choUnit ||
+                          advFx_type(voice->fxType)->tailDone(voice->choUnit)));
     }
     /*
      * S096 P1 SD10: the Tetrakt is quiet when all four layers are idle (a
@@ -2546,6 +2549,8 @@ uint8_t instrumentManager_ampEnvelopeQuiet(uint8_t slot)
      * quiet once the chorus has seen BBD_TAIL_BLOCKS quiet blocks
      * (bbdChorus_tailDone()), so a deferred Scene commit does not cut the wet
      * tail (chorus draft §8). A Basic Colloid's choUnit is always NULL.
+     * S109 P2: every effect type has its own tail (advFxTypes[].tailDone:
+     * the comb's follows its feedback).
      */
     if (instrumentManager_typeEngine(instrumentManager_slotType(slot)) == INSTRUMENT_TYPE_COL) {
         const ColloidVoice *voice = instrumentManager_colloidRuntime(slot);
@@ -2553,7 +2558,8 @@ uint8_t instrumentManager_ampEnvelopeQuiet(uint8_t slot)
         if (!voice)
             return 1u;
         return (uint8_t)(Colloid_isQuiet(voice) &&
-                         (!voice->choUnit || bbdChorus_tailDone(voice->choUnit)));
+                         (!voice->choUnit ||
+                          advFx_type(voice->fxType)->tailDone(voice->choUnit)));
     }
     ampEg = instrumentManager_ampEg(slot);
     if (!ampEg)
@@ -3177,6 +3183,53 @@ void instrumentManager_recalcSlotFilter(uint8_t slot)
 }
 
 /*
+ * The Advanced types' table path (S109 P2): fld phs cmb oct.
+ *
+ * What:       the block's control record (AdvFx.h adv_fx_ctl_t) from the
+ *             voice, then the type's control (advFxTypes[fxType].control);
+ *             the type's render (renderMono / renderStereo). The Alkaline's
+ *             hz is osc.freq (set by the async just run: slide and Tuning
+ *             in); the Colloid's is 0 (the comb takes the note formula; its
+ *             slew is per oscillator).
+ * Why:        noinline: the record and the indirect call stay out of
+ *             instrumentManager_calcSlotAsync() and mixer_calcNextSampleBlock()
+ *             (where the sync renders are inlined): those two only gain a
+ *             byte test and a call, so LTO's inlining and cloning around
+ *             them do not move (S086 F1; measured: with the record inline,
+ *             Drum_calcVoiceAsync() changed clone and grew 3 a block).
+ * Context:    render (the slot's async / sync), only while fxType is a
+ *             table type (> ADV_FX_CHORUS).
+ */
+static __attribute__((noinline)) void instrumentManager_advFxControlAlk(AlkalineVoice *alk)
+{
+    const adv_fx_ctl_t ctl = { alk->osc.freq, alk->fxDepth, alk->fxRate, alk->fxMix,
+                               Alkaline_isQuiet(alk), alk->vcaDrive, alk->note,
+                               alk->osc.midiFreq };
+
+    advFx_type(alk->fxType)->control(alk->choUnit, &ctl);
+}
+
+static __attribute__((noinline)) void instrumentManager_advFxControlCol(ColloidVoice *col)
+{
+    const adv_fx_ctl_t ctl = { 0.0f, col->fxDepth, col->fxRate, col->fxMix,
+                               Colloid_isQuiet(col), 0u, col->note, col->osc.midiFreq };
+
+    advFx_type(col->fxType)->control(col->choUnit, &ctl);
+}
+
+static __attribute__((noinline)) void instrumentManager_advFxRenderAlk(AlkalineVoice *alk,
+                                                                        int16_t *buf)
+{
+    advFx_type(alk->fxType)->renderMono(alk->choUnit, buf, alk->right);
+}
+
+static __attribute__((noinline)) void instrumentManager_advFxRenderCol(ColloidVoice *col,
+                                                                        int16_t *buf)
+{
+    advFx_type(col->fxType)->renderStereo(col->choUnit, buf, col->right, BBD_SRC_LR);
+}
+
+/*
  * itp crossfade slot queries (S088 P0 §3 Layer 3b; contract in the header).
  *
  * What:       read snapshot.active from the engine that currently occupies the
@@ -3302,10 +3355,18 @@ void instrumentManager_calcSlotAsync(uint8_t slot)
         AlkalineVoice *const alk = instrumentManager_alkalineRuntime(slot);
 
         Alkaline_calcVoiceAsync(alk);
-        if (alk->choUnit)
+        /* S109 P2: chr keeps its direct call (the Advanced slot's dearest
+         * type: its cost must not move); the other types through the table
+         * (advFxTypes[], AdvFx.c), hz the voice's sounding pitch, set by the
+         * async just run (the comb's tuning). fxType != off exactly while
+         * choUnit is bound (instrumentManager_advFxBind()). */
+        if (alk->fxType == ADV_FX_CHORUS) {
             bbdChorus_control(alk->choUnit, alk->fxDepth, alk->fxRate,
-                              alk->fxMix, BBD_ALK_TONE, alk->vcaDrive,
+                              alk->fxMix, alk->vcaDrive,
                               BBD_ALK_WIDTH(alk->fxDepth), Alkaline_isQuiet(alk));
+        } else if (alk->fxType != ADV_FX_OFF) {
+            instrumentManager_advFxControlAlk(alk);
+        }
         break; }
     case INSTRUMENT_TYPE_ALK:   /* S093 P4: control rate; the audio loop is the sync block */
         Alkaline_calcVoiceAsync(instrumentManager_alkalineRuntime(slot));
@@ -3324,9 +3385,15 @@ void instrumentManager_calcSlotAsync(uint8_t slot)
         ColloidVoice *const col = instrumentManager_colloidRuntime(slot);
 
         Colloid_calcVoiceAsync(col);
-        if (col->choUnit)
+        /* S109 P2: chr direct, the other types through the table (as the
+         * Alkaline's above); hz 0: the comb takes the note formula from note
+         * and midiFreq (the Colloid's slew is per oscillator) */
+        if (col->fxType == ADV_FX_CHORUS) {
             bbdChorus_control(col->choUnit, col->fxDepth, col->fxRate,
-                              col->fxMix, BBD_COL_TONE, 0u, 127u, Colloid_isQuiet(col));
+                              col->fxMix, 0u, 127u, Colloid_isQuiet(col));
+        } else if (col->fxType != ADV_FX_OFF) {
+            instrumentManager_advFxControlCol(col);
+        }
         break; }
     case INSTRUMENT_TYPE_COL:   /* S095 P2: control rate; the audio loops are the sync block */
         Colloid_calcVoiceAsync(instrumentManager_colloidRuntime(slot));
@@ -3383,8 +3450,11 @@ void instrumentManager_calcSlotSyncBlock(uint8_t slot, int16_t *buf,
         AlkalineVoice *const alk = instrumentManager_alkalineRuntime(slot);
 
         Alkaline_calcVoiceSyncBlock(alk, buf, size);
-        if (alk->choUnit)
+        /* S109 P2: chr direct, the other types' mono-in form by the table */
+        if (alk->fxType == ADV_FX_CHORUS)
             bbdChorus_renderAlkaline(alk->choUnit, buf, alk->right);
+        else if (alk->fxType != ADV_FX_OFF)
+            instrumentManager_advFxRenderAlk(alk, buf);
         break; }
     case INSTRUMENT_TYPE_ALK:
         /*
@@ -3424,12 +3494,14 @@ void instrumentManager_calcSlotSyncBlock(uint8_t slot, int16_t *buf,
         ColloidVoice *const col = instrumentManager_colloidRuntime(slot);
 
         Colloid_calcVoiceSyncBlock(col, buf, size);
-        if (col->choUnit)
+        if (col->fxType == ADV_FX_CHORUS)
             /* S099 P2: the source follows the route: L-R with the stereo
              * filters (rte str), mid with a mono serial route */
             bbdChorus_renderColloid(col->choUnit, buf, col->right,
                                     (col->route == COL_RTE_STR || col->route >= COL_RTE_COUNT)
                                         ? BBD_SRC_LR : BBD_SRC_MID);
+        else if (col->fxType != ADV_FX_OFF)   /* S109 P2: the other types' stereo form */
+            instrumentManager_advFxRenderCol(col, buf);
         break; }
     case INSTRUMENT_TYPE_TKT:
         /*
@@ -4306,7 +4378,7 @@ static VoiceSpace *instrumentManager_space(uint8_t slot)
  *             is released (the share callback may grow the Effect's share) and
  *             the voice falls back to its mono dry ramp. Then the right-block
  *             pointer follows (stereo only while the unit is held).
- * Why:        the Advanced chorus's rule (instrumentManager_chorusBind()): the
+ * Why:        the Advanced chorus's rule (instrumentManager_advFxBind()): the
  *             unit is held while the stage is selected. The writer runs in the
  *             foreground only: voice_chain is a fixed selector (S101 P3 Q4).
  * Inputs:     slot, want.
@@ -4357,6 +4429,18 @@ uint8_t instrumentManager_slotFoldType(uint8_t slot)
         return (uint8_t)VOICE_FOLD_TRI;
     return (transient->waveform < VOICE_FOLD_COUNT)
         ? transient->waveform : (uint8_t)(VOICE_FOLD_COUNT - 1u);
+}
+
+uint8_t instrumentManager_slotAdvFxType(uint8_t slot)
+{
+    switch (instrumentManager_slotType(slot)) {
+    case INSTRUMENT_TYPE_CLX:
+        return instrumentManager_colloidRuntime(slot)->fxType;
+    case INSTRUMENT_TYPE_ALX:
+        return instrumentManager_alkalineRuntime(slot)->fxType;
+    default:
+        return (uint8_t)ADV_FX_OFF;
+    }
 }
 
 static uint8_t instrumentManager_descriptorIndexForPointer(
@@ -5610,32 +5694,45 @@ void instrumentManager_updateLfoAdapters(uint8_t source_slot,
 }
 
 /*
- * Bind or release the slot's effect unit (S099 P1; S099 P2: by fx type).
+ * Bind or release the slot's effect unit (S099 P1; S099 P2: by fx type;
+ * S109 P2: by the type's row).
  *
- * What:       fx off: release the slot's unit (fxbuf_voiceRelease(): the
- *             share callback may grow the Effect's share) and clear the
- *             voice's pointer. Any other fx (chr): claim one unit if the slot owns
- *             none (fxbuf_voiceAcquire(), which cannot fail: at most one unit
- *             per slot, twelve for six slots); then, if the unit differs from
- *             the voice's pointer (a new claim, or the first bind after a slot
- *             reset left the pointer NULL), clear and seed it
- *             (bbdChorus_init() at the voice's dpt) and store the pointer.
- *             A dpt change never rebinds: the chorus's centre and depth slew
- *             to the new target.
- * Why:        the brief: the unit is held while the effect type is selected
- *             and released when it is not.
- * Inputs:     slot, fx (clamped, ADV_FX_*), dpt (the voice's fxDepth), unit
- *             (&voice->choUnit), mono (1 for the Alkaline's one-ring form).
- * Context:    foreground only (the FxBuffer share callback).
+ * What:       a type with no unit (off): release the slot's unit
+ *             (fxbuf_voiceRelease(): the share callback may grow the Effect's
+ *             share) and clear the voice's pointer. Any other type: claim one
+ *             unit if the slot owns none (fxbuf_voiceAcquire(), which cannot
+ *             fail: at most one unit per slot, twelve for six slots); then, if
+ *             the unit differs from the voice's pointer (a new claim, or the
+ *             first bind after a slot reset left the pointer NULL) or the type
+ *             differs from the voice's (S109 P2: each type lays the unit out
+ *             its own way), clear and seed it (the type's init at the voice's
+ *             dpt) and store the pointer and the type. A dpt change never
+ *             rebinds: each type slews to the new value.
+ * Why:        the brief: the unit is held while an effect type is selected
+ *             and released when none is. A type change keeps the unit (no
+ *             release and claim, so the bus Effect's share does not move)
+ *             but must not read the last type's state as its own.
+ * Inputs:     slot, fx (clamped, ADV_FX_*), dpt (the voice's fxDepth), type
+ *             (&voice->fxType), unit (&voice->choUnit), mono (1 for the
+ *             Alkaline's form).
+ * Invariant:  *type != ADV_FX_OFF exactly while *unit is bound (the slot
+ *             reset clears both; this is their only writer): the render tests
+ *             the type alone (one byte test chooses chr's direct calls, the
+ *             table or nothing).
+ * Context:    foreground only (the FxBuffer share callback). The render is
+ *             foreground too (FxBuffer.h), so no block sees a half-seeded unit.
  * Accessors:  instrumentManager_writeFxType().
  */
-static void instrumentManager_chorusBind(uint8_t slot, uint8_t fx, uint8_t dpt,
-                                         int16_t **unit, uint8_t mono)
+static void instrumentManager_advFxBind(uint8_t slot, uint8_t fx, uint8_t dpt,
+                                        uint8_t *type, int16_t **unit, uint8_t mono)
 {
-    if (fx == ADV_FX_OFF) {
+    const adv_fx_type_t *const t = advFx_type(fx);
+
+    if (!t->units) {
         if (fxbuf_voiceUnitCount(slot))
             fxbuf_voiceRelease(slot);
         *unit = 0;
+        *type = fx;
         return;
     }
     if (!fxbuf_voiceUnitCount(slot))
@@ -5643,9 +5740,10 @@ static void instrumentManager_chorusBind(uint8_t slot, uint8_t fx, uint8_t dpt,
     {
         int16_t *const u = fxbuf_voiceUnit(slot, 0u);
 
-        if (u && u != *unit)
-            bbdChorus_init(u, mono, dpt);
+        if (u && (u != *unit || fx != *type))
+            t->init(u, mono, dpt);
         *unit = u;
+        *type = u ? fx : (uint8_t)ADV_FX_OFF;   /* the render's invariant */
     }
 }
 
@@ -5654,7 +5752,8 @@ static void instrumentManager_chorusBind(uint8_t slot, uint8_t fx, uint8_t dpt,
  * chorus_type). Contract: IM_SPECIAL_FX_TYPE (InstrumentManager.h).
  *
  * What:       clamps the byte to ADV_FX_COUNT - 1, stores it in the slot's
- *             Advanced voice, binds or releases the chorus unit, then refreshes
+ *             Advanced voice, binds or releases the effect unit (S109 P2:
+ *             re-seeds it on a type change), then refreshes
  *             the slot's right-block pointer. A slot whose live type has no
  *             chorus row returns 0 (the generic store then has no member to
  *             write: such a slot never resolves the row; defensive).
@@ -5678,14 +5777,12 @@ static uint8_t instrumentManager_writeFxType(uint8_t slot, uint8_t value)
     case INSTRUMENT_TYPE_CLX: {
         ColloidVoice *const col = instrumentManager_colloidRuntime(slot);
 
-        col->fxType = fx;
-        instrumentManager_chorusBind(slot, fx, col->fxDepth, &col->choUnit, 0u);
+        instrumentManager_advFxBind(slot, fx, col->fxDepth, &col->fxType, &col->choUnit, 0u);
         break; }
     case INSTRUMENT_TYPE_ALX: {
         AlkalineVoice *const alk = instrumentManager_alkalineRuntime(slot);
 
-        alk->fxType = fx;
-        instrumentManager_chorusBind(slot, fx, alk->fxDepth, &alk->choUnit, 1u);
+        instrumentManager_advFxBind(slot, fx, alk->fxDepth, &alk->fxType, &alk->choUnit, 1u);
         break; }
     default:
         return 0u;

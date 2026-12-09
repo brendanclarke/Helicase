@@ -3353,3 +3353,170 @@ The plan's §8.3, recorded in `step5_device.txt`:
 ## 7. Statements this makes out of date
 
 As plan §11. They change when the code lands; this schedule does not edit them.
+
+---
+
+## 8. Implementation notes (this session, 2026-12-08)
+
+Notation: `base` = commit `0661eccf` ("S109 P2 pre-implementation") before any P2 edit.
+
+### Step 0 — baselines (`make -B all` on base)
+
+| Gate | Result | Expected |
+|---|---|---|
+| `link_budget.py` flash | 694,572 B, headroom 59,092 | 694,572 |
+| ITCM / DTCM / FXBUF | 15,416 / 4,396 / margin 3,776 | same |
+| `ui_os_check` (UIOSBASE `s109/ui_os_step6`) | 178 exact, 0 renamed, 0 missing; paths identical | 178 exact |
+| `elf_s099_check` | 16 exact | 16 |
+| `elf_p4_check` (mixer hot loops) | 37 hot loops equal | equal |
+| `colloid_cpu_check` | clx-pwm6-par 447.7 (chorus 46.9) | 46.9 |
+| `katran_cpu_check` | 376.2 | 376.2 |
+| `crumpbit_cpu_check` | worst 183.6, feed 203.6 | same |
+| `space_cpu_check` | dly 234.5, rvb 189.5, ech 205.5 | same |
+| `elf_blockpath bbdChorus_control` | 142 | 142 |
+| `elf_blockpath Drum_calcVoiceAsync` | 79 | 79 |
+| host suite | only `voice_control` 14 and `alkaline` AL-OD0 fail; `drum`, `special_tags` pass in-tree | same |
+
+The tree is exactly the 2026-12-08 base, so the line numbers in §2–§4 are still valid.
+
+### How the code landed
+
+The prototype patch `tools/dsp_test/baselines/s109/p2/advfx_proto.patch` is the code
+quoted in §2–§4; it was verified to apply cleanly to this tree (`git apply --check -p1`,
+21 files). Per §0.2 ("applying the patch whole … is equivalent to steps 1–3 together")
+the whole patch was applied in one pass and then every gate was re-run on the result.
+The intermediate-only figures (the step-1 flash 694,508 B and step-2 flash 700,644 B)
+remain as measured in `steps.txt`; they are not re-measured here, because the tree is
+already at the final state. Every gate below that is invariant of a later step was
+measured on the final image.
+
+### Step 1 — the chorus's three savings (C1–C4)
+
+| Gate | Measured on the final image | Expected |
+|---|---|---|
+| `elf_blockpath --sym bbdChorus_control` | **137** | 137 |
+| `make -C tools/dsp_test chorus` | 11 CH laws, 0 failures; 4 breaks caught | same |
+| `colloid_cpu_check` chorus | 46.8 (`clx-pwm6-par` 447.6) | 46.8 |
+| `link_budget.py` | 701,100 B (final; step-1-only value 694,508 in `steps.txt`) | — |
+
+### Step 2 — the type table and the four types (C5–C15)
+
+| Gate | Measured on the final image | Expected |
+|---|---|---|
+| `gen_advfx_tables.py --check` | both files match; K1-K2 pass (0.156 / 0.156 cents) | same |
+| `make -C tools/dsp_test advfx` | ADV-MIX0/FLD/PHS/CMB/TUNE/OCT/INIT/TEXT 0 failures; 4 breaks caught | same |
+| `advfx_cpu_check` | the ten lines of §5.3, exact; exit 0 | same |
+| `chorus` | as step 1 | same |
+| `ui_os_check` | 165 exact, 6 renamed, 7 missing; paths identical | 165 / 6 / 7 |
+| `elf_p4_check` / `elf_s099_check` | 84 / 16 exact; 37 hot loops equal | same |
+| `colloid_cpu_check` / Katran / CrumpBit / Space | 46.8, 376.2, 183.6 & 203.6, 234.5/189.5/205.5 | same |
+| `Drum_calcVoiceAsync` | 79 | 79 |
+| Flash | 701,100 B final, headroom 52,564 (step-2-only 700,644 was not re-measured) | 701,100 final |
+| The chorus's call sites | async 25 / 22, sync 10 / 15, as recorded in `advfx_cpu.txt`; net −4 a block with the control's −5 | same |
+
+The dispatch helpers measured 33 instructions a block each
+(`instrumentManager_advFxControlAlk/Col`), as §2.2 assumes.
+
+### Step 3 — the menu and the comments (C16–C19)
+
+| Gate | Measured on the final image | Expected |
+|---|---|---|
+| `ui_os_check` | 165 exact, 6 renamed, 7 missing; paths identical | same |
+| `crumpBit_runGrain` loop paths (two heads) | 114 / 110 and 109 / 105 (paths 4 each); per block 853 | identical to base |
+| Everything of step 2 | unchanged | unchanged |
+| Flash | 701,100 B, headroom 52,564 | 701,100 |
+
+Observed LTO relayout in CrumpBit (expected, per §5.3): the `dly` per-block engine path
+145 (was 148) and `pit` 210 (was 213), i.e. 3 instructions fewer each; the gated worst
+(`grn` 183.6 / feed 203.6) is unchanged. `elf_hotloops` reports 37 hot loops equal.
+
+Comment-only follow-up (not a behaviour change): three descriptions still named only
+"off, chr" — `MenuText.h`'s `fxTypeNames` note, `BbdChorus.h`'s dpt "off" note and
+`ColloidParameters.c`'s fx row list. They now name the six types (`off chr fld phs cmb
+oct`), so the adjacent comment blocks match the code as the schedule requires.
+
+### Step 4 — release build and the full suite
+
+| Gate | Measured | Expected |
+|---|---|---|
+| `make clean && make all` | flash 701,100 B, headroom 52,564; ITCM/DTCM/FXBUF unchanged | same |
+| `make img` | `build/LXRV2_lxr02.img` (701,100 B payload) | same |
+| `make -k -C tools/dsp_test all` | only `voice_control` 14 and `alkaline` AL-OD0 fail; `advfx`, `chorus`, `drum`, `special_tags` pass | same |
+| `git diff --check` | clean (no whitespace errors) | — |
+
+### Step 5 — device (not run in this session)
+
+No hardware was available. The plan's §8.3 checks are still open for you:
+- the two-Advanced Scenes with each type, no overrun;
+- a type change under a sounding note (no click, no stale state);
+- `cmb` in tune, its tail kept over a deferred Scene change;
+- `oct` and `phs` by ear (plan O5).
+
+`oct` uses the built 21.8 ms window (P2-D2 recommendation) and `phs` the built 4 stages
+(P2-D1 recommendation); §6 says what a different answer would change.
+
+---
+
+## 9. Assessment of the landed code (2026-12-08)
+
+### 9.1 Open items, first
+
+| # | Item | Status |
+|---|---|---|
+| A1 | **Step 5, the device run and listening, is not done** (plan O4, O5): the two-Advanced Scenes with each type, a type change under a sounding note, `cmb` in tune and its tail over a deferred Scene change, `oct` and `phs` by ear. | open |
+| A2 | **P2-D1, P2-D2 and P2-D3 have no recorded answer.** The landed code is the recommendations: 4 phaser stages, the 21.8 ms window, the three chorus savings. If you want otherwise, §6 says what changes. | yours |
+| A3 | **The per-step records were not written.** §0.2 named `step0.txt` … `step4.txt` and `step5_device.txt` under `baselines/s109/p2/`; §8 holds the results instead. My re-run of the final state is now recorded as `baselines/s109/p2/assessment.txt`. The intermediate states keep their prototype measurements in `steps.txt`; §8 says so. | noted |
+| A4 | **The statements in plan §11 are now out of date in fact:** `MEMORY.md` :153–155 (the effect page), :312–313 (chorus 47.8) and :344–345 (`clx` fx rows); `COLLOID_MODULE_REFERENCE.md:354`; `ALKALINE_MODULE_REFERENCE.md:358–360`; the draft's status; and the `alx-chr 37.4` line of `baselines/s109/advfx_chr.txt`. | yours |
+| A5 | **S109 P1's steps 9 and 10 and K5c are still open.** This assessment's release build and host suite include P1's code. P1's step 9 also asks for a logging-off build (`DEV_MODE_LOGGING 0`), which was not run here. | open |
+
+### 9.2 Verdict
+
+The code landed as scheduled and measured. No defect was found.
+- **The code:** 18 of the 21 files are byte-identical to the measured prototype. The other three
+  differ in comments only (finding F1).
+- **The image:** the landed flash image is byte-identical to the prototype's (`objcopy -O
+  binary`), so every image figure in `advfx_cpu.txt`, `gates.txt` and `chain.txt` holds for
+  the tree as it is.
+- **The gates and the host suite:** all re-run, all as expected.
+
+### 9.3 Re-run (this assessment; record `baselines/s109/p2/assessment.txt`)
+
+| Check | Result | Expected (§5) |
+|---|---|---|
+| Landed files against the prototype | 18 identical; `MenuText.h`, `ColloidParameters.c`, `BbdChorus.h` comment-only | the patch |
+| Flash image against the prototype | byte-identical | — |
+| `build/LXRV2_lxr02.img` | identical to one regenerated from this build | current |
+| `advfx_cpu.py` | chorus 47.59 / 46.75; `fld` 23.09 / 35.25, `phs` 40.84 / 45.00, `cmb` 41.88 / 43.22, `oct` 37.34 / 43.50 (Alkaline / Colloid); exit 0 | §5.3, exact |
+| `gen_advfx_tables.py --check` | match; K1–K2 pass (0.156 / 0.156 cents) | same |
+| `ui_os_check` (`ui_os_step6`) | 165 exact, 6 renamed, 7 missing; paths identical to base | §5.4 |
+| `crumpBit_runGrain` per block | 853 | 853 |
+| `elf_p4_check` / `elf_s099_check` | 84 / 16 exact; 37 hot loops equal | same |
+| `colloid_cpu_check` | `clx-pwm6-par` 447.6 (chorus 46.8) | same |
+| `katran_cpu_check` / `crumpbit_cpu_check` | 376.2 / 183.6, feed 203.6 | same |
+| `space_cpu_check` | 234.5, 189.5, 205.5 | same |
+| `bbdChorus_control` / `Drum_calcVoiceAsync` per block | 137 / 79 | same |
+| `link_budget.py` | 701,100 B, headroom 52,564; ITCM 15,416; DTCM statics 4,396; FXBUF margin 3,776 | same |
+| Host suite (`make -k all`) | only `voice_control` 14 and `alkaline` AL-OD0 fail. ADV-MIX0 … ADV-TEXT 0 failures, the 11 CH laws 0 on both builds, all 8 advfx / chorus breaks caught (159 breaks in the suite), `special_tags` 497 rows, `make_init_alk` match | the two known failures only |
+| `git diff --check`; trailing space in the new files | clean | — |
+| This schedule | §8 appended (101 lines); nothing above it changed | — |
+
+### 9.4 Findings
+
+- **F1 — three comment corrections beyond the patch (good).** `MenuText.h`'s `fxTypeNames` note,
+  `BbdChorus.h`'s dpt "off" note and `ColloidParameters.c`'s `fx` row list still said "off,
+  chr". The prototype missed them. They now name the six types, as the comment rule requires.
+  No instruction changed (the image is byte-identical).
+- **F2 — a toolchain crash, not a code fault.**
+  - What happened: the first `make -B all -j8` of this assessment stopped at the link with
+    `lto1: internal compiler error: Bus error: 10`. About 65 MB of memory was free at the time.
+  - The trap: make left a 0-byte `build/lxr02.elf`. A plain `make` then took it as up to date,
+    skipped the link, and failed in `objcopy` ("the input file 'build/lxr02.elf' is empty").
+  - The fix: after `rm build/lxr02.elf` the link succeeded, and the image is the one measured.
+  - If it recurs: delete the ELF, or use `make -B`, before trusting the next build.
+- **F3 — one wording in §8.** "Observed LTO relayout in CrumpBit (expected, per §5.3)": §5.4
+  names the `crumpBit_runGrain` relayout. The `dly` 148 → 145 and `pit` 213 → 210 engine
+  paths are recorded in `gates.txt`, not in §5. Both went down; CrumpBit's gated worst is
+  unchanged. Every figure in §8 that I re-measured matches.
+- **F4 — side effect of running the gates.** `elf_p4_check` and `elf_s099_check` rewrite the
+  tracked `tools/dsp_test/build/p4_*_now.txt` and `s099_engines_now.txt`. They now hold the
+  landed image's dumps.

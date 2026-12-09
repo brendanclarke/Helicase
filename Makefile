@@ -205,7 +205,9 @@ DSP_SRCS = \
   Core/DSPAudio/wavetable.c \
   Core/DSPAudio/oscChopTables.c \
   Core/DSP/Instruments/Chorus/BbdChorus.c \
-  Core/DSP/Instruments/Chorus/BbdChorusTables.c
+  Core/DSP/Instruments/Chorus/BbdChorusTables.c \
+  Core/DSP/Instruments/Chorus/AdvFx.c \
+  Core/DSP/Instruments/Chorus/AdvFxTables.c
 
 # -Ofast for DSP: enables -ffast-math (float reordering, NaN/Inf assumptions)
 CFLAGS_DSP = $(subst -O2,-Ofast,$(CFLAGS))
@@ -440,6 +442,15 @@ $(BUILD)/Core/DSP/Instruments/Chorus/BbdChorus.o: Core/DSP/Instruments/Chorus/Bb
 	@mkdir -p $(dir $@)
 	$(CC) -c $(CFLAGS_DSP) $< -o $@ -fno-lto
 $(BUILD)/Core/DSP/Instruments/Chorus/BbdChorusTables.o: Core/DSP/Instruments/Chorus/BbdChorusTables.c | $(BUILD)
+	@mkdir -p $(dir $@)
+	$(CC) -c $(CFLAGS_DSP) $< -o $@ -fno-lto
+# S109 P2: the Advanced effect table and its types (AdvFx.c: fld phs cmb
+# oct) and their tables: DSP, -fno-lto for the chorus's reason above (their
+# entry points are indirect calls from InstrumentManager's noinline helpers).
+$(BUILD)/Core/DSP/Instruments/Chorus/AdvFx.o: Core/DSP/Instruments/Chorus/AdvFx.c | $(BUILD)
+	@mkdir -p $(dir $@)
+	$(CC) -c $(CFLAGS_DSP) $< -o $@ -fno-lto
+$(BUILD)/Core/DSP/Instruments/Chorus/AdvFxTables.o: Core/DSP/Instruments/Chorus/AdvFxTables.c | $(BUILD)
 	@mkdir -p $(dir $@)
 	$(CC) -c $(CFLAGS_DSP) $< -o $@ -fno-lto
 

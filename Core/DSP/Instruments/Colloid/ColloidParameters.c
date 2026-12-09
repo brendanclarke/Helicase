@@ -401,8 +401,8 @@ const ParamDescriptor colloid_param_descriptors[] = {
      *
      * S099 P2 (user, 2026-11-19): the effect's four rows, "Effect" (keys
      * fx_*; were chorus_type / _rate / _depth / _mix, cho crt cdp cmx):
-     * fx: off, chr (ADV_FX_*; fxTypeNames). A fixed selector: its writer
-     *   claims or releases the voice unit (IM_SPECIAL_FX_TYPE).
+     * fx: off chr fld phs cmb oct (ADV_FX_*; fxTypeNames). A fixed selector:
+     *   its writer claims or releases the voice unit (IM_SPECIAL_FX_TYPE).
      * rte: the LFO rate, bbdRateHz[] (0.1 .. 10 Hz, log), for dpt 3 .. 127
      *   (the Juno modes keep their own rates).
      * dpt: 0 I, 1 II, 2 1+2 (the Juno-60 modes), 3 .. 127 the var -> dbl
@@ -413,6 +413,10 @@ const ParamDescriptor colloid_param_descriptors[] = {
      *   the route: L-R (each side its own channel) when the filters are
      *   stereo (rte str), mid (one signal into both lines, the Juno) when
      *   they are mono serial (InstrumentManager.c, the clx sync case).
+     * S109 P2: fx also selects fld phs cmb oct (AdvFx.c); each gives dpt,
+     *   rte and mix its own meaning, labels and value texts
+     *   (advFxTypes[], menu.c menu_fxRow()); the Juno names above show under
+     *   chr only. The bytes are shared: a type change keeps them.
      */
     ROW_SELECT_FIXED_SPECIAL("fx_type", CAT_EFFECT, LONG_TYPE, SHORT_FX, ONOFF_TAG_FX_TYPE, fxType, TYPE_UINT8, IM_SPECIAL_FX_TYPE),
     /* S103 P3 A1/A2: fx_rate and fx_mix use the shared SHORT_RTE ("rte")

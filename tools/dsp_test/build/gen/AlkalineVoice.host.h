@@ -224,14 +224,21 @@ typedef struct AlkalineVoiceStruct
 	 * §4.5, §5.2, §7.2).
 	 *
 	 * What:       choUnit: the slot's FxBuffer voice unit while fx is not
-	 *             off, else NULL; the alx rows' bytes: fxType fx (ADV_FX_*),
-	 *             fxDepth dpt (BBD_DPT_*), fxRate rte, fxMix mix (S099 P2;
+	 *             off, else NULL (S109 P2: whichever type holds it lays it
+	 *             out, AdvFx.h); the alx rows' bytes: fxType fx (ADV_FX_*;
+	 *             S109 P2: written with choUnit only, so fx != off exactly
+	 *             while a unit is bound), fxDepth dpt (the chorus's BBD_DPT_*;
+	 *             each other type's own meaning), fxRate rte, fxMix mix (S099 P2;
 	 *             were cho cdp crt cmx; S099 P2 removed cbw cdv cwd: the
 	 *             wet's cutoff is fixed (BBD_ALK_TONE), the BBD drive follows
 	 *             vcaDrive and the width follows dpt, InstrumentManager.c the
 	 *             alx async case); right: the right output
-	 *             block while the chorus runs (written by the chorus pass:
-	 *             the dry copy, then the right tap).
+	 *             block while an effect runs (written by its mono-in pass:
+	 *             the chorus's dry copy, then the right tap; S109 P2 every
+	 *             type writes it in full).
+	 *             S109 P2: hz for the comb is osc.freq (the async's sounding
+	 *             pitch); the record is built in InstrumentManager.c
+	 *             instrumentManager_advFxControlAlk().
 	 * Why:        the Alkaline is a mono voice; with the chorus it becomes a
 	 *             stereo one (the mixer's per-slot pan then acts as a balance,
 	 *             as for the Colloid). A Basic Alkaline (alk, 31 rows) never

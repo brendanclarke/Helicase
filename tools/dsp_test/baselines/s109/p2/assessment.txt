@@ -1,0 +1,77 @@
+# S109 P2 assessment, 2026-12-08: the landed tree, rebuilt (make -B all; the link re-run once
+# after an lto1 'Bus error: 10' crash under low memory, see the schedule's §9), every gate re-run.
+## the landed files against the measured prototype
+18 of 21 files byte-identical; MenuText.h, ColloidParameters.c, BbdChorus.h differ in comments only
+## flash image (objcopy -O binary): landed vs prototype
+byte-identical
+## build/LXRV2_lxr02.img regenerated from the landed build and compared
+identical
+## advfx_cpu.py
+alx chr: loops 33+33+17 / 2 + (control 137 + render 58) / 32 = 47.59
+clx chr: loops max(52+29, 41+39) / 2 + (control 137 + render 63) / 32 = 46.75
+alx fld: loops 19 / 1 + (control 62 + render 11 + dispatch 33+11) / 32 + 1 VDIV x 14 / 32 = 23.09
+clx fld: loops 31 / 1 + (control 62 + render 12 + dispatch 33+15) / 32 + 1 VDIV x 14 / 32 = 35.25
+alx phs: loops 36 / 1 + (control 90 + render 21 + dispatch 33+11) / 32 + 0 VDIV x 14 / 32 = 40.84
+clx phs: loops 40 / 1 + (control 90 + render 22 + dispatch 33+15) / 32 + 0 VDIV x 14 / 32 = 45.00
+alx cmb: loops 33 / 1 + (control 185 + render 27 + dispatch 33+11) / 32 + 2 VDIV x 14 / 32 = 41.88
+clx cmb: loops 68 / 2 + (control 185 + render 34 + dispatch 33+15) / 32 + 2 VDIV x 14 / 32 = 43.22
+alx oct: loops 66 / 2 + (control 73 + render 22 + dispatch 33+11) / 32 + 0 VDIV x 14 / 32 = 37.34
+clx oct: loops 78 / 2 + (control 73 + render 23 + dispatch 33+15) / 32 + 0 VDIV x 14 / 32 = 43.50
+## ui_os_check (UIOSBASE=baselines/s109/ui_os_step6)
+elf_loops: 178 baseline loops, 165 exact, 6 renamed, 7 missing; 178 loops now
+paths identical to base
+## elf_p4_check / elf_s099_check
+elf_loops: 84 baseline loops, 84 exact, 0 renamed, 0 missing; 84 loops now
+elf_hotloops: 37 hot loops equal, 0 shrank, 0 grew (12 other fragments not compared)
+elf_loops: 16 baseline loops, 16 exact, 0 renamed, 0 missing; 16 loops now
+## colloid / katran / crumpbit / space
+clx-pwm6-par: 400.8 + 46.8 = 447.6
+katran: loops 291.0 + per block 2726/32 = 376.2
+crumpbit cpu: worst 183.6 <= cap 184
+crumpbit cpu: feed worst 203.6 <= feed cap 204
+= 234.5 (cap 252.0) = 189.5 (cap 191.8) = 205.5 (cap 210.5) 
+## per-block paths
+bbdChorus_control: per-block longest 137, loops 0; calls []
+Drum_calcVoiceAsync: per-block longest 79, loops 0; calls ['
+crumpBit_runGrain: per-block longest 853, loops 0; calls []
+## link_budget
+Flash : 701,100 / 753,664 B used, headroom 52,564 B
+ITCM  : 15,416 / 16,384 B
+DTCM  : statics 4,396 B
+FXBUF : 126,656 B at 0x20001140 (min 122,880, margin 3,776)
+## gen_advfx_tables --check
+gen_advfx_tables: both files match; K1-K2 pass (comb fit 0.156 / 0.156 cents)
+## host suite (make -k all)
+make: *** [alkaline] Error 1
+voice_control failures: 0
+voice_control failures: 14
+  AL-OD0 FAIL: golden file missing or short (0, 0)
+advfx ADV-CMB  failures: 0
+advfx ADV-FLD  failures: 0
+advfx ADV-INIT failures: 0
+advfx ADV-MIX0 failures: 0
+advfx ADV-OCT  failures: 0
+advfx ADV-PHS  failures: 0
+advfx ADV-TEXT failures: 0
+advfx ADV-TUNE failures: 0
+advfx_break_cmb: caught (law ADV-CMB fails as expected)
+advfx_break_dir: caught (law ADV-OCT fails as expected)
+advfx_break_fld: caught (law ADV-FLD fails as expected)
+advfx_break_oct: caught (law ADV-OCT fails as expected)
+chorus CH-AHALF failures: 0
+chorus CH-ALK   failures: 0
+chorus CH-DPT   failures: 0
+chorus CH-GUARD failures: 0
+chorus CH-HALF  failures: 0
+chorus CH-INIT  failures: 0
+chorus CH-LAW   failures: 0
+chorus CH-MIX0  failures: 0
+chorus CH-SLEW  failures: 0
+chorus CH-SRC   failures: 0
+chorus CH-TAP   failures: 0
+chorus_break_ahalf: caught (law CH-AHALF fails as expected; one post pole fewer)
+chorus_break_guard: caught (law CH-GUARD fails as expected)
+chorus_break_mirror: caught (law CH-SRC fails as expected)
+chorus_break_mix: caught (law CH-MIX0 fails as expected; at cmx 64)
+breaks caught: 159
+special tags OK (497 rows, 0 mismatches)

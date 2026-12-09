@@ -562,6 +562,9 @@ enum Datatypes {
  *             DTYPE_0B127: every dtype switch masks the low nibble or treats
  *             its default as 0..127) whose 0, 1, 2 display "I", "II", "1+2"
  *             (the chorus's Juno modes, BBD_DPT_*); 3..127 display the number.
+ *             S109 P2: under the other effect types (fld phs cmb oct) the
+ *             type's own text is written first (menu.c menu_fxRow()), so the
+ *             Juno names show under chr only.
  * Why:        one row for the chorus's mode and depth (the user's layout)
  *             without a new dtype for every switch: menu_formatDtype3() and
  *             the single-parameter painter name the three values.

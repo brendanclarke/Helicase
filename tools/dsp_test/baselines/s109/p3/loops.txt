@@ -1,0 +1,49 @@
+# S109 P3: candidate loops for the FX fixes, measured 2026-12-09 on probe.c's object
+# (the firmware's DSP flags, -Ofast -fno-lto, including the landed AdvFx.c), elf_looppath.py
+# --cond-heads --in-range. The first seven rows are the landed functions, measured on the
+# same object: they equal the linked image's figures (advfx_cpu.txt), which checks the method.
+adv_phsRenderMono      loop 36 
+adv_phsRenderStereo    loop 40 
+adv_octRenderMono      loop 66 
+adv_octRenderStereo    loop 78 
+adv_cmbRenderMono      loop 33 
+adv_fldRenderMono      loop 19 
+adv_fldRenderStereo    loop 31 
+phs4_mono              loop 33 
+phs6_mono              loop 41 
+phs8_mono              loop 49 
+p4s                    loop 42 
+p6s                    loop 50 
+p8s                    loop 58 
+phs4_ar_mono           loop 39 
+phs6_ar_mono           loop 48 
+phs8_ar_mono           loop 56 
+p4s_ar                 loop 48 
+h4s                    loop 75 
+h6s                    loop 83 
+h8s                    loop 91 
+h8m                    loop 71 
+oct_st_mix             loop 87 
+oct_st_xf              loop 82 
+oct_mono_xf            loop 68 
+cmb_mono_ramp          loop 35 
+f_sin_m                loop 29 
+f_sin_s                loop 51 
+f_asn_m                loop 29 
+f_asn_s                loop 51 
+f_chb_m                loop 21 
+f_chb_s                loop 35 
+f_fd2_m                loop 27 
+f_fd2_s                loop 47 
+## the drum fold loops and entry on the landed image (build/lxr02.elf)
+voiceFold_triLoop: loop head 0x2482: longest 12 (vdiv 0), shortest 12, paths 1
+voiceFold_sinLoop: loop head 0x24b6: longest 22 (vdiv 0), shortest 22, paths 1
+voiceFold_asnLoop: loop head 0x2514: longest 22 (vdiv 0), shortest 22, paths 1
+voiceFold_chbLoop: loop head 0x256c: longest 14 (vdiv 0), shortest 14, paths 1
+voiceFold_fd2Loop: loop head 0x25b0: longest 20 (vdiv 0), shortest 20, paths 1
+voiceFold_process: per-block longest 124, loops 0; calls ['__voiceFold_fd2Loop_veneer', '__voiceFold_sinLoop_veneer', '__voiceFold_triLoop_veneer']
+voiceFold_process vdiv instructions: 4
+adv_phsControl: per-block longest 90, loops 0; calls []
+adv_octControl: per-block longest 73, loops 0; calls []
+adv_cmbControl: per-block longest 185, loops 0; calls []
+adv_fldControl: per-block longest 62, loops 0; calls []

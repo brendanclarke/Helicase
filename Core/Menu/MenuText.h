@@ -420,14 +420,15 @@ static const char tktLayerNames[][4] = {
 /*
  * The effect and chorus name tables (S099 P1; S099 P2). [0] = count, then
  * 3-character names.
- * fxTypeNames  fx: off, chr (the BBD chorus); ADV_FX_* (S099 P2: was the
- *               chorus's cho list, off I II 1+2 var dbl; the Juno modes, var
- *               and dbl are now the chorus's dpt values, fxDepthNames).
+ * fxTypeNames  fx: off, chr (the BBD chorus), fld phs cmb oct (S109 P2,
+ *               AdvFx.c); ADV_FX_* (S099 P2: was the chorus's cho list, off
+ *               I II 1+2 var dbl; the Juno modes, var and dbl are now the
+ *               chorus's dpt values, fxDepthNames).
  * fxDepthNames dpt 0..2 under chr: I, II, 1+2 (BBD_DPT_I .. BBD_DPT_I_II);
  *               3..127 display the number.
  */
 static const char fxTypeNames[][4] = {
-    {2}, {"off"},{"chr"},
+    {6}, {"off"},{"chr"},{"fld"},{"phs"},{"cmb"},{"oct"},
 };
 static const char fxDepthNames[][4] = {
     {3}, {"I  "},{"II "},{"1+2"},

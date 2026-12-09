@@ -278,7 +278,7 @@ static void test_law(void)
 	bbdChorus_init(unit, 0u, BBD_DPT_I);
 	prev = bbd_state(unit)->side[0].dEnd;
 	for (uint32_t b = 0u; b < 200u; b++) {
-		bbdChorus_control(unit, BBD_DPT_I, 0u, 64u, BBD_COL_TONE, 0u, 127u, 0u);
+		bbdChorus_control(unit, BBD_DPT_I, 0u, 64u, 0u, 127u, 0u);
 		/* the plan's rp is exact at the block edge */
 		/* in ring samples: the half-rate Colloid halves the delay */
 		if (bbd_state(unit)->side[0].rp != (w << 16) - ((uint32_t)prev >> bbd_state(unit)->half))
@@ -315,7 +315,7 @@ static void test_law(void)
 				/* the first 120 blocks are the depth's slew, not the LFO */
 				if (b > 160u && s > slope) slope = s;
 				prevd = now;
-				bbdChorus_control(unit, modes[m], 0u, 64u, BBD_COL_TONE, 0u, 127u, 0u);
+				bbdChorus_control(unit, modes[m], 0u, 64u, 0u, 127u, 0u);
 				bbd_state(unit)->w += BLK;
 			}
 			{
@@ -343,7 +343,7 @@ static void test_mix0(void)
 				l0[n] = l[n];
 				r0[n] = r[n];
 			}
-			bbdChorus_control(unit, BBD_DPT_II, 0u, 0u, BBD_COL_TONE, 0u, 127u, 0u);
+			bbdChorus_control(unit, BBD_DPT_II, 0u, 0u, 0u, 127u, 0u);
 			bbdChorus_renderColloid(unit, l, r, (uint8_t)src);
 			for (uint32_t n = 0u; n < BLK; n++)
 				if (l[n] != l0[n] || r[n] != r0[n])
@@ -363,7 +363,7 @@ static void test_mix0(void)
 		/* dry only, then wet only, then both: the same ring state is needed, so
 		 * each run reseeds the unit with the same block */
 		bbdChorus_init(unit, 0u, BBD_DPT_I);
-		bbdChorus_control(unit, BBD_DPT_I, 0u, 64u, BBD_COL_TONE, 0u, 127u, 0u);
+		bbdChorus_control(unit, BBD_DPT_I, 0u, 64u, 0u, 127u, 0u);
 		gk = bbd_state(unit)->gk;
 		memcpy(work, in, sizeof(in));
 		memcpy(r, rin, sizeof(rin));
@@ -371,14 +371,14 @@ static void test_mix0(void)
 		bbdChorus_renderColloid(unit, work, r, BBD_SRC_LR);
 		memcpy(dry, work, sizeof(dry));
 		bbdChorus_init(unit, 0u, BBD_DPT_I);
-		bbdChorus_control(unit, BBD_DPT_I, 0u, 64u, BBD_COL_TONE, 0u, 127u, 0u);
+		bbdChorus_control(unit, BBD_DPT_I, 0u, 64u, 0u, 127u, 0u);
 		memcpy(work, in, sizeof(in));
 		memcpy(r, rin, sizeof(rin));
 		bbd_state(unit)->gk = gk & 0xFFFF0000u;
 		bbdChorus_renderColloid(unit, work, r, BBD_SRC_LR);
 		memcpy(wet, work, sizeof(wet));
 		bbdChorus_init(unit, 0u, BBD_DPT_I);
-		bbdChorus_control(unit, BBD_DPT_I, 0u, 64u, BBD_COL_TONE, 0u, 127u, 0u);
+		bbdChorus_control(unit, BBD_DPT_I, 0u, 64u, 0u, 127u, 0u);
 		memcpy(work, in, sizeof(in));
 		memcpy(r, rin, sizeof(rin));
 		bbdChorus_renderColloid(unit, work, r, BBD_SRC_LR);
@@ -407,10 +407,10 @@ static void test_slew(void)
 
 	bbdChorus_init(unit, 0u, BBD_DPT_VAR);
 	bbd_state(unit)->w = 0u;
-	bbdChorus_control(unit, BBD_DPT_VAR, 64u, 64u, BBD_COL_TONE, 0u, 127u, 0u);
+	bbdChorus_control(unit, BBD_DPT_VAR, 64u, 64u, 0u, 127u, 0u);
 	prev = bbd_state(unit)->side[0].dEnd;
 	for (uint32_t b = 0u; b < 40u; b++) {
-		bbdChorus_control(unit, BBD_DPT_VAR_FULL, 64u, 64u, BBD_COL_TONE, 0u, 127u, 0u);
+		bbdChorus_control(unit, BBD_DPT_VAR_FULL, 64u, 64u, 0u, 127u, 0u);
 		{
 			const int32_t now = bbd_state(unit)->side[0].dEnd;
 			const double step = fabs((double)(now - prev)) / 65536.0;
@@ -421,7 +421,7 @@ static void test_slew(void)
 		}
 		bbd_state(unit)->w += BLK;
 	}
-	bbdChorus_control(unit, 127u, 64u, 64u, BBD_COL_TONE, 0u, 127u, 0u);
+	bbdChorus_control(unit, 127u, 64u, 64u, 0u, 127u, 0u);
 	{
 		const double c = (double)bbd_state(unit)->cNow;
 
@@ -442,11 +442,11 @@ static void dpt_settle(uint8_t dpt, uint8_t rte, double *c, double *d, uint32_t 
 
 	bbdChorus_init(unit, 0u, dpt);
 	for (uint32_t b = 0u; b < 600u; b++) {
-		bbdChorus_control(unit, dpt, rte, 64u, BBD_COL_TONE, 0u, 127u, 0u);
+		bbdChorus_control(unit, dpt, rte, 64u, 0u, 127u, 0u);
 		bbd_state(unit)->w += BLK;
 	}
 	ph = bbd_state(unit)->lfoPh;
-	bbdChorus_control(unit, dpt, rte, 64u, BBD_COL_TONE, 0u, 127u, 0u);
+	bbdChorus_control(unit, dpt, rte, 64u, 0u, 127u, 0u);
 	*step = bbd_state(unit)->lfoPh - ph;
 	*c = bbd_state(unit)->cNow;
 	*d = bbd_state(unit)->depthNow;

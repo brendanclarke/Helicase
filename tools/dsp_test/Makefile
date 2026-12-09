@@ -79,6 +79,7 @@ GEN_HOST_INC := -I. -I$(GEN) -I$(ROOT) -I$(ROOT)/Core \
         tetrakt tetrakt_tables tetrakt_cpu_check katran katran_tables katran_cpu_check \
         drum \
         distortion dist_makeup_table scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space \
+        advfx advfx_tables advfx_cpu_check \
         seq_scenemask im_typeguard scene_targets scene_gen scene_replaced gen_engine menu_genfield \
         gen_arp host_metadata storage_family library_init
 all: oscillator modulation voice_control vc_strip sequencer seq_steplen seq_conditions seq_tempo seq_rollclass instrument_manager im_trigger samples \
@@ -88,6 +89,7 @@ all: oscillator modulation voice_control vc_strip sequencer seq_steplen seq_cond
      katran katran_tables \
      drum \
      buscomp scene_identity pat4_trackhdr liverec_hold chorus chorus_tables voice_space \
+     advfx advfx_tables \
      seq_scenemask im_typeguard scene_targets scene_gen scene_replaced gen_engine menu_genfield \
      gen_arp host_metadata storage_family library_init
 
@@ -123,6 +125,57 @@ voice_space: | $(GEN)
 	@if ./build/voice_space_break_floor >/dev/null 2>&1; then \
 	  echo "voice_space_break_floor: FAILED (a tap below one block not caught)"; exit 1; \
 	else echo "voice_space_break_floor: caught (laws SP-RING / SP-MIN fail as expected)"; fi
+
+# S109 P2: the Advanced effect types fld phs cmb oct (modules/advfx.c, laws
+# ADV-MIX0 .. ADV-TEXT) and four breaks, each must fail its own law:
+#   fld   the fold's DC term dropped (y = a, not a - b)            -> ADV-FLD
+#   cmb   the comb's read one sample late (posq - 65536 at entry)  -> ADV-CMB
+#   oct   the shifter's crossfade removed (head 1 alone)           -> ADV-OCT
+#   dir   the shifter's direction reversed (dph's sign)            -> ADV-OCT
+advfx: | $(GEN)
+	grep -E '^#define ADV_FX_' $(ROOT)/Core/DSP/Instruments/InstrumentManager.h > $(GEN)/advfx_ids.host.h
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/Alkaline/AlkalineControl.h --body --out $(GEN)/AlkalineControl.host.h
+	$(EX) --src $(ROOT)/Core/MIDI/MidiPitch.h --body --out $(GEN)/MidiPitch.host.h
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/Chorus/AdvFx.h --body --out $(GEN)/AdvFx.host.h
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/Chorus/AdvFx.c --body --out $(GEN)/AdvFx.host.c
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/Chorus/AdvFxTables.h --body --out $(GEN)/AdvFxTables.host.h
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/Chorus/AdvFxTables.c --body --out $(GEN)/AdvFxTables.host.c
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/Chorus/BbdChorus.h --body --out $(GEN)/BbdChorus.host.h
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/Chorus/BbdChorus.c --body --out $(GEN)/BbdChorus.host.c
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/Chorus/BbdChorusTables.h --body --out $(GEN)/BbdChorusTables.host.h
+	$(EX) --src $(ROOT)/Core/DSP/Instruments/Chorus/BbdChorusTables.c --body --out $(GEN)/BbdChorusTables.host.c
+	$(HOSTCC) $(HOSTFLAGS) -I. modules/advfx.c -o build/advfx -lm
+	./build/advfx
+	mkdir -p build/break_adv_fld build/break_adv_cmb build/break_adv_oct
+	sed 's/const int32_t y = ((f < 0) ? -f : f) - b;/const int32_t y = ((f < 0) ? -f : f);/' \
+	  $(GEN)/AdvFx.host.c > build/break_adv_fld/AdvFx.host.c
+	@! cmp -s $(GEN)/AdvFx.host.c build/break_adv_fld/AdvFx.host.c || { echo "advfx_break_fld: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_adv_fld $(HOSTFLAGS) -I. modules/advfx.c -o build/advfx_break_fld -lm
+	@if ./build/advfx_break_fld | grep -q 'ADV-FLD  failures: [1-9]'; then \
+	  echo "advfx_break_fld: caught (law ADV-FLD fails as expected)"; \
+	else echo "advfx_break_fld: FAILED"; exit 1; fi
+	sed 's/uint32_t posq = ((w + ADV_CMB_RING) << 16) - s->tq;/uint32_t posq = ((w + ADV_CMB_RING) << 16) - s->tq - 65536u;/' \
+	  $(GEN)/AdvFx.host.c > build/break_adv_cmb/AdvFx.host.c
+	@test $$(grep -c 's->tq - 65536u;' build/break_adv_cmb/AdvFx.host.c) -eq 2 || { echo "advfx_break_cmb: sed did not apply to both forms"; exit 1; }
+	$(HOSTCC) -Ibuild/break_adv_cmb $(HOSTFLAGS) -I. modules/advfx.c -o build/advfx_break_cmb -lm
+	@if ./build/advfx_break_cmb | grep -q 'ADV-CMB  failures: [1-9]'; then \
+	  echo "advfx_break_cmb: caught (law ADV-CMB fails as expected)"; \
+	else echo "advfx_break_cmb: FAILED"; exit 1; fi
+	sed 's/h1_ + (((h2_ - h1_) \* ((v_ < 0) ? -v_ : v_)) >> 15);/h1_ + 0 * (h2_ + v_);/' \
+	  $(GEN)/AdvFx.host.c > build/break_adv_oct/AdvFx.host.c
+	@! cmp -s $(GEN)/AdvFx.host.c build/break_adv_oct/AdvFx.host.c || { echo "advfx_break_oct: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_adv_oct $(HOSTFLAGS) -I. modules/advfx.c -o build/advfx_break_oct -lm
+	@if ./build/advfx_break_oct | grep -q 'ADV-OCT  failures: [1-9]'; then \
+	  echo "advfx_break_oct: caught (law ADV-OCT fails as expected)"; \
+	else echo "advfx_break_oct: FAILED"; exit 1; fi
+	mkdir -p build/break_adv_dir
+	sed 's/s->dph = (int32_t)((1.0f - r) \*/s->dph = (int32_t)((r - 1.0f) */' \
+	  $(GEN)/AdvFx.host.c > build/break_adv_dir/AdvFx.host.c
+	@! cmp -s $(GEN)/AdvFx.host.c build/break_adv_dir/AdvFx.host.c || { echo "advfx_break_dir: sed did not apply"; exit 1; }
+	$(HOSTCC) -Ibuild/break_adv_dir $(HOSTFLAGS) -I. modules/advfx.c -o build/advfx_break_dir -lm
+	@if ./build/advfx_break_dir | grep -q 'ADV-OCT  failures: [1-9]'; then \
+	  echo "advfx_break_dir: caught (law ADV-OCT fails as expected)"; \
+	else echo "advfx_break_dir: FAILED"; exit 1; fi
 
 # S099 P1: the BBD chorus (laws CH-TAP .. CH-HALF) and three breaks.
 # S101: the half-rate Alkaline (BBD_ALK_HALF_RATE, law CH-AHALF and the
@@ -179,6 +232,15 @@ chorus: | $(GEN)
 
 chorus_tables:
 	cd $(ROOT) && python3 tools/chorus/gen_chorus_tables.py --check
+
+# S109 P2: the Advanced effects' tables (the phaser's sweep, the comb's pole
+# delay fit) against their generator; the types' cost against the chorus on
+# the linked image (advfx_cpu.py: every type <= chr on its engine).
+advfx_tables:
+	cd $(ROOT) && python3 tools/chorus/gen_advfx_tables.py --check
+
+advfx_cpu_check:
+	python3 advfx_cpu.py --elf $(FW_ELF)
 
 $(GEN):
 	mkdir -p $(GEN)
