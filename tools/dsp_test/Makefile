@@ -144,7 +144,8 @@ fader: | $(GEN)
 
 # S109 P2: the Advanced effect types (modules/advfx.c, laws ADV-MIX0 ..
 # ADV-TEXT). S109 P3: phs cmb oct and the Drum's eight fold types, on three
-# forms (alx, clx, clx-m), and nine breaks, each must fail its own law:
+# forms (alx, clx, clx-m), and fourteen breaks (S109 P4: five more), each
+# must fail its own law:
 #   fold  the triangle kernel's DC term dropped (- 2^22, not - b)   -> ADV-FOLD
 #   cmb   the comb's read one sample late (posq - 65536 at entry)  -> ADV-CMB
 #   oct   the shifter's crossfade removed (head 1 alone)           -> ADV-OCT
@@ -154,7 +155,12 @@ fader: | $(GEN)
 #   mixr  the mix ramp's landing removed (the ends never exact)    -> ADV-MIXR
 #   glide the comb's pitch glide removed (tun lands at once)       -> ADV-CMB
 #   bias  the folds' bias ramp removed (frq lands at once)         -> ADV-FOLD
-ADV_BREAKS := fold cmb oct dir phs slew mixr glide bias
+#   floor the phaser rate's floor removed (A1 falls at 64)         -> ADV-PHS
+#   fade  the folds' vol fade removed (vol 0 not the input)        -> ADV-FOLD
+#   cube  the Colloid fuzz's cube sign flipped                     -> ADV-FUZZ
+#   halves the packed ramp's halves swapped (mix reads the fuzz)   -> ADV-FUZZ
+#   semi  a semitone anchor moved in advOctSemi[] (+2 -> 2.1)      -> ADV-SEMI
+ADV_BREAKS := fold cmb oct dir phs slew mixr glide bias floor fade cube halves semi
 advfx: | $(GEN)
 	grep -E '^#define ADV_FX_' $(ROOT)/Core/DSP/Instruments/InstrumentManager.h > $(GEN)/advfx_ids.host.h
 	grep -E '^#define VOICE_FOLD_' $(ROOT)/Core/DSPAudio/voiceFold.h > $(GEN)/voicefold_ids.host.h
@@ -192,11 +198,23 @@ advfx: | $(GEN)
 	  $(GEN)/AdvFx.host.c > build/break_adv_glide/AdvFx.host.c
 	sed 's/s->bStep = adv_stepOf(diff, 5u);/s->b0 = bT; s->bStep = 0;/' \
 	  $(GEN)/AdvFx.host.c > build/break_adv_bias/AdvFx.host.c
-	@for b in $(ADV_BREAKS); do \
+	sed 's/lg = fmaxf(ADV_PHS_LOG2_20 + (float)(r - 63u) \* (1.0f \/ 24.0f),/lg = fmaxf(-100.0f + 0.0f * (float)(r - 63u),/' \
+	  $(GEN)/AdvFx.host.c > build/break_adv_floor/AdvFx.host.c
+	sed 's/\* ((dv < ADV_FOLD_FADE) ? dv : ADV_FOLD_FADE)) >> ADV_FOLD_FADE_SH));/* ADV_FOLD_FADE) >> ADV_FOLD_FADE_SH));/' \
+	  $(GEN)/AdvFx.host.c > build/break_adv_fade/AdvFx.host.c
+	sed 's/const int32_t kT = s->h.mono ? fq : -((fq \* 2) \/ 3);/const int32_t kT = s->h.mono ? fq : ((fq * 2) \/ 3);/' \
+	  $(GEN)/AdvFx.host.c > build/break_adv_cube/AdvFx.host.c
+	sed 's/uint32_t m = ((uint32_t)s->k0 << 16) + (uint32_t)s->h.m0;/uint32_t m = ((uint32_t)s->h.m0 << 16) + (uint32_t)s->k0;/' \
+	  $(GEN)/AdvFx.host.c > build/break_adv_halves/AdvFx.host.c
+	@test $$(grep -c 'uint32_t m = ((uint32_t)s->h.m0 << 16) + (uint32_t)s->k0;' build/break_adv_halves/AdvFx.host.c) -eq 2 || { echo "advfx_break_halves: sed did not apply to both loops"; exit 1; }
+	cp $(GEN)/AdvFx.host.c build/break_adv_semi/AdvFx.host.c
+	sed 's/ 2\.000000000e+00f/ 2.100000000e+00f/' $(GEN)/AdvFxTables.host.c > build/break_adv_semi/AdvFxTables.host.c
+	@test $$(diff $(GEN)/AdvFxTables.host.c build/break_adv_semi/AdvFxTables.host.c | grep -c '^>') -eq 1 || { echo "advfx_break_semi: sed did not change exactly one line"; exit 1; }
+	@for b in $(filter-out semi,$(ADV_BREAKS)); do \
 	  ! cmp -s $(GEN)/AdvFx.host.c build/break_adv_$$b/AdvFx.host.c || { echo "advfx_break_$$b: sed did not apply"; exit 1; }; \
 	done
 	@for b in $(ADV_BREAKS); do \
-	  case $$b in fold|bias) law=FOLD;; cmb|glide) law=CMB;; oct|dir) law=OCT;; phs) law=PHS;; slew) law=SLEW;; mixr) law=MIXR;; esac; \
+	  case $$b in fold|bias|fade) law=FOLD;; cmb|glide) law=CMB;; oct|dir) law=OCT;; phs|floor) law=PHS;; slew) law=SLEW;; mixr) law=MIXR;; cube|halves) law=FUZZ;; semi) law=SEMI;; esac; \
 	  $(HOSTCC) -Ibuild/break_adv_$$b $(HOSTFLAGS) -I. modules/advfx.c -o build/advfx_break_$$b -lm || exit 1; \
 	  if ./build/advfx_break_$$b | grep -Eq "ADV-$$law +failures: [1-9]"; then \
 	    echo "advfx_break_$$b: caught (law ADV-$$law fails as expected)"; \

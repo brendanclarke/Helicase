@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Advanced effect types' cost against the chorus, per engine (S109 P2; S109 P3).
+"""The Advanced effect types' cost against the chorus, per engine (S109 P2; S109 P3; S109 P4).
 
 What:       from the linked firmware ELF, each type's per-sample cost on each
             engine:
@@ -74,7 +74,7 @@ CMB = ('cmb', 'adv_cmbControl', {
 OCT = ('oct', 'adv_octControl', {
     'alx': ('adv_octRenderMono', 'adv_octRenderMono', 1, 2),
     'clx': ('adv_octRenderStereo', 'adv_octLoopStereo', 1, 2),
-    'clx-m': ('adv_octRenderStereo', 'adv_octRenderMono', 1, 2)})
+    'clx-m': ('adv_octRenderStereo', 'adv_octLoopStereo', 1, 2)})   # S109 P4: the Colloid's own loop in both routes
 
 
 def fold(name, kernel, stereo):

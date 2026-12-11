@@ -1,0 +1,76 @@
+# S109 P4 step 1: the implementation (base: HEAD 63f5b325 = P3's final image, baselines/s109/p3/step3.txt), make -B all, 2026-12-11
+----- advfx_cpu (every type <= chr on its engine; forms alx, clx stereo route, clx-m mono route)
+alx chr: loops 33+33+17 / 2 + (control 137 + render 58) / 32 = 47.59
+clx chr: loops max(52+29, 41+39) / 2 + (control 137 + render 63) / 32 = 46.75
+alx phs: loops 74 / 2 + (control 161 + render 38 + dispatch 38+11) / 32 + 0 VDIV x 14 / 32 = 44.75
+clx phs: loops 73 / 2 + (control 161 + render 46 + dispatch 44+15) / 32 + 0 VDIV x 14 / 32 = 44.81
+clx-m phs: loops 74 / 2 + (control 161 + render 45 + dispatch 44+15) / 32 + 0 VDIV x 14 / 32 = 45.28
+alx cmb: loops 37 / 1 + (control 220 + render 32 + dispatch 38+11) / 32 + 2 VDIV x 14 / 32 = 47.28
+clx cmb: loops 68 / 2 + (control 220 + render 39 + dispatch 44+15) / 32 + 2 VDIV x 14 / 32 = 44.81
+clx-m cmb: loops 68 / 2 + (control 220 + render 39 + dispatch 44+15) / 32 + 2 VDIV x 14 / 32 = 44.81
+alx oct: loops 78 / 2 + (control 137 + render 30 + dispatch 38+11) / 32 + 0 VDIV x 14 / 32 = 45.75
+clx oct: loops 77 / 2 + (control 137 + render 33 + dispatch 44+15) / 32 + 0 VDIV x 14 / 32 = 45.66
+clx-m oct: loops 77 / 2 + (control 137 + render 33 + dispatch 44+15) / 32 + 0 VDIV x 14 / 32 = 45.66
+alx Tri: loops 20 / 1 + (control 176 + render 9 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 29.06
+clx Tri: loops 31 / 1 + (control 176 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.53
+clx-m Tri: loops 20 / 1 + (control 176 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 29.50
+alx TrD: loops 20 / 1 + (control 176 + render 9 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 29.06
+clx TrD: loops 31 / 1 + (control 176 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.53
+clx-m TrD: loops 20 / 1 + (control 176 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 29.50
+alx Sin: loops 31 / 1 + (control 176 + render 13 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 40.19
+clx Sin: loops 31 / 1 + (control 176 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.53
+clx-m Sin: loops 31 / 1 + (control 176 + render 17 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.62
+alx SnD: loops 31 / 1 + (control 176 + render 13 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 40.19
+clx SnD: loops 31 / 1 + (control 176 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.53
+clx-m SnD: loops 31 / 1 + (control 176 + render 17 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.62
+alx Asn: loops 29 / 1 + (control 176 + render 12 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 38.16
+clx Asn: loops 31 / 1 + (control 176 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.53
+clx-m Asn: loops 29 / 1 + (control 176 + render 16 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 38.59
+alx Chb: loops 21 / 1 + (control 176 + render 11 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 30.12
+clx Chb: loops 34 / 1 + (control 176 + render 16 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 43.59
+clx-m Chb: loops 21 / 1 + (control 176 + render 15 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 30.56
+alx TrI: loops 20 / 1 + (control 176 + render 9 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 29.06
+clx TrI: loops 31 / 1 + (control 176 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.53
+clx-m TrI: loops 20 / 1 + (control 176 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 29.50
+alx Fd2: loops 27 / 1 + (control 176 + render 9 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 36.06
+clx Fd2: loops 31 / 1 + (control 176 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.53
+clx-m Fd2: loops 27 / 1 + (control 176 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 36.50
+advfx_cpu exit 0
+----- ui_os: first against the session's UI-OS base (baselines/s109/p3/ui_os_base, P3 step 0: the 17 mixer
+# fragments and the two trigger paths are P3's known differences, p3/step3.txt); then against P3's final image
+# (its dump, build/ui_os_*_now.txt as P3 step 3 left them, copied to build/ui_os_*_p3final.txt)
+elf_loops: 178 baseline loops, 161 exact, 0 renamed, 17 missing; 185 loops now
+< Alkaline_triggerVoice: per-block longest 173, loops 0
+< Colloid_triggerVoice: per-block longest 104, loops 0
+> Alkaline_triggerVoice: per-block longest 175, loops 0
+> Colloid_triggerVoice: per-block longest 106, loops 0
+elf_loops: 185 baseline loops, 185 exact, 0 renamed, 0 missing; 185 loops now
+UI-OS paths: identical to P3 final
+----- elf_p4_check
+elf_loops: 84 baseline loops, 84 exact, 0 renamed, 0 missing; 84 loops now
+elf_hotloops: 37 hot loops equal, 0 shrank, 0 grew (12 other fragments not compared)
+----- mixer per-block
+mixer_calcNextSampleBlock: per-block longest 773, loops 0; c
+----- elf_s099_check
+elf_loops: 16 baseline loops, 16 exact, 0 renamed, 0 missing; 16 loops now
+----- colloid_cpu / katran_cpu / crumpbit_cpu / space_cpu
+pwm6-par: loops 323.2 + per block 2482/32 = 400.8
+clx-pwm6-par: 400.8 + 46.8 = 447.6
+katran: loops 291.0 + per block 2726/32 = 376.2
+crumpbit cpu: worst 183.6 <= cap 184
+crumpbit cpu: feed worst 203.6 <= feed cap 204
+dly: delayRun 211x1 + per block 689/32 + idle 2.0 = 234.5 (cap 252.0); with the feed 254.5 (cap 272.0)
+rvb: hbDown 18x0.5 + hbDown 9x1 + reverbProcess 25x0.5 + plateRun 219x0.5 + shimmerRun 77x0.0625 + rvbOut 41x0.5 + per block 712.25/32 + idle 2.0 = 189.5 (cap 191.8); with the feed 209.5 (cap 211.8)
+ech: monoPeak 9x1 + echoTapeRun 100x1 + echoProcess 14x0.25 + plateRun 149x0.25 + echoOut 91x0.25 + per block 992.25/32 + idle 2.0 = 205.5 (cap 210.5); with the feed 225.4 (cap 230.5)
+----- Drum async
+Drum_calcVoiceAsync: per-block longest 79, loops 0; cal
+----- link budget
+Flash : 705,788 / 753,664 B used, headroom 47,876 B
+ITCM  : 15,416 / 16,384 B
+DTCM  : statics 4,396 B
+FXBUF : 126,656 B at 0x20001140 (min 122,880, margin 3,776)
+----- tables
+gen_advfx_tables: both files match; K1-K3 pass (comb fit 0.156 / 0.156 cents)
+
+----- final rebuild (make -B all) after the last edit (a comment heading in AdvFx.c):
+advfx_cpu identical to the table above; Flash 705,788 B; UI-OS loops 185 / 185 exact and paths identical to P3 final

@@ -1,5 +1,5 @@
 /*
- * advfx.c - host laws for the Advanced effect types (S109 P2; S109 P3).
+ * advfx.c - host laws for the Advanced effect types (S109 P2; S109 P3; S109 P4).
  *
  * What:       builds the real AdvFx.c (extract.py --body, with AdvFx.h,
  *             AdvFxTables.*, the chorus for the table's chr row,
@@ -19,7 +19,10 @@
  *                         at the block's start), never past the target, and
  *                         lands on it exactly within two blocks (every start,
  *                         every target, both pass rates).
- *               ADV-FOLD  each fold type's control and kernel: the depth word
+ *               ADV-FOLD  S109 P4: vol 0 is the input exactly, every kind,
+ *                         form, frq, mix and note; below vol 16 the wet share
+ *                         is the mix's x vol / 16 (ADV_FOLD_FADE). From vol
+ *                         16 each fold type's control and kernel: the depth word
  *                         is min((1 + span (vol / 127)^2) gain, 128) (span 7,
  *                         TrI 15; gain 5 Alkaline, 1 Colloid); TrD / SnD's
  *                         envelope restarts at a note and falls by
@@ -38,7 +41,10 @@
  *                         route they do not (their own kernels run).
  *               ADV-PHS   rte: 0 holds the phase at 0, 1 holds it where it is,
  *                         2 .. 63 the LFO 0.05 x 400^((rte - 2) / 61) Hz, 64 ..
- *                         127 the note x 2^((rte - 96) / 12) (0.2 %); dpt: 63
+ *                         127 (S109 P4) the higher of the note x 2^((rte -
+ *                         103) / 12) and 20 Hz x 2^((rte - 63) / 24) (0.2 %);
+ *                         the rate rises at every value for notes 27.5 Hz ..
+ *                         3.52 kHz, and is the note x 4 at 127; dpt: 63
  *                         no sweep, the ends 64 -+ 63 depth into advPhsA[],
  *                         the side below / above 63 (kept at 63), the tap
  *                         blend landing in one block; the response at mix 127
@@ -57,8 +63,8 @@
  *                         passed and the level left then is below -60 dB.
  *               ADV-TUNE  the comb's resonance at full feedback is within 3
  *                         cents of f from 41.2 Hz to 3.52 kHz, both forms.
- *               ADV-OCT   the head's rate is 2^((int + dtn / 100) / 12) (1e-3)
- *                         for int -24 .. +64 and dtn -63 .. +64; at mix 127 a
+ *               ADV-OCT   the head's rate is 2^(advOctSemi[int] / 12) (1e-3)
+ *                         at every int value (S109 P4); at mix 127 a
  *                         220 Hz sine's output has its energy in the half-band
  *                         about 220 r Hz at least 15 dB over the half-band
  *                         about 220 Hz, with no splice click; every form.
@@ -66,15 +72,28 @@
  *                         lgT) 0.967561 a block; the Colloid at its slw law
  *                         (1e-6 octave), slw 0 at once; the first block lands.
  *               ADV-ROUTE in the Colloid's mono route (form 1, L = R in) both
- *                         outputs are equal for every type, and phs / oct
- *                         equal the Alkaline's form bit for bit.
+ *                         outputs are equal for every type, and phs equals
+ *                         the Alkaline's form bit for bit (S109 P4: oct runs
+ *                         the Colloid's own loop in both routes).
+ *               ADV-FUZZ  (S109 P4) fuz 0 writes the ring with the input
+ *                         exactly (the clean shift), every form; mix 0 with
+ *                         any fuz is the input exactly; the shifted voice's
+ *                         THD and level at full fuzz, at the engines' typical
+ *                         peaks (Alkaline 4,700, Colloid 23,000; int 0), within
+ *                         0.5 % and 0.2 dB of the plan's 4.88 % / -1.19 dB and
+ *                         4.64 % / -1.14 dB; the fuzz ramp starts at the last
+ *                         block's end and lands within two blocks.
+ *               ADV-SEMI  (S109 P4) the interval table: semitone s at the
+ *                         value +-round(|s| 63 / 24) from 63 exactly, every s
+ *                         -24 .. +24; rising (strictly but 126 -> 127); the
+ *                         ends -24 / +24, the centre 0.
  *               ADV-INIT  init clears the ring and seeds a dry first block (no
  *                         control yet), every form; tailDone() is 0.
  *               ADV-TEXT  the value texts and the rows' names.
  * Why:        the types' laws as the plans state them
  *             (S109_P2_EXPANDED_ADV_FX.md, S109_P3_FX_FIXES.md), each on the
  *             real source text.
- * Breaks:     tools/dsp_test/Makefile advfx: nine sed breaks, each must fail
+ * Breaks:     tools/dsp_test/Makefile advfx: fourteen sed breaks, each must fail
  *             its own law.
  * Accessors:  make -C tools/dsp_test advfx.
  * Affiliates: modules/chorus.c (the chorus's laws; this file's form).
@@ -106,10 +125,12 @@
 
 #define BLK OUTPUT_DMA_SIZE
 
-enum { G_MIX0, G_MIXR, G_FOLD, G_PHS, G_CMB, G_TUNE, G_OCT, G_SLEW, G_ROUTE, G_INIT, G_TEXT, G_N };
+enum { G_MIX0, G_MIXR, G_FOLD, G_PHS, G_CMB, G_TUNE, G_OCT, G_SLEW, G_ROUTE, G_FUZZ, G_SEMI,
+       G_INIT, G_TEXT, G_N };
 static const char *g_name[G_N] = { "ADV-MIX0 ", "ADV-MIXR ", "ADV-FOLD ", "ADV-PHS  ",
                                    "ADV-CMB  ", "ADV-TUNE ", "ADV-OCT  ", "ADV-SLEW ",
-                                   "ADV-ROUTE", "ADV-INIT ", "ADV-TEXT " };
+                                   "ADV-ROUTE", "ADV-FUZZ ", "ADV-SEMI ", "ADV-INIT ",
+                                   "ADV-TEXT " };
 static unsigned g_fail[G_N];
 
 static void fail(int g, const char *what, double a, double b)
@@ -393,6 +414,19 @@ static void test_fold(void)
 							fail(G_FOLD, "the depth x input gain", s->dEnd, D);
 						if (b < 2u)
 							continue;     /* the depth and the mix settle */
+						if (dpt < ADV_FOLD_FADE) {
+							/* S109 P4: the fade: the share x vol / 16; vol 0 the input */
+							const int32_t want = (int32_t)((32767u * dpt) >> ADV_FOLD_FADE_SH);
+
+							if (s->h.mEnd != want)
+								fail(G_FOLD, "the vol fade's share", s->h.mEnd, want);
+							for (uint32_t i = 0u; dpt == 0u && i < BLK; i++)
+								if (l[i] != l0[i] || r[i] != ((f == F_ALK) ? l0[i] : r0[i])) {
+									fail(G_FOLD, "vol 0 is not the input", kind, f);
+									break;
+								}
+							continue;
+						}
 						for (uint32_t i = 0u; i < BLK; i++) {
 							const double Di = (double)(s->d0 + s->dStep * (int32_t)i) / 8388608.0;
 							const int32_t xr = (f == F_ALK) ? l0[i] : r0[i];
@@ -417,6 +451,31 @@ static void test_fold(void)
 				}
 		}
 	}
+	/* S109 P4: vol 0 is the input exactly whatever the other rows say: every
+	 * kind, form, frq (every 7th), mix 1 / 64 / 127, 8 blocks with a note */
+	for (uint8_t kind = 0u; kind < VOICE_FOLD_COUNT; kind++)
+		for (int f = 0; f < F_N; f++)
+			for (uint32_t v = 0u; v < 128u; v += 7u)
+				for (uint32_t mx = 1u; mx < 128u; mx += 63u) {
+					const adv_fx_type_t *t = advFx_type((uint8_t)(ADV_FX_FOLD_TRI + kind));
+
+					init_form(t, f, 0u);
+					for (uint32_t b = 0u; b < 8u; b++) {
+						int16_t l[BLK], r[BLK], l0[BLK], r0[BLK];
+						adv_fx_ctl_t c = ctl(0u, (uint8_t)v, (uint8_t)mx, 0.0f);
+
+						c.trig = (uint8_t)(b == 0u);
+						fill_in(f, l, r, 32767);
+						memcpy(l0, l, sizeof(l0));
+						memcpy(r0, r, sizeof(r0));
+						run_block(t, f, c, l, r);
+						for (uint32_t i = 0u; i < BLK; i++)
+							if (l[i] != l0[i] || r[i] != ((f == F_ALK) ? l0[i] : r0[i])) {
+								fail(G_FOLD, "vol 0 (the sweep) is not the input", kind, v);
+								break;
+							}
+					}
+				}
 	/* the bias ramps: Tri, dpt 127, a constant in (2,500 on the Alkaline's
 	 * x5 gain, 3,000 on the Colloid's x1: each folds to a different value at
 	 * the two ends), frq 0 then 127 */
@@ -527,10 +586,14 @@ static void test_phs(void)
 
 	/* the rate law */
 	{
+		/* S109 P4: 64 .. 127 the higher of the note x 2^((rte - 103) / 12)
+		 * and the floor 20 x 2^((rte - 63) / 24) */
 		const struct { uint8_t r; float hz; double want; } cases[] = {
 			{ 2u, 220.0f, 0.05 }, { 63u, 220.0f, 20.0 }, { 33u, 220.0f, 0.05 * pow(400.0, 31.0 / 61.0) },
-			{ 96u, 220.0f, 220.0 }, { 108u, 220.0f, 440.0 }, { 127u, 220.0f, 220.0 * pow(2.0, 31.0 / 12.0) },
-			{ 64u, 220.0f, 220.0 * pow(2.0, -32.0 / 12.0) },
+			{ 103u, 220.0f, 220.0 }, { 115u, 220.0f, 440.0 }, { 127u, 220.0f, 880.0 },
+			{ 127u, 440.0f, 1760.0 }, { 127u, 55.0f, 220.0 },
+			{ 64u, 55.0f, 20.0 * pow(2.0, 1.0 / 24.0) }, { 100u, 55.0f, 20.0 * pow(2.0, 37.0 / 24.0) },
+			{ 127u, 27.5f, 20.0 * pow(2.0, 64.0 / 24.0) },
 			{ 127u, 8000.0f, 0.25 * (double)REAL_FS },
 		};
 
@@ -546,9 +609,31 @@ static void test_phs(void)
 			if (fabs(got / want - 1.0) > 2e-3)
 				fail(G_PHS, "the rate law (Hz)", got, want);
 		}
+		/* the rate rises at every value, for every note (S109 P4) */
+		{
+			static const float notes[] = { 27.5f, 41.2f, 55.0f, 82.4f, 110.0f, 220.0f, 440.0f,
+			                                880.0f, 1760.0f, 2637.0f, 3520.0f };
+
+			for (uint32_t k = 0u; k < sizeof(notes) / sizeof(notes[0]); k++) {
+				double last = 0.0;
+
+				for (uint32_t r = 2u; r < 128u; r++) {
+					adv_fx_ctl_t c = ctl(100u, (uint8_t)r, 127u, notes[k]);
+					double hz;
+
+					t->init(unit, 1u, 0u);
+					c.form = 1u;
+					t->control(unit, &c);
+					hz = (double)s->inc * fsp / 4294967296.0;
+					if (hz < last * (1.0 - 1e-6))
+						fail(G_PHS, "the rate falls (Hz, note)", hz, notes[k]);
+					last = hz;
+				}
+			}
+		}
 		/* the Colloid's tuned rate: the note formula, A4 at the fine centre */
 		{
-			adv_fx_ctl_t c = ctl(100u, 96u, 127u, 0.0f);
+			adv_fx_ctl_t c = ctl(100u, 103u, 127u, 0.0f);
 			const double want = 440.0 * (double)midiPitch_detune(63u);
 			double got;
 
@@ -877,6 +962,14 @@ static double band_energy(const double *x, uint32_t n, double fa, double fb)
 	return e;
 }
 
+/* the int value (byte - 63) of semitone st (S109 P4): +-round(|st| 63 / 24) */
+static int oct_value(int st)
+{
+	const int a = (int)floor((double)((st < 0) ? -st : st) * 63.0 / 24.0 + 0.5);
+
+	return (st < 0) ? -a : a;
+}
+
 /* head 1's read position moves r ring samples per ring sample, away from a
  * splice */
 static double head_rate(int32_t dph)
@@ -896,18 +989,18 @@ static void test_oct(void)
 	static double out[BLK * 256u];
 	const double f0 = 220.0;
 
-	/* the head's rate after the first block (which lands) */
-	for (int st = -24; st <= 64; st += (st < 24) ? 1 : 8)
-		for (int dc = -63; dc <= 64; dc += 127) {
-			const double r = pow(2.0, ((double)st + 0.01 * (double)dc) / 12.0);
-			adv_fx_ctl_t c = ctl((uint8_t)(63 + st), (uint8_t)(63 + dc), 127u, 0.0f);
+	/* the head's rate after the first block (which lands), every int value
+	 * (S109 P4: the table; ADV-SEMI checks the table itself) */
+	for (uint32_t d = 0u; d < 128u; d++) {
+		const double r = pow(2.0, (double)advOctSemi[d] / 12.0);
+		adv_fx_ctl_t c = ctl((uint8_t)d, 0u, 127u, 0.0f);
 
-			t->init(unit, 1u, 0u);
-			c.form = 1u;
-			t->control(unit, &c);
-			if (fabs(head_rate(s->dph) - r) > 1e-3 * fmax(r, 1.0))
-				fail(G_OCT, "head rate", head_rate(s->dph), r);
-		}
+		t->init(unit, 1u, 0u);
+		c.form = 1u;
+		t->control(unit, &c);
+		if (fabs(head_rate(s->dph) - r) > 1e-3 * fmax(r, 1.0))
+			fail(G_OCT, "head rate", head_rate(s->dph), r);
+	}
 	/* the shifted band and no splice click, every form */
 	{
 		static const int stops[] = { -24, -12, -5, 7, 12, 19, 24 };
@@ -915,7 +1008,7 @@ static void test_oct(void)
 		for (int f = 0; f < F_N; f++)
 			for (uint32_t k = 0u; k < sizeof(stops) / sizeof(stops[0]); k++) {
 				const double r = pow(2.0, (double)stops[k] / 12.0);
-				const adv_fx_ctl_t c = ctl((uint8_t)(63 + stops[k]), 63u, 127u, 0.0f);
+				const adv_fx_ctl_t c = ctl((uint8_t)(63 + oct_value(stops[k])), 0u, 127u, 0.0f);
 				uint32_t n = 0u;
 				double ph = 0.0;
 
@@ -972,7 +1065,7 @@ static void test_slew(void)
 
 		t->init(unit, 1u, 0u);
 		{
-			adv_fx_ctl_t c = ctl(63u, 63u, 127u, 0.0f);
+			adv_fx_ctl_t c = ctl(63u, 0u, 127u, 0.0f);
 
 			c.form = 1u;
 			t->control(unit, &c);
@@ -980,8 +1073,8 @@ static void test_slew(void)
 		if (s->lg != 0.0f)
 			fail(G_SLEW, "alx: the first block lands", s->lg, 0.0);
 		for (uint32_t b = 0u; b < 300u; b++) {
-			adv_fx_ctl_t c = ctl(75u, 13u, 127u, 0.0f);   /* +12 st, -50 cents */
-			const double lgT = (12.0 - 0.5) / 12.0;
+			adv_fx_ctl_t c = ctl((uint8_t)(63 + oct_value(12)), 0u, 127u, 0.0f);   /* +12 st */
+			const double lgT = 1.0;
 
 			c.form = 1u;
 			c.slew = 0u;     /* the Alkaline ignores it */
@@ -1002,13 +1095,13 @@ static void test_slew(void)
 
 			t->init(unit, 0u, 0u);
 			{
-				adv_fx_ctl_t c = ctl(63u, 63u, 127u, 0.0f);
+				adv_fx_ctl_t c = ctl(63u, 0u, 127u, 0.0f);
 
 				c.slew = slws[k];
 				t->control(unit, &c);
 			}
 			for (uint32_t b = 0u; b < 400u; b++) {
-				adv_fx_ctl_t c = ctl((b < 200u) ? 39u : 70u, 63u, 127u, 0.0f);   /* -24, then +7 */
+				adv_fx_ctl_t c = ctl((uint8_t)(63 + oct_value((b < 200u) ? -24 : 7)), 0u, 127u, 0.0f);
 				const double lgT = ((b < 200u) ? -24.0 : 7.0) / 12.0;
 				const double dl = lgT - lg;
 
@@ -1027,7 +1120,7 @@ static void test_route(void)
 {
 	for (uint8_t fx = ADV_FX_PHASER; fx < ADV_FX_COUNT; fx++) {
 		const adv_fx_type_t *t = advFx_type(fx);
-		const int same = (fx == ADV_FX_PHASER || fx == ADV_FX_OCTAVE);
+		const int same = (fx == ADV_FX_PHASER);   /* S109 P4: oct runs the Colloid's own loop */
 		static int16_t ya[BLK * 64u], yb[BLK * 64u];
 
 		for (int k = 0; k < 2; k++) {
@@ -1054,6 +1147,147 @@ static void test_route(void)
 		if (same && memcmp(ya, yb, sizeof(ya)) != 0)
 			fail(G_ROUTE, "clx-m is not the Alkaline's form", fx, 0);
 	}
+}
+
+/* -------------------------------------------------------------- ADV-FUZZ */
+static double fz_y[BLK * 400u];
+
+/* the shifted voice's THD (h2 .. h9) and fundamental, int 0 (a delay), mix
+ * 127, a 441.08 Hz sine (100 samples a cycle) of peak a */
+static void fuzz_thd(int f, double a, uint8_t fz, double *thd, double *h1)
+{
+	const adv_fx_type_t *t = advFx_type(ADV_FX_OCTAVE);
+	const double f0 = (double)REAL_FS / 100.0;
+	uint32_t n = 0u;
+	double ph = 0.0, hh = 0.0;
+
+	init_form(t, f, 0u);
+	for (uint32_t b = 0u; b < 400u; b++) {
+		int16_t l[BLK], r[BLK];
+
+		for (uint32_t i = 0u; i < BLK; i++) {
+			l[i] = (int16_t)lrint(a * sin(ph));
+			r[i] = l[i];
+			ph += 2.0 * M_PI / 100.0;
+		}
+		run_block(t, f, ctl(63u, fz, 127u, 0.0f), l, r);
+		if (b >= 100u)
+			for (uint32_t i = 0u; i < BLK; i++)
+				fz_y[n++] = (double)l[i];
+	}
+	n = (n / 100u) * 100u;
+	*h1 = tone_amp(fz_y, n, f0);
+	for (int h = 2; h <= 9; h++) {
+		const double ah = tone_amp(fz_y, n, f0 * h);
+
+		hh += ah * ah;
+	}
+	*thd = 100.0 * sqrt(hh) / *h1;
+}
+
+static void test_fuzz(void)
+{
+	const adv_fx_type_t *t = advFx_type(ADV_FX_OCTAVE);
+	const AdvOct *s = ADV_STATE(AdvOct, unit);
+
+	for (int f = 0; f < F_N; f++) {
+		/* fuz 0: the ring holds the input exactly (the clean shift) */
+		init_form(t, f, 0u);
+		for (uint32_t b = 0u; b < 16u; b++) {
+			int16_t l[BLK], r[BLK], l0[BLK], r0[BLK];
+			const uint32_t w0 = s->w;
+
+			fill_in(f, l, r, 32767);
+			memcpy(l0, l, sizeof(l0));
+			memcpy(r0, r, sizeof(r0));
+			run_block(t, f, ctl((uint8_t)(rnd() & 127u), 0u, (uint8_t)(rnd() & 127u), 0.0f), l, r);
+			for (uint32_t i = 0u; i < BLK / 2u; i++) {
+				const int32_t want = (f == F_ALK) ? ((l0[2u * i] + l0[2u * i + 1u]) >> 1)
+				    : ((l0[2u * i] + l0[2u * i + 1u] + r0[2u * i] + r0[2u * i + 1u]) >> 2);
+
+				if (unit[(w0 + i) & (ADV_OCT_RING - 1u)] != want) {
+					fail(G_FUZZ, "fuz 0: the ring is not the input", f, i);
+					break;
+				}
+			}
+		}
+		/* mix 0 with any fuz: the input exactly */
+		init_form(t, f, 0u);
+		for (uint32_t b = 0u; b < 64u; b++) {
+			int16_t l[BLK], r[BLK], l0[BLK], r0[BLK];
+
+			fill_in(f, l, r, 30000);
+			memcpy(l0, l, sizeof(l0));
+			memcpy(r0, r, sizeof(r0));
+			run_block(t, f, ctl((uint8_t)(rnd() & 127u), (uint8_t)(64u + (rnd() & 63u)), 0u, 0.0f), l, r);
+			for (uint32_t i = 0u; i < BLK; i++)
+				if (l[i] != l0[i] || r[i] != ((f == F_ALK) ? l0[i] : r0[i])) {
+					fail(G_FUZZ, "mix 0 with fuzz is not the input", f, i);
+					break;
+				}
+		}
+	}
+	/* the strength at the typical peaks (S109_P4_TWEAKS.md §3.2) */
+	{
+		static const struct { int f; double a, thd, db; } c[] = {
+			{ F_ALK, 4700.0, 4.88, -1.19 }, { F_COL, 23000.0, 4.64, -1.14 } };
+
+		for (uint32_t k = 0u; k < 2u; k++) {
+			double thd0, a0, thd, a1;
+
+			fuzz_thd(c[k].f, c[k].a, 0u, &thd0, &a0);
+			fuzz_thd(c[k].f, c[k].a, 127u, &thd, &a1);
+			printf("  fuzz %s peak %.0f: THD %.2f %% (fuz 0: %.2f %%), level %+.2f dB\n", f_name[c[k].f],
+			       c[k].a, thd, thd0, 20.0 * log10(a1 / a0));
+			if (thd0 > 0.05)
+				fail(G_FUZZ, "fuz 0 is not clean (THD %)", thd0, 0.05);
+			if (fabs(thd - c[k].thd) > 0.5)
+				fail(G_FUZZ, "the THD at full fuzz (%)", thd, c[k].thd);
+			if (fabs(20.0 * log10(a1 / a0) - c[k].db) > 0.2)
+				fail(G_FUZZ, "the level at full fuzz (dB)", 20.0 * log10(a1 / a0), c[k].db);
+		}
+	}
+	/* the ramp: starts at the last end, lands within two blocks, both engines */
+	for (uint32_t mono = 0u; mono < 2u; mono++)
+		for (uint32_t v = 0u; v < 128u; v += 9u) {
+			const int32_t fq = (int32_t)(bbdMixGain[v] >> 16);
+			const int32_t kT = mono ? fq : -((fq * 2) / 3);
+			int32_t k0;
+
+			t->init(unit, (uint8_t)mono, 0u);
+			for (int b = 0; b < 3; b++) {
+				adv_fx_ctl_t c = ctl(63u, 127u, 127u, 0.0f);
+
+				c.form = (uint8_t)mono;
+				t->control(unit, &c);
+			}
+			k0 = s->kEnd;
+			for (int b = 0; b < 2; b++) {
+				adv_fx_ctl_t c = ctl(63u, (uint8_t)v, 127u, 0.0f);
+
+				c.form = (uint8_t)mono;
+				t->control(unit, &c);
+				if (s->k0 != ((abs(kT - k0) < 16) ? kT : k0))
+					fail(G_FUZZ, "the fuzz ramp does not start at the last end", s->k0, k0);
+				k0 = s->kEnd;
+			}
+			if (s->kEnd != kT)
+				fail(G_FUZZ, "the fuzz ramp not landed in two blocks", s->kEnd, kT);
+		}
+}
+
+/* -------------------------------------------------------------- ADV-SEMI */
+static void test_semi(void)
+{
+	for (int st = -24; st <= 24; st++)
+		if (advOctSemi[63 + oct_value(st)] != (float)st)
+			fail(G_SEMI, "a semitone off its value", advOctSemi[63 + oct_value(st)], st);
+	for (uint32_t d = 0u; d < 127u; d++)
+		if (!(advOctSemi[d + 1u] > advOctSemi[d]) && d != 126u)
+			fail(G_SEMI, "the table does not rise", d, advOctSemi[d]);
+	if (advOctSemi[0] != -24.0f || advOctSemi[126] != 24.0f || advOctSemi[127] != 24.0f ||
+	    advOctSemi[63] != 0.0f)
+		fail(G_SEMI, "the ends or the centre", advOctSemi[0], advOctSemi[127]);
 }
 
 /* -------------------------------------------------------------- ADV-INIT */
@@ -1121,14 +1355,11 @@ static void test_text(void)
 	expect_text(ADV_FX_PHASER, ADVFX_ROW_DPT, 63u, "  0");
 	expect_text(ADV_FX_PHASER, ADVFX_ROW_DPT, 0u, "-63");
 	expect_text(ADV_FX_PHASER, ADVFX_ROW_DPT, 127u, "+64");
-	expect_text(ADV_FX_PHASER, ADVFX_ROW_RTE, 0u, "rst");
-	expect_text(ADV_FX_PHASER, ADVFX_ROW_RTE, 1u, "hld");
-	expect_text(ADV_FX_PHASER, ADVFX_ROW_RTE, 2u, "  2");
+	expect_text(ADV_FX_PHASER, ADVFX_ROW_RTE, 0u, "  0");     /* S109 P4: plain */
+	expect_text(ADV_FX_PHASER, ADVFX_ROW_RTE, 1u, "  1");
 	expect_text(ADV_FX_PHASER, ADVFX_ROW_RTE, 63u, " 63");
-	expect_text(ADV_FX_PHASER, ADVFX_ROW_RTE, 64u, "-32");
-	expect_text(ADV_FX_PHASER, ADVFX_ROW_RTE, 96u, "  0");
-	expect_text(ADV_FX_PHASER, ADVFX_ROW_RTE, 101u, " +5");
-	expect_text(ADV_FX_PHASER, ADVFX_ROW_RTE, 127u, "+31");
+	expect_text(ADV_FX_PHASER, ADVFX_ROW_RTE, 64u, " 64");
+	expect_text(ADV_FX_PHASER, ADVFX_ROW_RTE, 127u, "127");
 	expect_text(ADV_FX_PHASER, ADVFX_ROW_MIX, 100u, "100");
 	expect_text(ADV_FX_COMB, ADVFX_ROW_DPT, 63u, "  0");
 	expect_text(ADV_FX_COMB, ADVFX_ROW_DPT, 0u, "-63");
@@ -1140,14 +1371,14 @@ static void test_text(void)
 	expect_text(ADV_FX_OCTAVE, ADVFX_ROW_DPT, 51u, "-12");
 	expect_text(ADV_FX_OCTAVE, ADVFX_ROW_DPT, 70u, " +7");
 	expect_text(ADV_FX_OCTAVE, ADVFX_ROW_DPT, 127u, "+64");
-	expect_text(ADV_FX_OCTAVE, ADVFX_ROW_RTE, 0u, "-63");
-	expect_text(ADV_FX_OCTAVE, ADVFX_ROW_RTE, 58u, " -5");
+	expect_text(ADV_FX_OCTAVE, ADVFX_ROW_RTE, 0u, "  0");     /* S109 P4: fuz, plain */
+	expect_text(ADV_FX_OCTAVE, ADVFX_ROW_RTE, 58u, " 58");
 	expect_text(ADV_FX_OCTAVE, ADVFX_ROW_MIX, 127u, "127");
 	expect_name(ADV_FX_PHASER, ADVFX_ROW_MIX, "mix", "Mix");
 	expect_name(ADV_FX_COMB, ADVFX_ROW_RTE, "tun", "Tuning");
 	expect_name(ADV_FX_COMB, ADVFX_ROW_MIX, "mix", "Mix");
 	expect_name(ADV_FX_OCTAVE, ADVFX_ROW_DPT, "int", "Interval");
-	expect_name(ADV_FX_OCTAVE, ADVFX_ROW_RTE, "dtn", "Detune");
+	expect_name(ADV_FX_OCTAVE, ADVFX_ROW_RTE, "fuz", "Fuzz");
 	expect_name(ADV_FX_OCTAVE, ADVFX_ROW_MIX, "mix", "Mix");
 	for (uint8_t k = 0u; k < VOICE_FOLD_COUNT; k++) {
 		const uint8_t fx = (uint8_t)(ADV_FX_FOLD_TRI + k);
@@ -1172,6 +1403,8 @@ int main(void)
 	test_oct();
 	test_slew();
 	test_route();
+	test_fuzz();
+	test_semi();
 	test_init();
 	test_text();
 	for (int g = 0; g < G_N; g++)

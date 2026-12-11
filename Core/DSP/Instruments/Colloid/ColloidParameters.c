@@ -420,6 +420,10 @@ const ParamDescriptor colloid_param_descriptors[] = {
      *   each gives dpt, rte and mix its own meaning, labels and value texts
      *   (advFxTypes[], menu.c menu_fxRow()); the Juno names above show under
      *   chr only. The bytes are shared: a type change keeps them.
+     * S109 P4: phs's rte is a plain 0 .. 127 (0 reset, 1 hold, an LFO,
+     *   then tuned audio rate to the note x 4); oct's rows are int (one
+     *   bipolar interval row, +-2 octaves) and fuz (a subtle saturation of
+     *   the shifted voice); a fold's vol 0 is no effect at all.
      */
     ROW_SELECT_FIXED_SPECIAL("fx_type", CAT_EFFECT, LONG_TYPE, SHORT_FX, ONOFF_TAG_FX_TYPE, fxType, TYPE_UINT8, IM_SPECIAL_FX_TYPE),
     /* S103 P3 A1/A2: fx_rate and fx_mix use the shared SHORT_RTE ("rte")
