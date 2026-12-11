@@ -1,0 +1,31 @@
+# S109 P4 planning: the probe (p4probe.c) on the prototype's AdvFx.c (P3 tree + proto.patch), 2026-12-11.
+== phs rate (Hz) per note: rte 2, 63, 64, 80, 96, 110, 120, 127; first tuned rte; monotonic
+  note    27.5: 0.05 20 20.6 32.7 51.9 77.7 104 127 | tuned from rte -1 | top/note 4.6179 | rising
+  note    41.2: 0.05 20 20.6 32.7 51.9 77.7 110 164.8 | tuned from rte 118 | top/note 4.0000 | rising
+  note    55.0: 0.05 20 20.6 32.7 51.9 82.4 147 220 | tuned from rte 108 | top/note 4.0000 | rising
+  note    82.4: 0.05 20 20.6 32.7 55 123 220 329.6 | tuned from rte 94 | top/note 4.0000 | rising
+  note   110.0: 0.05 20 20.6 32.7 73.4 165 294 440 | tuned from rte 84 | top/note 4.0000 | rising
+  note   220.0: 0.05 20 23.1 58.3 147 330 587 880 | tuned from rte 64 | top/note 4.0000 | rising
+  note   440.0: 0.05 20 46.2 117 294 659 1.17e+03 1760 | tuned from rte 64 | top/note 4.0000 | rising
+  note   880.0: 0.05 20 92.5 233 587 1.32e+03 2.35e+03 3520 | tuned from rte 64 | top/note 4.0000 | rising
+  note  1760.0: 0.05 20 185 466 1.17e+03 2.64e+03 4.7e+03 7040 | tuned from rte 64 | top/note 4.0000 | rising
+  note  2637.0: 0.05 20 277 698 1.76e+03 3.95e+03 7.04e+03 1.055e+04 | tuned from rte 64 | top/note 4.0000 | rising
+  note  3520.0: 0.05 20 370 932 2.35e+03 5.27e+03 9.4e+03 1.103e+04 | tuned from rte 64 | top/note 3.1327 | rising
+  rte text: 0 "  0", 1 "  1", 64 " 64", 127 "127"
+== folds vol 0: 360 runs (8 kinds x 3 forms x frq 0/40/64/100/127 x mix 1/64/127, 8 blocks, trig): 0 samples differ from the input
+  wet share at mix 127 by vol: 0:0 1:2047 2:4095 3:6143 4:8191 8:16383 12:24575 16:32767 20:32767
+== oct: dpt values on an exact semitone 50, all 49 semitones -24..+24 present: yes; head-rate errors over 1e-3: 0
+  text: int 0 "-63", 63 "  0", 127 "+64"; fuz 127 "127"; names int/Interval fuz/Fuzz
+== fuzz: the shifted voice at int 0 (a delay), mix 127, a 441.08 Hz sine: THD (h2..h9) and fundamental vs fuzz 0
+  alx, 4,700 peak (init, -16.9 dBFS)   | fz   0:  0.01% +0.00 dB | fz  32:  1.11% -0.29 dB | fz  64:  2.29% -0.58 dB | fz  96:  3.56% -0.89 dB | fz 127:  4.88% -1.19 dB
+  alx, 9,000 peak (alk_drive 0.5)      | fz   0:  0.00% +0.00 dB | fz  32:  4.57% -0.46 dB | fz  64:  9.67% -0.95 dB | fz  96: 15.40% -1.46 dB | fz 127: 21.64% -1.99 dB
+  alx, 16,000 peak                     | fz   0:  0.00% +0.00 dB | fz  32:  4.06% -1.17 dB | fz  64:  9.50% -2.53 dB | fz  96: 17.14% -4.13 dB | fz 127: 28.22% -6.03 dB
+  clx, 12,000 peak                     | fz   0:  0.00% +0.00 dB | fz  32:  0.28% -0.07 dB | fz  64:  0.57% -0.15 dB | fz  96:  0.86% -0.22 dB | fz 127:  1.15% -0.30 dB
+  clx, 23,000 peak (init, typical)     | fz   0:  0.00% +0.00 dB | fz  32:  1.06% -0.27 dB | fz  64:  2.19% -0.56 dB | fz  96:  3.39% -0.85 dB | fz 127:  4.64% -1.14 dB
+  clx, 32,000 peak                     | fz   0:  0.00% +0.00 dB | fz  32:  2.11% -0.54 dB | fz  64:  4.51% -1.11 dB | fz  96:  7.26% -1.72 dB | fz 127: 10.34% -2.36 dB
+== oct mix 0 with fuzz 127: 0 samples differ from the input (the dry untouched)
+probe: 0 checks failed
+
+# fuzz0_cmp.c, built twice (-DP3=1 on the P3 tree's extracted sources, -DP3=0 on the prototype's): oct at unison
+# (P3 dpt 63 rte 63; P4 dpt 63 fuzz 0), mix 100, noise, 200 blocks on each of alx, clx, clx-m; outputs compared with cmp:
+fuzz 0 at unison: bit-identical to P3, all three forms (76,800 bytes each)

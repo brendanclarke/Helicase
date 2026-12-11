@@ -1,0 +1,56 @@
+# S109 P3: the host suite (make -k -C tools/dsp_test all) on the final source (step 3), 2026-12-10.
+## advfx, fader, chorus
+  phs alx larger chain: 4 notches, contrast 21.3 dB
+  phs alx smaller chain: 2 notches, contrast 20.7 dB
+  phs clx larger chain: 3 notches, contrast 20.9 dB
+  phs clx smaller chain: 2 notches, contrast 20.7 dB
+  phs clx-m larger chain: 4 notches, contrast 21.3 dB
+  phs clx-m smaller chain: 2 notches, contrast 20.7 dB
+advfx ADV-CMB   failures: 0
+advfx ADV-FOLD  failures: 0
+advfx ADV-INIT  failures: 0
+advfx ADV-MIX0  failures: 0
+advfx ADV-MIXR  failures: 0
+advfx ADV-OCT   failures: 0
+advfx ADV-PHS   failures: 0
+advfx ADV-ROUTE failures: 0
+advfx ADV-SLEW  failures: 0
+advfx ADV-TEXT  failures: 0
+advfx ADV-TUNE  failures: 0
+advfx_break_bias: caught (law ADV-FOLD fails as expected)
+advfx_break_cmb: caught (law ADV-CMB fails as expected)
+advfx_break_dir: caught (law ADV-OCT fails as expected)
+advfx_break_fold: caught (law ADV-FOLD fails as expected)
+advfx_break_glide: caught (law ADV-CMB fails as expected)
+advfx_break_mixr: caught (law ADV-MIXR fails as expected)
+advfx_break_oct: caught (law ADV-OCT fails as expected)
+advfx_break_phs: caught (law ADV-PHS fails as expected)
+advfx_break_slew: caught (law ADV-SLEW fails as expected)
+chorus CH-AHALF failures: 0
+chorus CH-ALK   failures: 0
+chorus CH-DPT   failures: 0
+chorus CH-GUARD failures: 0
+chorus CH-HALF  failures: 0
+chorus CH-INIT  failures: 0
+chorus CH-LAW   failures: 0
+chorus CH-MIX0  failures: 0
+chorus CH-SLEW  failures: 0
+chorus CH-SRC   failures: 0
+chorus CH-TAP   failures: 0
+chorus tables OK
+chorus_break_ahalf: caught (law CH-AHALF fails as expected; one post pole fewer)
+chorus_break_guard: caught (law CH-GUARD fails as expected)
+chorus_break_mirror: caught (law CH-SRC fails as expected)
+chorus_break_mix: caught (law CH-MIX0 fails as expected; at cmx 64)
+fader FD-KEEP failures: 0
+fader FD-PRE  failures: 0
+fader_break_pre: caught (law FD-PRE fails as expected)
+## failed targets
+make: *** [alkaline] Error 1
+## the failures in them
+voice_control failures: 0
+voice_control failures: 14
+  AL-OD0 FAIL: golden file missing or short (0, 0)
+AL-OD0: 1 failure(s)
+## reading: voice_control 14 and alkaline AL-OD0 are the suite's known failures (S109 P1 step 0; P2's host.txt).
+## every other target: 116 zero-failure lines, 169 breaks caught; exit 2 from the alkaline target only.

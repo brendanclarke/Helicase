@@ -15,10 +15,13 @@ What:       writes Core/DSP/Instruments/Chorus/BbdChorusTables.h/.c, every
                                0.33 x the MN3009 clock 256 / (2 d / fs),
                                clamped to 5 .. 20 kHz
               bbdMixGain[128]  uint32 the packed dry / wet gains of cmx: low
-                               half gn = round(32768 cos(pi m / 2)) - 32768
-                               (the dry gain less 1, <= 0), high half gw =
-                               round(32767 sin(pi m / 2)), m = i / 127;
-                               entry 0 is exactly (0, 0): the input alone
+                               half gn = -round(32768 m) (the dry gain less
+                               1, <= 0), high half gw = round(32767 m), m =
+                               i / 127: a linear crossfade (S109 P3, the one
+                               mix law of every Advanced effect type; was
+                               equal power, cos / sin); entry 0 is exactly
+                               (0, 0): the input alone; entry 127 is (-32768,
+                               32767): the dry exactly 0
               bbdDrvQ13[128]   int16 round(8192 x 2^(2 i / 127)), capped at
                                32,767: the Alkaline's BBD input gain x1 .. x4
               bbdDrvInvQ15[128] int16 round(32767 x 8192 / bbdDrvQ13[i]): the
@@ -68,8 +71,8 @@ def tables():
     mix = []
     for i in range(N):
         m = i / 127.0
-        gn = int(round(32768.0 * math.cos(math.pi * m / 2.0))) - 32768
-        gw = int(round(32767.0 * math.sin(math.pi * m / 2.0)))
+        gn = -int(round(32768.0 * m))
+        gw = int(round(32767.0 * m))
         if i == 0:
             gn, gw = 0, 0
         mix.append(((gw & 0xFFFF) << 16) | (gn & 0xFFFF))

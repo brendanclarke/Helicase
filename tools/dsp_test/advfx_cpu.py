@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Advanced effect types' cost against the chorus, per engine (S109 P2).
+"""The Advanced effect types' cost against the chorus, per engine (S109 P2; S109 P3).
 
 What:       from the linked firmware ELF, each type's per-sample cost on each
             engine:
@@ -24,9 +24,20 @@ What:       from the linked firmware ELF, each type's per-sample cost on each
             call), so leaving both out understates the chorus, not the types
             (measured on the disassembly: baselines/s109/p2/advfx_cpu.txt).
             Prints the chorus and every type on both engines.
+            S109 P3: three forms, alx (the Alkaline), clx (the Colloid in a
+            stereo route) and clx-m (the Colloid in a mono route, form 1),
+            each against its engine's chorus (the Colloid's chorus runs its
+            one form in both routes). A form's render may be an entry (the
+            function the dispatch helper calls: the Colloid's per-row
+            wrapper, which picks the form) and a loop function it calls; the
+            cost then counts both functions' per-block paths and the loop
+            function's loops. The controls must call nothing (asserted: a
+            call's cost would be missing).
 Why:        the Advanced slot is charged for its dearest type; S109 P2 adds
             four types under the rule that none costs more than the chorus on
-            its engine (constant CPU, no new charge).
+            its engine (constant CPU, no new charge); S109 P3 replaces fld
+            with the Drum's eight fold types and reworks phs / cmb / oct
+            under the same rule.
 Inputs:     --elf PATH.
 Outputs:    one line per engine and type; exit 1 when a type exceeds the
             chorus on its engine, or a function's loop count is not the one
@@ -48,18 +59,46 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CHORUS_H = os.path.join(HERE, '..', '..', 'Core', 'DSP', 'Instruments', 'Chorus',
                         'BbdChorus.h')
 
-# (type, mono render, stereo render, control, loops expected (mono, stereo),
-#  output samples per pass (mono, stereo)): AdvFx.c
-TYPES = (
-    ('fld', 'adv_fldRenderMono', 'adv_fldRenderStereo', 'adv_fldControl', (1, 1), (1, 1)),
-    ('phs', 'adv_phsRenderMono', 'adv_phsRenderStereo', 'adv_phsControl', (1, 1), (1, 1)),
-    ('cmb', 'adv_cmbRenderMono', 'adv_cmbRenderStereo', 'adv_cmbControl', (1, 1), (1, 2)),
-    ('oct', 'adv_octRenderMono', 'adv_octRenderStereo', 'adv_octControl', (1, 1), (2, 2)),
-)
+# (type, control, {form: (entry, loop function, loops expected, output
+#  samples per pass)}): AdvFx.c. The entry is what the dispatch helper
+# calls; the loop function runs the frame loop (the entry itself, or the
+# function a Colloid wrapper calls for that form).
+PHS = ('phs', 'adv_phsControl', {
+    'alx': ('adv_phsRenderMono', 'adv_phsRenderMono', 1, 2),
+    'clx': ('adv_phsRenderStereo', 'adv_phsLoopStereo', 1, 2),
+    'clx-m': ('adv_phsRenderStereo', 'adv_phsRenderMono', 1, 2)})
+CMB = ('cmb', 'adv_cmbControl', {
+    'alx': ('adv_cmbRenderMono', 'adv_cmbRenderMono', 1, 1),
+    'clx': ('adv_cmbRenderStereo', 'adv_cmbRenderStereo', 1, 2),
+    'clx-m': ('adv_cmbRenderStereo', 'adv_cmbRenderStereo', 1, 2)})
+OCT = ('oct', 'adv_octControl', {
+    'alx': ('adv_octRenderMono', 'adv_octRenderMono', 1, 2),
+    'clx': ('adv_octRenderStereo', 'adv_octLoopStereo', 1, 2),
+    'clx-m': ('adv_octRenderStereo', 'adv_octRenderMono', 1, 2)})
+
+
+def fold(name, kernel, stereo):
+    """A fold row: the one-channel loop adv_fold<kernel>Mono on the
+    Alkaline and the Colloid's mono route, the stereo loop adv_fold<stereo>
+    Stereo (the kernel, or its fallback) in the Colloid's stereo route."""
+    mono, col = f'adv_fold{kernel}Mono', f'adv_fold{kernel}Col'
+    return (name, 'adv_foldControl', {
+        'alx': (mono, mono, 1, 1),
+        'clx': (col, f'adv_fold{stereo}Stereo', 1, 1),
+        'clx-m': (col, mono, 1, 1)})
+
+
+TYPES = (PHS, CMB, OCT,
+         fold('Tri', 'Tri', 'Tri'), fold('TrD', 'Tri', 'Tri'),
+         fold('Sin', 'Sin', 'Tri'), fold('SnD', 'Sin', 'Tri'),
+         fold('Asn', 'Asn', 'Tri'), fold('Chb', 'Chb', 'Chb'),
+         fold('TrI', 'Tri', 'Tri'), fold('Fd2', 'Fd2', 'Tri'))
 HELPERS = {
     'alx': ('instrumentManager_advFxControlAlk', 'instrumentManager_advFxRenderAlk'),
     'clx': ('instrumentManager_advFxControlCol', 'instrumentManager_advFxRenderCol'),
+    'clx-m': ('instrumentManager_advFxControlCol', 'instrumentManager_advFxRenderCol'),
 }
+ENGINE = {'alx': 'alx', 'clx': 'clx', 'clx-m': 'clx'}
 
 
 def define(name):
@@ -129,24 +168,29 @@ def main():
           f'{block(a.elf, "bbdChorus_renderAlkaline")}) / {FRAMES} = {chr_a:.2f}')
     print(f'clx chr: loops max({ch[0]}+{ch[3]}, {ch[1]}+{ch[2]}) / {rate_c:g} + (control {ctl} '
           f'+ render {block(a.elf, "bbdChorus_renderColloid")}) / {FRAMES} = {chr_c:.2f}')
-    for name, mono, stereo, control, want, rate in TYPES:
-        c = block(a.elf, control)
-        for eng, fn, k, n in (('alx', mono, 0, want[0]), ('clx', stereo, 1, want[1])):
+    for name, control, forms in TYPES:
+        c, calls = B.block_path(a.elf, control)
+        if calls:
+            print(f'{name}: {control} calls {calls}: their cost is not counted')
+            fail = True
+        for form, (entry, fn, n, rate) in forms.items():
             lp = loops(a.elf, fn)
             if len(lp) != n:
-                print(f'{eng} {name}: {fn} has {len(lp)} loops, not {n}')
+                print(f'{form} {name}: {fn} has {len(lp)} loops, not {n}')
                 fail = True
                 continue
-            hc, hr = (block(a.elf, h) for h in HELPERS[eng])
-            rb = block(a.elf, fn)
-            nd = divides(a.elf, control) + divides(a.elf, fn)
-            total = (sum(lp) / rate[k] + (c + rb + hc + hr) / FRAMES
+            hc, hr = (block(a.elf, h) for h in HELPERS[form])
+            rb = block(a.elf, entry) + (block(a.elf, fn) if fn != entry else 0)
+            nd = divides(a.elf, control) + divides(a.elf, entry) \
+                + (divides(a.elf, fn) if fn != entry else 0)
+            total = (sum(lp) / rate + (c + rb + hc + hr) / FRAMES
                      + nd * VDIV_CYCLES / FRAMES)
+            budget = chorus[ENGINE[form]]
             note = ''
-            if total > chorus[eng]:
-                note = f'  OVER the chorus ({chorus[eng]:.2f})'
+            if total > budget:
+                note = f'  OVER the chorus ({budget:.2f})'
                 fail = True
-            print(f'{eng} {name}: loops {"+".join(map(str, lp))} / {rate[k]} + (control {c} '
+            print(f'{form} {name}: loops {"+".join(map(str, lp))} / {rate} + (control {c} '
                   f'+ render {rb} + dispatch {hc}+{hr}) / {FRAMES}'
                   f' + {nd} VDIV x {VDIV_CYCLES} / {FRAMES} = {total:.2f}{note}')
     sys.exit(1 if fail else 0)

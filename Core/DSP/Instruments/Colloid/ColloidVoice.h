@@ -602,6 +602,17 @@ typedef struct ColloidVoiceStruct
 	uint8_t  fxRate;
 	uint8_t  fxDepth;
 	uint8_t  fxMix;
+	/*
+	 * S109 P3: a note started since the effect's last block.
+	 * What:       set to 1 by Colloid_triggerVoice() (every trigger, a legato
+	 *             one included); read and cleared by the clx effect control
+	 *             (InstrumentManager.c instrumentManager_advFxControlCol()),
+	 *             which passes it as adv_fx_ctl_t.trig.
+	 * Why:        the Drum's decaying folds (TrD, SnD) restart their decay on
+	 *             each note; pitchJump marks only the first trigger after init.
+	 * RAM:        1 B (+ padding) in the slot reserve, appended.
+	 */
+	uint8_t  fxTrig;
 } ColloidVoice;
 
 /*

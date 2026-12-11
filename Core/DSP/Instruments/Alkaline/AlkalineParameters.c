@@ -321,8 +321,9 @@ const ParamDescriptor alkaline_param_descriptors[] = {
      *   gone: the wet's cutoff is fixed (BBD_ALK_TONE, 9 kHz), the BBD
      *   input drive follows the post-filter drive (instrument_drive,
      *   vcaDrive) and the width follows dpt (BBD_ALK_WIDTH(), BbdChorus.h).
-     * S109 P2: fx also selects fld phs cmb oct (AdvFx.c), each with its own
-     *   dpt / rte / mix meaning, labels and value texts (advFxTypes[]).
+     * S109 P2 / P3: fx also selects phs cmb oct and the Drum's eight folds
+     *   (AdvFx.c), each with its own dpt / rte / mix meaning, labels and
+     *   value texts (advFxTypes[]).
      */
     ROW_SELECT_FIXED_SPECIAL("fx_type", CAT_EFFECT, LONG_TYPE, SHORT_FX, ONOFF_TAG_FX_TYPE, fxType, TYPE_UINT8, IM_SPECIAL_FX_TYPE),
     /* S103 P3 A1/A2: fx_rate and fx_mix use the shared SHORT_RTE ("rte")

@@ -14101,7 +14101,7 @@ _Static_assert((sizeof(katPolarityNames) / sizeof(katPolarityNames[0])) - 1u == 
                "katPolarityNames must list + and -");
 /* S099 P1: the chorus lists name every stored value (BbdChorus.h). */
 _Static_assert((sizeof(fxTypeNames) / sizeof(fxTypeNames[0])) - 1u == ADV_FX_COUNT,
-               "fxTypeNames must list off chr fld phs cmb oct (ADV_FX_*)");
+               "fxTypeNames must list off chr phs cmb oct and the eight folds (ADV_FX_*)");
 /* S099 P2: dpt names its first three values, the Juno modes (BBD_DPT_*). */
 _Static_assert((sizeof(fxDepthNames) / sizeof(fxDepthNames[0])) - 1u == BBD_DPT_VAR,
                "fxDepthNames must name dpt 0 .. BBD_DPT_VAR - 1 (I II 1+2)");

@@ -1,0 +1,44 @@
+# S109 P4 planning: advfx_cpu.py on the prototype image (P3 tree + proto.patch, make -B all then make all), 2026-12-11.
+alx chr: loops 33+33+17 / 2 + (control 137 + render 58) / 32 = 47.59
+clx chr: loops max(52+29, 41+39) / 2 + (control 137 + render 63) / 32 = 46.75
+alx phs: loops 74 / 2 + (control 161 + render 38 + dispatch 38+11) / 32 + 0 VDIV x 14 / 32 = 44.75
+clx phs: loops 73 / 2 + (control 161 + render 46 + dispatch 44+15) / 32 + 0 VDIV x 14 / 32 = 44.81
+clx-m phs: loops 74 / 2 + (control 161 + render 45 + dispatch 44+15) / 32 + 0 VDIV x 14 / 32 = 45.28
+alx cmb: loops 37 / 1 + (control 220 + render 32 + dispatch 38+11) / 32 + 2 VDIV x 14 / 32 = 47.28
+clx cmb: loops 68 / 2 + (control 220 + render 39 + dispatch 44+15) / 32 + 2 VDIV x 14 / 32 = 44.81
+clx-m cmb: loops 68 / 2 + (control 220 + render 39 + dispatch 44+15) / 32 + 2 VDIV x 14 / 32 = 44.81
+alx oct: loops 78 / 2 + (control 137 + render 30 + dispatch 38+11) / 32 + 0 VDIV x 14 / 32 = 45.75
+clx oct: loops 77 / 2 + (control 137 + render 33 + dispatch 44+15) / 32 + 0 VDIV x 14 / 32 = 45.66
+clx-m oct: loops 77 / 2 + (control 137 + render 33 + dispatch 44+15) / 32 + 0 VDIV x 14 / 32 = 45.66
+alx Tri: loops 20 / 1 + (control 176 + render 9 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 29.06
+clx Tri: loops 31 / 1 + (control 176 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.53
+clx-m Tri: loops 20 / 1 + (control 176 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 29.50
+alx TrD: loops 20 / 1 + (control 176 + render 9 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 29.06
+clx TrD: loops 31 / 1 + (control 176 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.53
+clx-m TrD: loops 20 / 1 + (control 176 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 29.50
+alx Sin: loops 31 / 1 + (control 176 + render 13 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 40.19
+clx Sin: loops 31 / 1 + (control 176 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.53
+clx-m Sin: loops 31 / 1 + (control 176 + render 17 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.62
+alx SnD: loops 31 / 1 + (control 176 + render 13 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 40.19
+clx SnD: loops 31 / 1 + (control 176 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.53
+clx-m SnD: loops 31 / 1 + (control 176 + render 17 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.62
+alx Asn: loops 29 / 1 + (control 176 + render 12 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 38.16
+clx Asn: loops 31 / 1 + (control 176 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.53
+clx-m Asn: loops 29 / 1 + (control 176 + render 16 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 38.59
+alx Chb: loops 21 / 1 + (control 176 + render 11 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 30.12
+clx Chb: loops 34 / 1 + (control 176 + render 16 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 43.59
+clx-m Chb: loops 21 / 1 + (control 176 + render 15 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 30.56
+alx TrI: loops 20 / 1 + (control 176 + render 9 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 29.06
+clx TrI: loops 31 / 1 + (control 176 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.53
+clx-m TrI: loops 20 / 1 + (control 176 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 29.50
+alx Fd2: loops 27 / 1 + (control 176 + render 9 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 36.06
+clx Fd2: loops 31 / 1 + (control 176 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.53
+clx-m Fd2: loops 27 / 1 + (control 176 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 36.50
+# the other gates on the prototype image, against the P3 final image (step3):
+elf_loops (UI-OS set, against P3 final): 185 baseline loops, 185 exact, 0 renamed, 0 missing; 185 loops now
+UI-OS paths: identical to P3 final
+elf_p4_check: 84/84 exact; elf_hotloops: 37 hot loops equal
+elf_s099_check: 16/16 exact
+mixer_calcNextSampleBlock: per-block longest 773
+pwm6-par 400.8; clx-pwm6-par 447.6; katran 376.2; crumpbit 183.6 / 203.6
+Flash : 705,788 B (P3 final 705,236: +552)

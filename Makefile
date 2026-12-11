@@ -444,9 +444,10 @@ $(BUILD)/Core/DSP/Instruments/Chorus/BbdChorus.o: Core/DSP/Instruments/Chorus/Bb
 $(BUILD)/Core/DSP/Instruments/Chorus/BbdChorusTables.o: Core/DSP/Instruments/Chorus/BbdChorusTables.c | $(BUILD)
 	@mkdir -p $(dir $@)
 	$(CC) -c $(CFLAGS_DSP) $< -o $@ -fno-lto
-# S109 P2: the Advanced effect table and its types (AdvFx.c: fld phs cmb
-# oct) and their tables: DSP, -fno-lto for the chorus's reason above (their
-# entry points are indirect calls from InstrumentManager's noinline helpers).
+# S109 P2: the Advanced effect table and its types (AdvFx.c: phs cmb oct and,
+# since S109 P3, the Drum's eight fold types) and their tables: DSP, -fno-lto
+# for the chorus's reason above (their entry points are indirect calls from
+# InstrumentManager's noinline helpers).
 $(BUILD)/Core/DSP/Instruments/Chorus/AdvFx.o: Core/DSP/Instruments/Chorus/AdvFx.c | $(BUILD)
 	@mkdir -p $(dir $@)
 	$(CC) -c $(CFLAGS_DSP) $< -o $@ -fno-lto

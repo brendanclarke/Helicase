@@ -3183,14 +3183,19 @@ void instrumentManager_recalcSlotFilter(uint8_t slot)
 }
 
 /*
- * The Advanced types' table path (S109 P2): fld phs cmb oct.
+ * The Advanced types' table path (S109 P2; S109 P3: phs cmb oct and the
+ * Drum's eight folds).
  *
  * What:       the block's control record (AdvFx.h adv_fx_ctl_t) from the
  *             voice, then the type's control (advFxTypes[fxType].control);
  *             the type's render (renderMono / renderStereo). The Alkaline's
  *             hz is osc.freq (set by the async just run: slide and Tuning
- *             in); the Colloid's is 0 (the comb takes the note formula; its
- *             slew is per oscillator).
+ *             in); the Colloid's is 0 (the note formula; its slew is per
+ *             oscillator). S109 P3: form (the Alkaline always 1; the Colloid
+ *             1 in a mono route, rte a filter type, where its two outputs are
+ *             the same signal: the one-channel forms; 0 under str), slew (the
+ *             Colloid's slw: the shifter's glide), trig (the voice's fxTrig,
+ *             read and cleared here: a note started since the last block).
  * Why:        noinline: the record and the indirect call stay out of
  *             instrumentManager_calcSlotAsync() and mixer_calcNextSampleBlock()
  *             (where the sync renders are inlined): those two only gain a
@@ -3204,16 +3209,20 @@ static __attribute__((noinline)) void instrumentManager_advFxControlAlk(Alkaline
 {
     const adv_fx_ctl_t ctl = { alk->osc.freq, alk->fxDepth, alk->fxRate, alk->fxMix,
                                Alkaline_isQuiet(alk), alk->vcaDrive, alk->note,
-                               alk->osc.midiFreq };
+                               alk->osc.midiFreq, 1u, 0u, alk->fxTrig };
 
+    alk->fxTrig = 0u;
     advFx_type(alk->fxType)->control(alk->choUnit, &ctl);
 }
 
 static __attribute__((noinline)) void instrumentManager_advFxControlCol(ColloidVoice *col)
 {
     const adv_fx_ctl_t ctl = { 0.0f, col->fxDepth, col->fxRate, col->fxMix,
-                               Colloid_isQuiet(col), 0u, col->note, col->osc.midiFreq };
+                               Colloid_isQuiet(col), 0u, col->note, col->osc.midiFreq,
+                               (uint8_t)(col->route != COL_RTE_STR && col->route < COL_RTE_COUNT),
+                               col->slew, col->fxTrig };
 
+    col->fxTrig = 0u;
     advFx_type(col->fxType)->control(col->choUnit, &ctl);
 }
 

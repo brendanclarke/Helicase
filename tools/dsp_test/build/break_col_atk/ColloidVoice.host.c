@@ -1262,6 +1262,11 @@ void Colloid_triggerVoice(ColloidVoice *voice, const uint8_t source_slot,
 {
 	/* the velocity as the modulation system's 0..1 value (Drum: vol/127.f) */
 	const float vel = (float)velocity * (1.0f / 127.0f);
+	/* S109 P3: a note started: the Advanced effect's decaying folds (TrD,
+	 * SnD) restart on it; the slot's effect control reads and clears the
+	 * flag (InstrumentManager.c instrumentManager_advFxControl*()). Every
+	 * trigger sets it, a legato one included. */
+	voice->fxTrig = 1u;
 	/*
 	 * S106 P4: a legato trigger (plan §5.3, S106 P4 SD3).
 	 *

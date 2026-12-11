@@ -20,7 +20,7 @@ Drum_triggerVoice: per-block longest 251, loops 0
 Snare_triggerVoice: per-block longest 208, loops 0
 Cymbal_triggerVoice: per-block longest 247, loops 0
 HiHat_triggerVoice: per-block longest 277, loops 0
-Alkaline_triggerVoice: per-block longest 173, loops 0
-Colloid_triggerVoice: per-block longest 104, loops 0
+Alkaline_triggerVoice: per-block longest 175, loops 0
+Colloid_triggerVoice: per-block longest 106, loops 0
 Tetrakt_triggerVoice: per-block longest 183, loops 0
 Katran_triggerVoice: per-block longest 36, loops 0

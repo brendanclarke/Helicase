@@ -11,10 +11,12 @@
  *                                             context: the slot's async);
  *               renderMono(unit, left, right) the Alkaline: mono in (left),
  *                                             stereo out (left, right);
- *               renderStereo(unit, l, r, src) the Colloid: stereo, in place
- *                                             (src BBD_SRC_LR / _MID: the
- *                                             chorus reads it; the S109 P2
- *                                             types use one form each);
+ *               renderStereo(unit, l, r, src) the Colloid: in place on its
+ *                                             two blocks (src BBD_SRC_LR /
+ *                                             _MID: the chorus reads it; S109
+ *                                             P3: the other types follow the
+ *                                             form their control recorded,
+ *                                             adv_fx_ctl_t.form);
  *               tailDone(unit)                1 once the host has been quiet
  *                                             long enough for the wet to end;
  *             and the menu's view of the three common rows (dpt, rte, mix):
@@ -24,6 +26,9 @@
  *                                             dtype's own text).
  *             Row 0 (off) claims nothing and has no functions; callers
  *             reach the functions only while a unit is bound.
+ * S109 P3:    the list is off chr phs cmb oct and the Drum's eight fold types
+ *             (Tri TrD Sin SnD Asn Chb TrI Fd2); fld is gone. Every row's
+ *             third cell is a mix (0 dry, 127 wet).
  * Why:        S109 P2 adds four effects beside the chorus. One row per type
  *             replaces a switch in the writer, the unit claim, both
  *             engines' control and render, the quiet test, the labels and
@@ -50,7 +55,7 @@
 #define ADVFX_STATE_BYTES   ((FXBUF_VOICE_UNIT_SAMPLES - ADVFX_STATE_OFS) * 2u)
 /* The table's rows: every type id. ADV_FX_COUNT (the selectable list,
  * InstrumentManager.h) equals it (asserted in AdvFx.c). */
-#define ADVFX_TYPE_COUNT    6u
+#define ADVFX_TYPE_COUNT    13u
 /* The three common rows, in the menu's order (fx dpt rte mix). */
 #define ADVFX_ROW_DPT       0u
 #define ADVFX_ROW_RTE       1u
@@ -69,14 +74,22 @@
  *             trigger note) and midiFreq (the osc.midiFreq word, coarse in the
  *             high byte, fine in the low; the Colloid, whose slew is per
  *             oscillator).
- * Why:        one 12-byte record in place of the chorus's eight arguments, so
+ *             S109 P3: form (1: the one-channel form this block: always on
+ *             the Alkaline; on the Colloid in a mono route, where its two
+ *             outputs are the same signal; 0: the Colloid's stereo form);
+ *             slew (the Colloid's slw byte: the shifter's glide; unused on the
+ *             Alkaline, which glides at its slide's rate); trig (1 when the
+ *             host started a note since the last block: the decaying folds'
+ *             restart).
+ * Why:        one 16-byte record in place of the chorus's eight arguments, so
  *             every type's control has one signature on both engines; the
- *             note formula only runs in the comb's control.
+ *             note formula only runs where a type needs the pitch.
  */
 typedef struct {
 	float    hz;
 	uint8_t  dpt, rate, mix, quiet, drive, note;
 	uint16_t midiFreq;
+	uint8_t  form, slew, trig;
 } adv_fx_ctl_t;
 
 typedef struct {

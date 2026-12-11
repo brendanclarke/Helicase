@@ -535,11 +535,14 @@ static void mixer_addVoiceInt16ToOutput(uint8_t dest,
  *
  * Inputs: zero-based Scene slot, active Scene index, and the retained or
  * step-overridden fader/send values. Output: mix_gain feeds the normal routed
- * output and send_gain feeds the pre-volume FX bus. PRE scales both taps,
- * POST scales only the dry mix, FX scales only the send, and XFD (S074)
- * crossfades: the dry tap follows the fader and the send follows the mirrored
- * fader. The voice volume remains on the dry tap for all modes. Affiliate:
- * mixer_calcNextSampleBlock().
+ * output and send_gain feeds the FX bus. PRE scales both taps, POST scales
+ * only the dry mix, FX scales only the send, and XFD (S074) crossfades: the
+ * dry tap follows the fader and the send follows the mirrored fader.
+ * S109 P3: under PRE the voice volume sits with the fader ahead of the
+ * dry / send split (send = send x volume x fader), so the volume, its
+ * modulation (LFO, velocity) and the fader move both taps together; under
+ * POST, FX and XFD the send stays independent of the volume, as before.
+ * Affiliate: mixer_calcNextSampleBlock().
  */
 /* The Scene domain limit and the last mixer mode must agree (S074). */
 _Static_assert(MIXER_FADER_XFD == SCENE_FADER_SETTING_MAX,
@@ -561,8 +564,32 @@ static void mixer_faderGains(uint8_t slot,
 			/ 127.0f;
 	const uint8_t mode = scene_getVoiceFaderSetting(scene_index, slot);
 
-	*mix_gain = volume * fader;
-	*send_gain = send * fader;
+	/*
+	 * S109 P3: the PRE send follows the volume (user, 2026-12-09).
+	 *
+	 * What:       vf = volume x fader is the one gain ahead of the dry / send
+	 *             split; the dry is vf in every mode but FX (below), and under
+	 *             PRE the send is send x vf. The other modes take the send
+	 *             from the fader alone, as before (POST and XFD then replace it
+	 *             below; FX keeps send x fader).
+	 * Why:        an LFO (or velocity) on instrument_vol writes the voice's vol
+	 *             field, the same field the menu, a load and Morph write; with
+	 *             the send pre-volume, a volume LFO moved the dry only, which
+	 *             under PRE (the fader acting on both taps) is not what a
+	 *             player expects. The base volume and its modulation share one
+	 *             field, so the user chose the volume as a whole ahead of the
+	 *             split under PRE: turning vol down lowers the send too.
+	 * Cost:       the multiply count is unchanged (volume x fader, then send x
+	 *             the PRE / other factor); the factor is a select.
+	 * Note:       a Scene saved in PRE with a volume below 127 now sends less to
+	 *             the Effect than before, by its volume (no migration).
+	 */
+	{
+		const float vf = volume * fader;
+
+		*mix_gain = vf;
+		*send_gain = send * ((mode == MIXER_FADER_PRE) ? vf : fader);
+	}
 	if (mode == MIXER_FADER_POST) {
 		*send_gain = send;
 	} else if (mode == MIXER_FADER_FX) {

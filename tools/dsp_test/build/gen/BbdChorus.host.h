@@ -50,8 +50,8 @@
  *               65 .. 127: the centre rising linearly to the doubler's 662
  *                 samples and the depth to its 110, so 127 is dbl at full
  *                 depth.
- *             Off is the fx row's (Effect Type: off chr fld phs cmb oct,
- *             S109 P2), not this row's.
+ *             Off is the fx row's (Effect Type: off chr phs cmb oct and the
+ *             folds, S109 P2 / P3), not this row's.
  * Why:        the user's layout: one depth control that covers the Juno
  *             modes and the variable chorus-to-doubler range; the centre's
  *             step-limited slew (BBD_CENTRE_STEP) and the depth's slew keep

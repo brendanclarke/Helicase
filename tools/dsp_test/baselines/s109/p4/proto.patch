@@ -1,0 +1,289 @@
+--- Core/DSP/Instruments/Chorus/AdvFx.c	2026-12-10 09:04:15
++++ Core/DSP/Instruments/Chorus/AdvFx.c	2026-12-11 08:09:09
+@@ -105,6 +105,17 @@
+ #endif
+ }
+ 
++static inline __attribute__((always_inline)) int32_t adv_smlawt(int32_t a, uint32_t b, int32_t acc)
++{
++#if defined(__ARM_FEATURE_DSP)
++	int32_t r;
++	__asm__ ("smlawt %0, %1, %2, %3" : "=r"(r) : "r"(a), "r"(b), "r"(acc));
++	return r;
++#else
++	return (int32_t)(((int64_t)a * (int16_t)(b >> 16)) >> 16) + acc;
++#endif
++}
++
+ static inline __attribute__((always_inline)) int32_t adv_smulwb(int32_t a, uint32_t b)
+ {
+ #if defined(__ARM_FEATURE_DSP)
+@@ -188,10 +199,9 @@
+  *             at once (the ramp's floor would otherwise stop short of the
+  *             target: the ends 0 and 32,767 must be exact).
+  */
+-static inline void adv_hdrStep(AdvHdr *h, const adv_fx_ctl_t *c, const uint16_t tail,
+-                               const uint32_t sh)
++static inline void adv_hdrStepT(AdvHdr *h, const adv_fx_ctl_t *c, const uint16_t tail,
++                                const uint32_t sh, const int32_t mT)
+ {
+-	const int32_t mT = (int32_t)(bbdMixGain[c->mix & 127u] >> 16);
+ 	const int32_t diff = mT - h->mEnd;
+ 
+ 	h->idle = c->quiet ? (uint16_t)((h->idle < 0xFFFFu) ? h->idle + 1u : 0xFFFFu) : 0u;
+@@ -206,6 +216,12 @@
+ 		h->ms = adv_stepOf(diff, sh);
+ 		h->mEnd = h->m0 + (h->ms << sh);
+ 	}
++}
++
++static inline void adv_hdrStep(AdvHdr *h, const adv_fx_ctl_t *c, const uint16_t tail,
++                               const uint32_t sh)
++{
++	adv_hdrStepT(h, c, tail, sh, (int32_t)(bbdMixGain[c->mix & 127u] >> 16));
+ }
+ 
+ static uint8_t adv_tailDone(const int16_t *unit)
+@@ -276,6 +292,8 @@
+ #define ADV_PHS_FS_PASS    (0.5f * REAL_FS)   /* passes a second */
+ #define ADV_PHS_LFO_LO     0.05f     /* rte 2 */
+ #define ADV_PHS_LFO_OCT    8.64385619f   /* log2(20 / 0.05): rte 63 is 20 Hz */
++#define ADV_PHS_LOG2_LO    (-4.32192809f) /* log2 0.05 */
++#define ADV_PHS_LOG2_20    4.32192809f    /* log2 20 */
+ 
+ static void adv_phsInit(int16_t *unit, const uint8_t mono, const uint8_t dpt)
+ {
+@@ -327,10 +345,17 @@
+ 	s->aSpanS = (aHi - aLo) * (1.0f / 2147483648.0f);
+ 	if (r == 0u)
+ 		s->ph = 0u;
+-	if (r >= 64u)
+-		hz = alk_exp2f(adv_noteLog2(c) + ((float)r - 96.0f) * (1.0f / 12.0f));
+-	else if (r >= 2u)
+-		hz = ADV_PHS_LFO_LO * alk_exp2f((float)(r - 2u) * (ADV_PHS_LFO_OCT / 61.0f));
++	if (r >= 2u) {
++		/* P4 proto: 2 .. 63 the LFO; 64 .. 127 the larger of a floor rising
++		 * half a semitone a step from 20 Hz and the tuned rate, the note x
++		 * 2^((rte - 103) / 12) (127 = the note x 4): rising everywhere */
++		float lg = ADV_PHS_LOG2_LO + (float)(r - 2u) * (ADV_PHS_LFO_OCT / 61.0f);
++
++		if (r >= 64u)
++			lg = fmaxf(ADV_PHS_LOG2_20 + (float)(r - 63u) * (1.0f / 24.0f),
++			           adv_noteLog2(c) + ((float)r - 103.0f) * (1.0f / 12.0f));
++		hz = alk_exp2f(lg);
++	}
+ 	hz = fminf(hz, 0.25f * REAL_FS);
+ 	s->inc = (uint32_t)(hz * (4294967296.0f / ADV_PHS_FS_PASS));
+ }
+@@ -749,7 +774,11 @@
+ 	float    lg;
+ 	uint8_t  lgSet;
+ 	uint8_t  pad[3];
++	int32_t  k0, ks, kEnd;    /* P4 proto: the fuzz factor, Q15, ramped a pass */
+ } AdvOct;
++/* P4 proto: the interval in semitones per dpt (exact semitones at
++ * round(s 63 / 24), linear between: 33 / 50 / 67 cents) */
++static const float advOctSemi[128] = { -24.000000f, -23.666667f, -23.333333f, -23.000000f, -22.500000f, -22.000000f, -21.666667f, -21.333333f, -21.000000f, -20.500000f, -20.000000f, -19.666667f, -19.333333f, -19.000000f, -18.666667f, -18.333333f, -18.000000f, -17.500000f, -17.000000f, -16.666667f, -16.333333f, -16.000000f, -15.666667f, -15.333333f, -15.000000f, -14.500000f, -14.000000f, -13.666667f, -13.333333f, -13.000000f, -12.500000f, -12.000000f, -11.666667f, -11.333333f, -11.000000f, -10.666667f, -10.333333f, -10.000000f, -9.500000f, -9.000000f, -8.666667f, -8.333333f, -8.000000f, -7.666667f, -7.333333f, -7.000000f, -6.500000f, -6.000000f, -5.666667f, -5.333333f, -5.000000f, -4.500000f, -4.000000f, -3.666667f, -3.333333f, -3.000000f, -2.666667f, -2.333333f, -2.000000f, -1.500000f, -1.000000f, -0.666667f, -0.333333f, 0.000000f, 0.333333f, 0.666667f, 1.000000f, 1.500000f, 2.000000f, 2.333333f, 2.666667f, 3.000000f, 3.333333f, 3.666667f, 4.000000f, 4.500000f, 5.000000f, 5.333333f, 5.666667f, 6.000000f, 6.500000f, 7.000000f, 7.333333f, 7.666667f, 8.000000f, 8.333333f, 8.666667f, 9.000000f, 9.500000f, 10.000000f, 10.333333f, 10.666667f, 11.000000f, 11.333333f, 11.666667f, 12.000000f, 12.500000f, 13.000000f, 13.333333f, 13.666667f, 14.000000f, 14.500000f, 15.000000f, 15.333333f, 15.666667f, 16.000000f, 16.333333f, 16.666667f, 17.000000f, 17.500000f, 18.000000f, 18.333333f, 18.666667f, 19.000000f, 19.333333f, 19.666667f, 20.000000f, 20.500000f, 21.000000f, 21.333333f, 21.666667f, 22.000000f, 22.500000f, 23.000000f, 23.333333f, 23.666667f, 24.000000f, 24.000000f };
+ _Static_assert(sizeof(AdvOct) <= ADVFX_STATE_BYTES, "AdvOct must fit the unit's tail");
+ _Static_assert(ADV_OCT_D0 + ADV_OCT_W + 2u <= ADV_OCT_RING, "the heads must stay inside the ring");
+ 
+@@ -777,10 +806,25 @@
+ static void adv_octControl(int16_t *unit, const adv_fx_ctl_t *c)
+ {
+ 	AdvOct *const s = ADV_STATE(AdvOct, unit);
+-	const float lgT = (((float)(c->dpt & 127u) - 63.0f)
+-	                 + 0.01f * ((float)(c->rate & 127u) - 63.0f)) * (1.0f / 12.0f);
++	const float lgT = advOctSemi[c->dpt & 127u] * (1.0f / 12.0f);
+ 
+ 	adv_hdrStep(&s->h, c, ADV_OCT_TAIL, 4u);
++	{
++		/* P4 proto: fuzz f = rte / 127 (Q15); the Alkaline's loop takes f,
++		 * the Colloid's -2 f / 3 */
++		const int32_t fq = (int32_t)(bbdMixGain[c->rate & 127u] >> 16);
++		const int32_t kT = s->h.mono ? fq : -((fq * 2) / 3);
++		const int32_t diff = kT - s->kEnd;
++
++		if (((diff < 0) ? -diff : diff) < 16) {
++			s->k0 = kT;
++			s->ks = 0;
++		} else {
++			s->k0 = s->kEnd;
++			s->ks = adv_stepOf(diff, 4u);
++		}
++		s->kEnd = s->k0 + (s->ks << 4);
++	}
+ 	if (!s->lgSet) {
+ 		s->lg = lgT;
+ 		s->lgSet = 1u;
+@@ -818,31 +862,45 @@
+ {
+ 	AdvOct *const s = ADV_STATE(AdvOct, unit);
+ 	int16_t *const ring = unit;
+-	const int32_t dph = s->dph, ms = s->h.ms;
+-	int32_t m = s->h.m0;
++	const int32_t dph = s->dph;
++	/* P4 proto: the mix (low half, 0 .. 32,767) and the fuzz factor (high
++	 * half) in one word, both ramps in one add (the low half never leaves
++	 * 0 .. 32,767, so no carry crosses) */
++	const uint32_t mks = ((uint32_t)s->ks << 16) + (uint32_t)s->h.ms;
++	uint32_t m = ((uint32_t)s->k0 << 16) + (uint32_t)s->h.m0;
+ 	uint32_t w = s->w, ph = s->ph;
+ 	int32_t sq = s->sq;
+ 	int16_t *const end = left + OUTPUT_DMA_SIZE;
+ 
+ 	do {
++		const int32_t sh = ADV_OCT_SHIFT(ring, w, ph);
+ 		const int32_t x0 = left[0], x1 = left[1];
+-		int32_t sh;
+ 		int16_t o0, o1;
+ 
+-		ring[w & (ADV_OCT_RING - 1u)] = (int16_t)((x0 + x1) >> 1);
+-		sh = ADV_OCT_SHIFT(ring, w, ph);
+ 		o0 = adv_xf(x0, sq + sh, m);
+ 		o1 = adv_xf(x1, sh << 1, m);
+ 		left[0] = o0;
+ 		left[1] = o1;
+ 		right[0] = o0;
+ 		right[1] = o1;
++		{
++			/* P4 proto fuzz at the ring write, the Alkaline (x5 into the knee,
++			 * its init peak where the Colloid's sits): u = sat(5 v);
++			 * v += f ((u / 5 - v) - u^3 / 15) */
++			const int32_t v = (x0 + x1) >> 1;
++			const int32_t u = adv_ssat16(v + (v << 2));
++			const int32_t u2 = u << 1;
++			const int32_t t = adv_smulwb(u2, (uint32_t)adv_smulwb(u2, (uint32_t)u));
++
++			ring[w & (ADV_OCT_RING - 1u)] = (int16_t)adv_smlawt(adv_smlawb(t,
++			    (uint32_t)(uint16_t)(int16_t)-4369, adv_smulwb(u2, 6554u) - v) << 1, m, v);
++		}
+ 		sq = sh;
+ 		left += 2;
+ 		right += 2;
+ 		w++;
+ 		ph += (uint32_t)dph;
+-		m += ms;
++		m += mks;
+ 	} while (left != end);
+ 	s->w = w;
+ 	s->ph = ph;
+@@ -860,8 +918,12 @@
+ static __attribute__((noinline)) void adv_octLoopStereo(AdvOct *s, int16_t *ring, int16_t *left,
+                                                          int16_t *right)
+ {
+-	const int32_t dph = s->dph, ms = s->h.ms;
+-	int32_t m = s->h.m0;
++	const int32_t dph = s->dph;
++	/* P4 proto: the mix (low half, 0 .. 32,767) and the fuzz factor (high
++	 * half) in one word, both ramps in one add (the low half never leaves
++	 * 0 .. 32,767, so no carry crosses) */
++	const uint32_t mks = ((uint32_t)s->ks << 16) + (uint32_t)s->h.ms;
++	uint32_t m = ((uint32_t)s->k0 << 16) + (uint32_t)s->h.m0;
+ 	uint32_t w = s->w, ph = s->ph;
+ 	int32_t sq = s->sq;
+ 	int16_t *const end = left + OUTPUT_DMA_SIZE;
+@@ -883,13 +945,20 @@
+ 		x = right[1];
+ 		sum += x;
+ 		right[1] = adv_xf(x, sh << 1, m);
+-		ring[w & (ADV_OCT_RING - 1u)] = (int16_t)(sum >> 2);
++		{
++			/* P4 proto fuzz at the ring write (the ring feeds only the shifted
++			 * voice), the Colloid (x1): v - f v^3 / 3, k = -2 f / 3 */
++			const int32_t v = sum >> 2, v2 = v << 1;
++
++			ring[w & (ADV_OCT_RING - 1u)] = (int16_t)adv_smlawt(adv_smulwb(v2,
++			    (uint32_t)adv_smulwb(v2, (uint32_t)v)), m, v);
++		}
+ 		sq = sh;
+ 		left += 2;
+ 		right += 2;
+ 		w++;
+ 		ph += (uint32_t)dph;
+-		m += ms;
++		m += mks;
+ 	} while (left != end);
+ 	s->w = w;
+ 	s->ph = ph;
+@@ -908,10 +977,7 @@
+ 	AdvOct *const s = ADV_STATE(AdvOct, unit);
+ 
+ 	(void)src;
+-	if (s->h.form)
+-		adv_octRenderMono(unit, left, right);
+-	else
+-		adv_octLoopStereo(s, unit, left, right);
++	adv_octLoopStereo(s, unit, left, right);    /* P4 proto: both routes (the Colloid's fuzz law) */
+ }
+ 
+ /* ======================================================================
+@@ -1066,7 +1132,13 @@
+ 	int32_t bT = ADV_VF_Q22;
+ 	float kCT = 0.0f, a0, a1;
+ 
+-	adv_hdrStep(&s->h, c, 1u, 5u);
++	{
++		/* P4 proto: vol 0 is no effect: the wet share x min(vol, 16) / 16 */
++		const uint32_t dv = c->dpt & 127u;
++
++		adv_hdrStepT(&s->h, c, 1u, 5u, (int32_t)(((bbdMixGain[c->mix & 127u] >> 16)
++		             * ((dv < 16u) ? dv : 16u)) >> 4));
++	}
+ 	s->now = now;
+ 	if (now == VOICE_FOLD_TRD || now == VOICE_FOLD_SND) {
+ 		float e = c->trig ? 1.0f : s->e;
+@@ -1296,15 +1368,6 @@
+ 
+ 	if (row == ADVFX_ROW_DPT) {
+ 		adv_signed3((int32_t)v - 63, out);
+-	} else if (row == ADVFX_ROW_RTE) {
+-		if (v == 0u)
+-			memcpy(out, "rst", 3);
+-		else if (v == 1u)
+-			memcpy(out, "hld", 3);
+-		else if (v < 64u)
+-			adv_unsigned3(v, out);
+-		else
+-			adv_signed3((int32_t)v - 96, out);
+ 	} else {
+ 		adv_unsigned3(v, out);
+ 	}
+@@ -1321,6 +1384,16 @@
+ 	return 1u;
+ }
+ 
++/* P4 proto: oct: dpt the signed interval value (v - 63); fuzz and mix their numbers */
++static uint8_t adv_octText3(const uint8_t row, const uint8_t value, char out[3])
++{
++	if (row == ADVFX_ROW_DPT)
++		adv_signed3((int32_t)(value & 127u) - 63, out);
++	else
++		adv_unsigned3(value & 127u, out);
++	return 1u;
++}
++
+ /* ======================================================================
+  * The table (index = the stored fx byte; the row order is MenuText.h
+  * fxTypeNames').
+@@ -1341,8 +1414,8 @@
+ 	            adv_tailDone, { "fbk", "tun", "mix" }, { "Feedback", "Tuning", "Mix" },
+ 	            adv_bipolarText3 },
+ 	/* oct */ { 1u, adv_octInit, adv_octControl, adv_octRenderMono, adv_octRenderStereo,
+-	            adv_tailDone, { "int", "dtn", "mix" }, { "Interval", "Detune", "Mix" },
+-	            adv_bipolarText3 },
++	            adv_tailDone, { "int", "fuz", "mix" }, { "Interval", "Fuzz", "Mix" },
++	            adv_octText3 },
+ 	/* Tri */ ADV_FOLD_ROW(adv_foldInitTri, adv_foldTriMono, adv_foldTriCol, "Bias"),
+ 	/* TrD */ ADV_FOLD_ROW(adv_foldInitTrd, adv_foldTriMono, adv_foldTriCol, "Decay"),
+ 	/* Sin */ ADV_FOLD_ROW(adv_foldInitSin, adv_foldSinMono, adv_foldSinCol, "Bias"),
+--- tools/dsp_test/advfx_cpu.py	2026-12-10 08:00:10
++++ tools/dsp_test/advfx_cpu.py	2026-12-11 08:10:19
+@@ -74,7 +74,7 @@
+ OCT = ('oct', 'adv_octControl', {
+     'alx': ('adv_octRenderMono', 'adv_octRenderMono', 1, 2),
+     'clx': ('adv_octRenderStereo', 'adv_octLoopStereo', 1, 2),
+-    'clx-m': ('adv_octRenderStereo', 'adv_octRenderMono', 1, 2)})
++    'clx-m': ('adv_octRenderStereo', 'adv_octLoopStereo', 1, 2)})
+ 
+ 
+ def fold(name, kernel, stereo):

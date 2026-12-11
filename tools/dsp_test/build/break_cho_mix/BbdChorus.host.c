@@ -713,8 +713,9 @@ void bbdChorus_control(int16_t *unit, const uint8_t dpt, const uint8_t rate,
 	 *             x tri, R = c - width x depth x tri (width +1 is the Juno's
 	 *             inverted sweep, 0 an unswept R, -1 the same tap: a mono wet;
 	 *             cwd on the Alkaline, fixed +1 on the Colloid); each side's
-	 *             plan; the gains: bbdMixGain[cmx] (equal power, cmx 0 the
-	 *             input alone), the wet gain held against the BBD drive
+	 *             plan; the gains: bbdMixGain[cmx] (linear since S109 P3, was
+	 *             equal power; cmx 0 the input alone, 127 the wet alone), the
+	 *             wet gain held against the BBD drive
 	 *             (bbdDrvInvQ15) so the drive only adds the clip.
 	 * Why:        everything that shapes the sweep and the tone runs here, per
 	 *             block, so the loops are the same for every mode (constant

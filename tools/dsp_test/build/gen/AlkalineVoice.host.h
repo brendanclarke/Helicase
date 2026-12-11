@@ -256,6 +256,19 @@ typedef struct AlkalineVoiceStruct
 	uint8_t  fxDepth;
 	uint8_t  fxMix;
 	int16_t  right[OUTPUT_DMA_SIZE];
+	/*
+	 * S109 P3: a note started since the effect's last block.
+	 * What:       set to 1 by Alkaline_triggerVoice() (every trigger); read
+	 *             and cleared by the alx effect control
+	 *             (InstrumentManager.c instrumentManager_advFxControlAlk()),
+	 *             which passes it as adv_fx_ctl_t.trig.
+	 * Why:        the Drum's decaying folds (TrD, SnD) restart their decay on
+	 *             each note; the voice's own flags (pitchJump) are cleared by
+	 *             its async before the effect's control runs, or are set for
+	 *             non-slide notes only.
+	 * RAM:        1 B (+ padding) in the slot reserve, appended.
+	 */
+	uint8_t  fxTrig;
 } AlkalineVoice;
 
 void Alkaline_initVoice(AlkalineVoice *voice);

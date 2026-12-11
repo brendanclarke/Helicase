@@ -1,0 +1,28 @@
+# S109 P3 step 0: the base image (commit 3155e0a8, make -B all), 2026-12-10
+alx chr: loops 33+33+17 / 2 + (control 137 + render 58) / 32 = 47.59
+clx chr: loops max(52+29, 41+39) / 2 + (control 137 + render 63) / 32 = 46.75
+alx fld: loops 19 / 1 + (control 62 + render 11 + dispatch 33+11) / 32 + 1 VDIV x 14 / 32 = 23.09
+clx fld: loops 31 / 1 + (control 62 + render 12 + dispatch 33+15) / 32 + 1 VDIV x 14 / 32 = 35.25
+alx phs: loops 36 / 1 + (control 90 + render 21 + dispatch 33+11) / 32 + 0 VDIV x 14 / 32 = 40.84
+clx phs: loops 40 / 1 + (control 90 + render 22 + dispatch 33+15) / 32 + 0 VDIV x 14 / 32 = 45.00
+alx cmb: loops 33 / 1 + (control 185 + render 27 + dispatch 33+11) / 32 + 2 VDIV x 14 / 32 = 41.88
+clx cmb: loops 68 / 2 + (control 185 + render 34 + dispatch 33+15) / 32 + 2 VDIV x 14 / 32 = 43.22
+alx oct: loops 66 / 2 + (control 73 + render 22 + dispatch 33+11) / 32 + 0 VDIV x 14 / 32 = 37.34
+clx oct: loops 78 / 2 + (control 73 + render 23 + dispatch 33+15) / 32 + 0 VDIV x 14 / 32 = 43.50
+elf_loops: 178 baseline loops, 165 exact, 6 renamed, 7 missing; 178 loops now
+elf_loops: 84 baseline loops, 84 exact, 0 renamed, 0 missing; 84 loops now
+elf_hotloops: 37 hot loops equal, 0 shrank, 0 grew (12 other fragments not compared)
+elf_loops: 16 baseline loops, 16 exact, 0 renamed, 0 missing; 16 loops now
+pwm6-par: loops 323.2 + per block 2482/32 = 400.8
+clx-pwm6-par: 400.8 + 46.8 = 447.6
+katran: loops 291.0 + per block 2726/32 = 376.2
+crumpbit cpu: worst 183.6 <= cap 184
+crumpbit cpu: feed worst 203.6 <= feed cap 204
+= 234.5 (cap 252.0) = 189.5 (cap 191.8) = 205.5 (cap 210.5) 
+bbdChorus_control: per-block longest 137, loops 0; calls []
+Drum_calcVoiceAsync: per-block longest 79, loops 0; calls ['__osc_setF
+mixer_calcNextSampleBlock: per-block longest 780, loops 0; calls ['Alk
+Flash : 701,100 / 753,664 B used, headroom 52,564 B
+ITCM  : 15,416 / 16,384 B
+DTCM  : statics 4,396 B
+FXBUF : 126,656 B at 0x20001140 (min 122,880, margin 3,776)

@@ -1,0 +1,10 @@
+#define VOICE_FOLD_TRI      0u
+#define VOICE_FOLD_TRD      1u
+#define VOICE_FOLD_SIN      2u
+#define VOICE_FOLD_SND      3u
+#define VOICE_FOLD_ASN      4u
+#define VOICE_FOLD_CHB      5u
+#define VOICE_FOLD_TRI_INT  6u
+#define VOICE_FOLD_FD2      7u
+#define VOICE_FOLD_COUNT    8u
+#define VOICE_FOLD_IN_GAIN_MAX  16.0f

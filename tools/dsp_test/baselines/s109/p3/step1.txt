@@ -1,0 +1,24 @@
+# S109 P3 step 1: the PRE fader (mixer.c mixer_faderGains), make -B all, 2026-12-10
+elf_loops: 178 baseline loops, 161 exact, 0 renamed, 17 missing; 185 loops now
+ui_os paths, base -> step 1:
+22c22
+< HiHat_triggerVoice: per-block longest 277, loops 0
+---
+> HiHat_triggerVoice: per-block longest 264, loops 0
+mixer hot loops (base dump vs step 1 dump):
+elf_hotloops: 37 hot loops equal, 0 shrank, 0 grew (12 other fragments not compared)
+mixer_calcNextSampleBlock: per-block longest 780, loops 0; c
+mixer_calcNextSampleBlock: per-block longest 773, loops 0; c
+elf_loops: 84 baseline loops, 84 exact, 0 renamed, 0 missing; 84 loops now
+elf_hotloops: 37 hot loops equal, 0 shrank, 0 grew (12 other fragments not compared)
+elf_loops: 16 baseline loops, 16 exact, 0 renamed, 0 missing; 16 loops now
+crumpbit cpu: worst 183.6 <= cap 184
+crumpbit cpu: feed worst 203.6 <= feed cap 204
+katran: loops 291.0 + per block 2726/32 = 376.2
+clx-pwm6-par: 400.8 + 46.8 = 447.6
+Drum_calcVoiceAsync: per-block longest 79, loops 0
+advfx_cpu identical to step 0: yes
+Flash : 701,108 / 753,664 B used, headroom 52,556 B
+fader FD-PRE  failures: 0
+fader FD-KEEP failures: 0
+fader_break_pre: caught (law FD-PRE fails as expected)

@@ -309,6 +309,11 @@ void Alkaline_triggerVoice(AlkalineVoice *voice, const uint8_t source_slot,
 {
 	/* the velocity as the modulation system's 0..1 value (Drum: vol/127.f) */
 	const float vel = (float)velocity * (1.0f / 127.0f);
+	/* S109 P3: a note started: the Advanced effect's decaying folds (TrD,
+	 * SnD) restart on it; the slot's effect control reads and clears the
+	 * flag (InstrumentManager.c instrumentManager_advFxControl*()). Every
+	 * trigger sets it, a legato one included. */
+	voice->fxTrig = 1u;
 	/* the normal gate: 7/12 of the step (3.5 of 6 clocks, D11), rounded to
 	 * the nearest sample; counted down by 32 per block, so it stays open for
 	 * every block that starts before its end (S093 P0 §5.3) */

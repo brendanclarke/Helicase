@@ -401,20 +401,23 @@ const ParamDescriptor colloid_param_descriptors[] = {
      *
      * S099 P2 (user, 2026-11-19): the effect's four rows, "Effect" (keys
      * fx_*; were chorus_type / _rate / _depth / _mix, cho crt cdp cmx):
-     * fx: off chr fld phs cmb oct (ADV_FX_*; fxTypeNames). A fixed selector:
-     *   its writer claims or releases the voice unit (IM_SPECIAL_FX_TYPE).
+     * fx: off chr phs cmb oct Tri TrD Sin SnD Asn Chb TrI Fd2 (ADV_FX_*;
+     *   fxTypeNames; S109 P3: fld removed, the Drum's folds added). A fixed
+     *   selector: its writer claims or releases the voice unit
+     *   (IM_SPECIAL_FX_TYPE).
      * rte: the LFO rate, bbdRateHz[] (0.1 .. 10 Hz, log), for dpt 3 .. 127
      *   (the Juno modes keep their own rates).
      * dpt: 0 I, 1 II, 2 1+2 (the Juno-60 modes), 3 .. 127 the var -> dbl
      *   path (BBD_DPT_*, BbdChorus.h); 0 .. 2 display their names
      *   (DTYPE_0B127_FX_DEPTH).
-     * mix: dry / wet, equal power; 0 = the input alone; 64 = both -3 dB.
+     * mix: dry / wet, linear (S109 P3; was equal power); 0 = the input
+     *   alone, 127 = the wet alone, 64 = both at -6 dB.
      * S099 P2 (user, 2026-11-19): no csr row. The chorus's source follows
      *   the route: L-R (each side its own channel) when the filters are
      *   stereo (rte str), mid (one signal into both lines, the Juno) when
      *   they are mono serial (InstrumentManager.c, the clx sync case).
-     * S109 P2: fx also selects fld phs cmb oct (AdvFx.c); each gives dpt,
-     *   rte and mix its own meaning, labels and value texts
+     * S109 P2 / P3: fx also selects phs cmb oct and the folds (AdvFx.c);
+     *   each gives dpt, rte and mix its own meaning, labels and value texts
      *   (advFxTypes[], menu.c menu_fxRow()); the Juno names above show under
      *   chr only. The bytes are shared: a type change keeps them.
      */

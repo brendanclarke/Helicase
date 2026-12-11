@@ -1,0 +1,97 @@
+# S109 P3 step 2: the effects (AdvFx.c rewritten; AdvFxTables half-rate phaser; linear mix law; ids, names,
+# ctl record, fxTrig), make -B all, 2026-12-10
+----- advfx_cpu (every type <= chr on its engine; forms alx, clx stereo route, clx-m mono route)
+alx chr: loops 33+33+17 / 2 + (control 137 + render 58) / 32 = 47.59
+clx chr: loops max(52+29, 41+39) / 2 + (control 137 + render 63) / 32 = 46.75
+alx phs: loops 74 / 2 + (control 151 + render 38 + dispatch 38+11) / 32 + 0 VDIV x 14 / 32 = 44.44
+clx phs: loops 73 / 2 + (control 151 + render 46 + dispatch 44+15) / 32 + 0 VDIV x 14 / 32 = 44.50
+clx-m phs: loops 74 / 2 + (control 151 + render 45 + dispatch 44+15) / 32 + 0 VDIV x 14 / 32 = 44.97
+alx cmb: loops 37 / 1 + (control 220 + render 32 + dispatch 38+11) / 32 + 2 VDIV x 14 / 32 = 47.28
+clx cmb: loops 68 / 2 + (control 220 + render 39 + dispatch 44+15) / 32 + 2 VDIV x 14 / 32 = 44.81
+clx-m cmb: loops 68 / 2 + (control 220 + render 39 + dispatch 44+15) / 32 + 2 VDIV x 14 / 32 = 44.81
+alx oct: loops 71 / 2 + (control 131 + render 23 + dispatch 38+11) / 32 + 0 VDIV x 14 / 32 = 41.84
+clx oct: loops 73 / 2 + (control 131 + render 34 + dispatch 44+15) / 32 + 0 VDIV x 14 / 32 = 43.50
+clx-m oct: loops 71 / 2 + (control 131 + render 33 + dispatch 44+15) / 32 + 0 VDIV x 14 / 32 = 42.47
+alx Tri: loops 19 / 1 + (control 149 + render 8 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 27.19
+clx Tri: loops 30 / 1 + (control 149 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 38.66
+clx-m Tri: loops 19 / 1 + (control 149 + render 12 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 27.62
+alx TrD: loops 19 / 1 + (control 149 + render 8 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 27.19
+clx TrD: loops 30 / 1 + (control 149 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 38.66
+clx-m TrD: loops 19 / 1 + (control 149 + render 12 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 27.62
+alx Sin: loops 29 / 1 + (control 149 + render 13 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 37.34
+clx Sin: loops 30 / 1 + (control 149 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 38.66
+clx-m Sin: loops 29 / 1 + (control 149 + render 17 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 37.78
+alx SnD: loops 29 / 1 + (control 149 + render 13 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 37.34
+clx SnD: loops 30 / 1 + (control 149 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 38.66
+clx-m SnD: loops 29 / 1 + (control 149 + render 17 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 37.78
+alx Asn: loops 29 / 1 + (control 149 + render 12 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 37.31
+clx Asn: loops 30 / 1 + (control 149 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 38.66
+clx-m Asn: loops 29 / 1 + (control 149 + render 16 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 37.75
+alx Chb: loops 21 / 1 + (control 149 + render 11 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 29.28
+clx Chb: loops 34 / 1 + (control 149 + render 16 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 42.75
+clx-m Chb: loops 21 / 1 + (control 149 + render 15 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 29.72
+alx TrI: loops 19 / 1 + (control 149 + render 8 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 27.19
+clx TrI: loops 30 / 1 + (control 149 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 38.66
+clx-m TrI: loops 19 / 1 + (control 149 + render 12 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 27.62
+alx Fd2: loops 27 / 1 + (control 149 + render 9 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 35.22
+clx Fd2: loops 30 / 1 + (control 149 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 38.66
+clx-m Fd2: loops 27 / 1 + (control 149 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 35.66
+advfx_cpu exit 0
+----- ui_os_check against baselines/s109/p3/ui_os_base
+elf_loopdump: 185 loops in 87 symbols -> build/ui_os_loops_now.txt
+MISSING mixer_calcNextSampleBlock x1 (15 instructions): ldrsh.w lr, [fp, #72] @ 0x48 ; add r3, r7 ; vmov s15, lr ; vcvt.f32.s32 s15, s15 ; vmul.f32 s15, s15, s14 ; vcvt.s32.f32 s15, s15 ; vmov lr, s15 ; strh.w lr, [r...
+MISSING mixer_calcNextSampleBlock x1 (19 instructions): add r2, r7 ; cmp r0, r3 ; str.w r3, [fp, #80] @ 0x50 ; mov r0, r2 ; bls.n +EXIT ; ldr r0, [pc, #772] @ (+EXIT) ; add r3, r7 ; ldr.w r0, [r0, #2056] @ 0x808 ; sx...
+MISSING mixer_calcNextSampleBlock x1 (36 instructions): cmp r6, #0 ; beq.w +EXIT ; ldr r3, [sp, #48] @ 0x30 ; vmov.f32 s1, #96 @ ADDR 0.5 ; vmov.f32 s2, #112 @ ADDR 1.0 ; vldr s14, [pc, #-660] @ +EXIT ; adds r3, #8 ;...
+MISSING mixer_calcNextSampleBlock x1 (42 instructions): cmp r6, #0 ; beq.w +EXIT ; ldr r3, [sp, #48] @ 0x30 ; vmov.f32 s1, #96 @ ADDR 0.5 ; vmov.f32 s2, #112 @ ADDR 1.0 ; vldr s14, [pc, #-660] @ +EXIT ; adds r3, #8 ;...
+MISSING mixer_calcNextSampleBlock x1 (48 instructions): cmp r6, #0 ; beq.w +EXIT ; ldr r3, [sp, #48] @ 0x30 ; vmov.f32 s1, #96 @ ADDR 0.5 ; vmov.f32 s2, #112 @ ADDR 1.0 ; vldr s14, [pc, #-660] @ +EXIT ; adds r3, #8 ;...
+MISSING mixer_calcNextSampleBlock x2 (16 instructions): cmp r0, r3 ; str.w r3, [fp, #80] @ 0x50 ; add r3, r7 ; bhi.w +EXIT ; ldrsh.w r0, [fp, #72] @ 0x48 ; vmov s15, r0 ; mov r0, r1 ; vcvt.f32.s32 s15, s15 ; vmul.f32...
+MISSING mixer_calcNextSampleBlock x1 (16 instructions): cmp r0, r3 ; str.w r3, [fp, #152] @ 0x98 ; add r3, r7 ; bhi.w +EXIT ; ldrsh.w r0, [fp, #144] @ 0x90 ; vmov s15, r0 ; mov r0, r1 ; vcvt.f32.s32 s15, s15 ; vmul.f...
+MISSING mixer_calcNextSampleBlock x1 (15 instructions): ldrsh.w r0, [fp, #144] @ 0x90 ; vmov s15, r0 ; vcvt.f32.s32 s15, s15 ; vmul.f32 s15, s15, s0 ; mov r0, r1 ; vcvt.s32.f32 s15, s15 ; vmov lr, s15 ; strh.w lr, [r...
+MISSING mixer_calcNextSampleBlock x1 (19 instructions): vmul.f32 s15, s15, s0 ; mov r0, r1 ; vcvt.s32.f32 s15, s15 ; vmov lr, s15 ; strh.w lr, [r2, #2]! ; cmp r2, ip ; beq.w +EXIT ; add r1, r7 ; cmp r3, r0 ; str.w r3...
+MISSING mixer_calcNextSampleBlock x1 (16 instructions): cmp r0, r3 ; str.w r3, [fp, #8] ; add r3, r7 ; bhi.w +EXIT ; ldrsh.w r0, [fp] ; vmov s15, r0 ; mov r0, r1 ; vcvt.f32.s32 s15, s15 ; vmul.f32 s15, s15, s14 ; vcv...
+MISSING mixer_calcNextSampleBlock x1 (30 instructions): ldrsh.w r2, [r1, #2]! ; vmov s15, r2 ; vcvt.f32.s32 s15, s15 ; vmul.f32 s15, s15, s11 ; vcvt.u32.f32 s15, s15 ; vmov r2, s15 ; add.w r2, r0, r2, lsl #17 ; add r...
+MISSING mixer_calcNextSampleBlock x1 (11 instructions): cmp r3, r0 ; str.w r3, [fp, #8] ; add r3, r7 ; bcc.w +EXIT ; ldrh.w r0, [fp] ; strh.w r0, [r2, #2]! ; cmp ip, r2 ; mov r0, r1 ; beq.w +EXIT ; add r1, r7 ; b.n +...
+MISSING mixer_calcNextSampleBlock x1 (29 instructions): ldrsh.w r2, [r1, #2]! ; vmov s15, r2 ; vcvt.f32.s32 s15, s15 ; vmul.f32 s15, s15, s11 ; vcvt.u32.f32 s15, s15 ; vmov r2, s15 ; add.w r2, r0, r2, lsl #17 ; add r...
+MISSING mixer_calcNextSampleBlock x1 (7 instructions): mov.w r2, #4416 @ 0x1140 ; ldr r3, [r3, #4] ; mla r2, r1, r2, r2 ; subs r3, r3, r2 ; b.w +EXIT ; movs r1, #8 ; b.n +0...
+MISSING mixer_calcNextSampleBlock x1 (9 instructions): mov.w r2, #4416 @ 0x1140 ; ldr r3, [r3, #4] ; mla r2, r1, r2, r2 ; subs r3, r3, r2 ; b.w +EXIT ; movs r1, #8 ; b.n +0 ; movs r1, #11 ; b.n +0...
+MISSING mixer_calcNextSampleBlock x1 (11 instructions): mov.w r2, #4416 @ 0x1140 ; ldr r3, [r3, #4] ; mla r2, r1, r2, r2 ; subs r3, r3, r2 ; b.w +EXIT ; movs r1, #8 ; b.n +0 ; movs r1, #11 ; b.n +0 ; movs r1, #10 ; b...
+elf_loops: 178 baseline loops, 161 exact, 0 renamed, 17 missing; 185 loops now
+23,24c23,24
+< Alkaline_triggerVoice: per-block longest 173, loops 0
+< Colloid_triggerVoice: per-block longest 104, loops 0
+---
+> Alkaline_triggerVoice: per-block longest 175, loops 0
+> Colloid_triggerVoice: per-block longest 106, loops 0
+----- elf_p4_check
+elf_loops: 84 baseline loops, 84 exact, 0 renamed, 0 missing; 84 loops now
+elf_hotloops: 37 hot loops equal, 0 shrank, 0 grew (12 other fragments not compared)
+----- mixer per-block
+mixer_calcNextSampleBlock: per-block longest 773, loops 0; calls ['Alk
+----- elf_s099_check
+elf_loops: 16 baseline loops, 16 exact, 0 renamed, 0 missing; 16 loops now
+----- colloid_cpu / katran_cpu / crumpbit_cpu / space_cpu
+chop6-par: loops 295.2 + per block 2928/32 = 386.8
+chop6-ser: loops 286.0 + per block 2994/32 = 379.6
+  delay A/B 16/17 16/17  core A/B 82/88  out 35  (per iteration)
+crumpbit cpu: worst 183.6 <= cap 184
+crumpbit cpu: feed worst 203.6 <= feed cap 204
+dly: delayRun 211x1 + per block 689/32 + idle 2.0 = 234.5 (cap 252.0); with the feed 254.5 (cap 272.0)
+rvb: hbDown 18x0.5 + hbDown 9x1 + reverbProcess 25x0.5 + plateRun 219x0.5 + shimmerRun 77x0.0625 + rvbOut 41x0.5 + per block 712.25/32 + idle 2.0 = 189.5 (cap 191.8); with the feed 209.5 (cap 211.8)
+ech: monoPeak 9x1 + echoTapeRun 100x1 + echoProcess 14x0.25 + plateRun 149x0.25 + echoOut 91x0.25 + per block 992.25/32 + idle 2.0 = 205.5 (cap 210.5); with the feed 225.4 (cap 230.5)
+----- Drum async
+Drum_calcVoiceAsync: per-block longest 79, loops 0; calls ['
+----- link budget
+Flash : 705,100 / 753,664 B used, headroom 48,564 B
+ITCM  : 15,416 / 16,384 B
+DTCM  : statics 4,396 B
+FXBUF : 126,656 B at 0x20001140 (min 122,880, margin 3,776)
+----- colloid_cpu and katran_cpu, the composed lines (step 0: pwm6-par 400.8, clx-pwm6-par 447.6, katran 376.2)
+pwm6-par: loops 323.2 + per block 2482/32 = 400.8
+clx-pwm6-par: 400.8 + 46.8 = 447.6
+katran: loops 291.0 + per block 2726/32 = 376.2
+----- per-trigger paths (the fxTrig store): Alkaline_triggerVoice 173 -> 175, Colloid_triggerVoice 104 -> 106 (above);
+# ui_os loops against step 1's image (scratch p3/s1/lxr02.elf), compared directly:
+elf_loops: 185 baseline loops, 185 exact, 0 renamed, 0 missing; 185 loops now
+# paths against step 1: HiHat_triggerVoice 264 -> 277 (the base figure again: LTO relayout, per trigger),
+# Alkaline_triggerVoice 173 -> 175, Colloid_triggerVoice 104 -> 106 (per trigger: the fxTrig store).
+# Flash 701,108 (step 1) -> 705,100: +3,992 B.

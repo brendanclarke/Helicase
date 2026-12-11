@@ -1,0 +1,57 @@
+grep -E '^#define ADV_FX_' ../../Core/DSP/Instruments/InstrumentManager.h > build/gen/advfx_ids.host.h
+grep -E '^#define VOICE_FOLD_' ../../Core/DSPAudio/voiceFold.h > build/gen/voicefold_ids.host.h
+python3 extract.py --src ../../Core/DSPAudio/voiceFoldTables.c --body --out build/gen/voiceFoldTables.host.c
+python3 extract.py --src ../../Core/DSP/Instruments/Alkaline/AlkalineControl.h --body --out build/gen/AlkalineControl.host.h
+python3 extract.py --src ../../Core/MIDI/MidiPitch.h --body --out build/gen/MidiPitch.host.h
+python3 extract.py --src ../../Core/DSP/Instruments/Chorus/AdvFx.h --body --out build/gen/AdvFx.host.h
+python3 extract.py --src ../../Core/DSP/Instruments/Chorus/AdvFx.c --body --out build/gen/AdvFx.host.c
+python3 extract.py --src ../../Core/DSP/Instruments/Chorus/AdvFxTables.h --body --out build/gen/AdvFxTables.host.h
+python3 extract.py --src ../../Core/DSP/Instruments/Chorus/AdvFxTables.c --body --out build/gen/AdvFxTables.host.c
+python3 extract.py --src ../../Core/DSP/Instruments/Chorus/BbdChorus.h --body --out build/gen/BbdChorus.host.h
+python3 extract.py --src ../../Core/DSP/Instruments/Chorus/BbdChorus.c --body --out build/gen/BbdChorus.host.c
+python3 extract.py --src ../../Core/DSP/Instruments/Chorus/BbdChorusTables.h --body --out build/gen/BbdChorusTables.host.h
+python3 extract.py --src ../../Core/DSP/Instruments/Chorus/BbdChorusTables.c --body --out build/gen/BbdChorusTables.host.c
+cc -O2 -std=gnu11 -Wall -Wno-unused-function -fno-vectorize -fno-slp-vectorize -include prelude.h -Ibuild/gen -I. modules/advfx.c -o build/advfx -lm
+./build/advfx
+  phs alx smaller chain: 2 notches, contrast 20.7 dB
+  phs alx larger chain: 4 notches, contrast 21.3 dB
+  phs clx smaller chain: 2 notches, contrast 20.7 dB
+  phs clx larger chain: 3 notches, contrast 20.9 dB
+  phs clx-m smaller chain: 2 notches, contrast 20.7 dB
+  phs clx-m larger chain: 4 notches, contrast 21.3 dB
+advfx ADV-MIX0  failures: 0
+advfx ADV-MIXR  failures: 0
+advfx ADV-FOLD  failures: 0
+advfx ADV-PHS   failures: 0
+advfx ADV-CMB   failures: 0
+advfx ADV-TUNE  failures: 0
+advfx ADV-OCT   failures: 0
+advfx ADV-SLEW  failures: 0
+advfx ADV-ROUTE failures: 0
+advfx ADV-INIT  failures: 0
+advfx ADV-TEXT  failures: 0
+for b in fold cmb oct dir phs slew mixr glide; do mkdir -p build/break_adv_$b; done
+sed 's/#define ADV_K_TRI(x_)  adv_smmul(adv_foldAbs(adv_smlawb(d, (uint32_t)(x_), b)) - b, g)/#define ADV_K_TRI(x_)  adv_smmul(adv_foldAbs(adv_smlawb(d, (uint32_t)(x_), b)) - ADV_VF_Q22, g)/' \
+	  build/gen/AdvFx.host.c > build/break_adv_fold/AdvFx.host.c
+sed 's/uint32_t posq = ((w + ADV_CMB_RING) << 16) - s->tq;/uint32_t posq = ((w + ADV_CMB_RING) << 16) - s->tq - 65536u;/' \
+	  build/gen/AdvFx.host.c > build/break_adv_cmb/AdvFx.host.c
+sed 's/h1_ + (((h2_ - h1_) \* ((v_ < 0) ? -v_ : v_)) >> 15);/h1_ + 0 * (h2_ + v_);/' \
+	  build/gen/AdvFx.host.c > build/break_adv_oct/AdvFx.host.c
+sed 's/s->dph = (int32_t)((1.0f - alk_exp2f(s->lg)) \*/s->dph = (int32_t)((alk_exp2f(s->lg) - 1.0f) */' \
+	  build/gen/AdvFx.host.c > build/break_adv_dir/AdvFx.host.c
+sed 's/v = vS + bl \* (v - vS);/v = vS + 0.0f * bl;/' \
+	  build/gen/AdvFx.host.c > build/break_adv_phs/AdvFx.host.c
+sed 's/s->lg = lgT + (s->lg - lgT) \* ADV_OCT_ALK_KEEP;/s->lg = lgT;/' \
+	  build/gen/AdvFx.host.c > build/break_adv_slew/AdvFx.host.c
+perl -0pe 's/(h->form = c->form;\n\tif \()\(\(diff < 0\) \? -diff : diff\) < \(int32_t\)\(1u << sh\)\)/${1}0)/' \
+	  build/gen/AdvFx.host.c > build/break_adv_mixr/AdvFx.host.c
+sed 's/s->lgF = lgT + (s->lgF - lgT) \* ADV_CMB_GLIDE_KEEP;/s->lgF = lgT;/' \
+	  build/gen/AdvFx.host.c > build/break_adv_glide/AdvFx.host.c
+advfx_break_fold: caught (law ADV-FOLD fails as expected)
+advfx_break_cmb: caught (law ADV-CMB fails as expected)
+advfx_break_oct: caught (law ADV-OCT fails as expected)
+advfx_break_dir: caught (law ADV-OCT fails as expected)
+advfx_break_phs: caught (law ADV-PHS fails as expected)
+advfx_break_slew: caught (law ADV-SLEW fails as expected)
+advfx_break_mixr: caught (law ADV-MIXR fails as expected)
+advfx_break_glide: caught (law ADV-CMB fails as expected)

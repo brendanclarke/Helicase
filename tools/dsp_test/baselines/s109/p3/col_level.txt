@@ -1,0 +1,14 @@
+# S109 P3: the Colloid's nominal peak (col_level.c on the colloid harness, the landed sources), 2026-12-10.
+# The voice has random elements (the harness's rng is not seeded per run): five runs follow, then the peaks
+# of each (columns: stereo n63 v100, n51 v100, n75 v100, n63 v127; mono route n63 v100, v127).
+# Range over all 30 peaks above: 17,268 .. 28,742 = 0.53 .. 0.88 FS. AdvFx.c ADV_FOLD_IN_COL = 1 (no boost).
+init, stereo route         route 0 note 63 vel 100: peak  20168 (0.615 FS,   -4.2 dBFS) rms  7207.8
+init, stereo route         route 0 note 51 vel 100: peak  20977 (0.640 FS,   -3.9 dBFS) rms  7925.5
+init, stereo route         route 0 note 75 vel 100: peak  23571 (0.719 FS,   -2.9 dBFS) rms  7248.6
+init, stereo route         route 0 note 63 vel 127: peak  22893 (0.699 FS,   -3.1 dBFS) rms  8181.0
+init, mono route (type 0)  route 1 note 63 vel 100: peak  18903 (0.577 FS,   -4.8 dBFS) rms  7309.7
+init, mono route (type 0)  route 1 note 63 vel 127: peak  17268 (0.527 FS,   -5.6 dBFS) rms  5508.6
+24054 21174 24149 22836 23577 22479 
+23464 28742 21385 25767 21215 23760 
+19798 23456 20953 23308 22065 18219 
+21021 24373 24300 18644 24944 17373 

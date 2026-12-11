@@ -13,7 +13,7 @@
 
 #define INSTRUMENT_PARAM_FLAG_MORPHABLE       0x01u
 
-#define ADV_FX_OFF        0u
+#define ADV_FX_OFF          0u
 
 typedef enum {
     INSTRUMENT_TYPE_DRM = 0,

@@ -325,34 +325,46 @@ typedef enum {
 } instrument_special_writer_t;
 
 /*
- * The Advanced types' effect (S099 P2, user 2026-11-19; S109 P2: four more).
+ * The Advanced types' effect (S099 P2, user 2026-11-19; S109 P2: four more;
+ * S109 P3: the Drum's eight folds, fld removed).
  *
  * What:       the fx row (Effect Type, the first cell of the Advanced MIX
  *             page's last screen: fx dpt rte mix): ADV_FX_OFF 0 (no unit, no
  *             effect work), ADV_FX_CHORUS 1 (chr, the BBD chorus,
- *             BbdChorus.h), and S109 P2's ADV_FX_FOLD 2 (fld), ADV_FX_PHASER
- *             3 (phs), ADV_FX_COMB 4 (cmb), ADV_FX_OCTAVE 5 (oct; AdvFx.c).
- *             dpt (Effect Depth), rte (Effect Rate) and mix (Effect Mix) are
- *             the effect's three common rows; each type gives them its own
- *             meaning (the chorus reads dpt as its mode and depth,
- *             BBD_DPT_*; the others: AdvFx.c's header) and its own labels and
- *             value texts (advFxTypes[], menu.c menu_fxRow()).
+ *             BbdChorus.h), ADV_FX_PHASER 2 (phs), ADV_FX_COMB 3 (cmb),
+ *             ADV_FX_OCTAVE 4 (oct), and the Drum's WFd fold types in the
+ *             Drum's order (voiceFold.h VOICE_FOLD_*): ADV_FX_FOLD_TRI 5 (Tri)
+ *             ... ADV_FX_FOLD_FD2 12 (Fd2); AdvFx.c. dpt (Effect Depth), rte
+ *             (Effect Rate) and mix (Effect Mix) are the effect's three common
+ *             rows; each type gives them its own meaning (the chorus reads
+ *             dpt as its mode and depth, BBD_DPT_*; the folds vol and frq as
+ *             the Drum's; the others: AdvFx.c's header) and its own labels and
+ *             value texts (advFxTypes[], menu.c menu_fxRow()). The third row
+ *             is a mix on every type: 0 dry, 127 wet.
  * Why:        one screen of four cells on every Advanced type, whatever the
- *             effect. Append only: the byte is stored in every .col / .alk
- *             file. Every type except off holds the slot's one voice unit.
+ *             effect. The byte is stored in every .col / .alk file; S109 P3
+ *             renumbered the list (no migration: a stored 2..5 now names the
+ *             new ids). Every type except off holds the slot's one voice unit.
  * Accessors:  instrumentManager_writeFxType(), instrumentManager_unitsWanted(),
  *             the clx / alx async and sync cases (chr direct, the others
  *             through advFxTypes[]); instrumentManager_slotAdvFxType();
  *             Colloid/AlkalineParameters.c (the rows, the inactive cells);
  *             MenuText.h fxTypeNames.
  */
-#define ADV_FX_OFF        0u
-#define ADV_FX_CHORUS     1u
-#define ADV_FX_FOLD       2u
-#define ADV_FX_PHASER     3u
-#define ADV_FX_COMB       4u
-#define ADV_FX_OCTAVE     5u
-#define ADV_FX_COUNT      6u
+#define ADV_FX_OFF          0u
+#define ADV_FX_CHORUS       1u
+#define ADV_FX_PHASER       2u
+#define ADV_FX_COMB         3u
+#define ADV_FX_OCTAVE       4u
+#define ADV_FX_FOLD_TRI     5u     /* ADV_FX_FOLD_TRI + VOICE_FOLD_* */
+#define ADV_FX_FOLD_TRD     6u
+#define ADV_FX_FOLD_SIN     7u
+#define ADV_FX_FOLD_SND     8u
+#define ADV_FX_FOLD_ASN     9u
+#define ADV_FX_FOLD_CHB     10u
+#define ADV_FX_FOLD_TRI_INT 11u
+#define ADV_FX_FOLD_FD2     12u
+#define ADV_FX_COUNT        13u
 
 #define IM_SPECIAL_WRITER_MASK  0x1Fu
 #define IM_SPECIAL_OSC_MASK     0x60u

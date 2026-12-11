@@ -1,0 +1,75 @@
+# S109 P3 step 3: the final image: step 2 + the folds' bias / DC-term ramp, the phaser's LFO constant named,
+# make -B all, 2026-12-10
+----- advfx_cpu (every type <= chr on its engine; forms alx, clx stereo route, clx-m mono route)
+alx chr: loops 33+33+17 / 2 + (control 137 + render 58) / 32 = 47.59
+clx chr: loops max(52+29, 41+39) / 2 + (control 137 + render 63) / 32 = 46.75
+alx phs: loops 74 / 2 + (control 151 + render 38 + dispatch 38+11) / 32 + 0 VDIV x 14 / 32 = 44.44
+clx phs: loops 73 / 2 + (control 151 + render 46 + dispatch 44+15) / 32 + 0 VDIV x 14 / 32 = 44.50
+clx-m phs: loops 74 / 2 + (control 151 + render 45 + dispatch 44+15) / 32 + 0 VDIV x 14 / 32 = 44.97
+alx cmb: loops 37 / 1 + (control 220 + render 32 + dispatch 38+11) / 32 + 2 VDIV x 14 / 32 = 47.28
+clx cmb: loops 68 / 2 + (control 220 + render 39 + dispatch 44+15) / 32 + 2 VDIV x 14 / 32 = 44.81
+clx-m cmb: loops 68 / 2 + (control 220 + render 39 + dispatch 44+15) / 32 + 2 VDIV x 14 / 32 = 44.81
+alx oct: loops 71 / 2 + (control 131 + render 23 + dispatch 38+11) / 32 + 0 VDIV x 14 / 32 = 41.84
+clx oct: loops 73 / 2 + (control 131 + render 34 + dispatch 44+15) / 32 + 0 VDIV x 14 / 32 = 43.50
+clx-m oct: loops 71 / 2 + (control 131 + render 33 + dispatch 44+15) / 32 + 0 VDIV x 14 / 32 = 42.47
+alx Tri: loops 20 / 1 + (control 171 + render 9 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 28.91
+clx Tri: loops 31 / 1 + (control 171 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.38
+clx-m Tri: loops 20 / 1 + (control 171 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 29.34
+alx TrD: loops 20 / 1 + (control 171 + render 9 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 28.91
+clx TrD: loops 31 / 1 + (control 171 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.38
+clx-m TrD: loops 20 / 1 + (control 171 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 29.34
+alx Sin: loops 31 / 1 + (control 171 + render 13 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 40.03
+clx Sin: loops 31 / 1 + (control 171 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.38
+clx-m Sin: loops 31 / 1 + (control 171 + render 17 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.47
+alx SnD: loops 31 / 1 + (control 171 + render 13 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 40.03
+clx SnD: loops 31 / 1 + (control 171 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.38
+clx-m SnD: loops 31 / 1 + (control 171 + render 17 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.47
+alx Asn: loops 29 / 1 + (control 171 + render 12 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 38.00
+clx Asn: loops 31 / 1 + (control 171 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.38
+clx-m Asn: loops 29 / 1 + (control 171 + render 16 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 38.44
+alx Chb: loops 21 / 1 + (control 171 + render 11 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 29.97
+clx Chb: loops 34 / 1 + (control 171 + render 16 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 43.44
+clx-m Chb: loops 21 / 1 + (control 171 + render 15 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 30.41
+alx TrI: loops 20 / 1 + (control 171 + render 9 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 28.91
+clx TrI: loops 31 / 1 + (control 171 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.38
+clx-m TrI: loops 20 / 1 + (control 171 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 29.34
+alx Fd2: loops 27 / 1 + (control 171 + render 9 + dispatch 38+11) / 32 + 4 VDIV x 14 / 32 = 35.91
+clx Fd2: loops 31 / 1 + (control 171 + render 14 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 40.38
+clx-m Fd2: loops 27 / 1 + (control 171 + render 13 + dispatch 44+15) / 32 + 4 VDIV x 14 / 32 = 36.34
+advfx_cpu exit 0
+----- ui_os_check against baselines/s109/p3/ui_os_base
+elf_loopdump: 185 loops in 87 symbols -> build/ui_os_loops_now.txt
+elf_loops: 178 baseline loops, 161 exact, 0 renamed, 17 missing; 185 loops now
+23,24c23,24
+< Alkaline_triggerVoice: per-block longest 173, loops 0
+< Colloid_triggerVoice: per-block longest 104, loops 0
+---
+> Alkaline_triggerVoice: per-block longest 175, loops 0
+> Colloid_triggerVoice: per-block longest 106, loops 0
+----- ui_os loops against step 1's image (scratch p3/s1/lxr02.elf), compared directly
+elf_loops: 185 baseline loops, 185 exact, 0 renamed, 0 missing; 185 loops now
+----- elf_p4_check
+elf_loops: 84 baseline loops, 84 exact, 0 renamed, 0 missing; 84 loops now
+elf_hotloops: 37 hot loops equal, 0 shrank, 0 grew (12 other fragments not compared)
+----- mixer per-block
+mixer_calcNextSampleBlock: per-block longest 773, loops 0; calls ['Alk
+----- elf_s099_check
+elf_loops: 16 baseline loops, 16 exact, 0 renamed, 0 missing; 16 loops now
+----- colloid_cpu / katran_cpu / crumpbit_cpu / space_cpu
+pwm6-par: loops 323.2 + per block 2482/32 = 400.8
+clx-pwm6-par: 400.8 + 46.8 = 447.6
+katran: loops 291.0 + per block 2726/32 = 376.2
+crumpbit cpu: worst 183.6 <= cap 184
+crumpbit cpu: feed worst 203.6 <= feed cap 204
+dly: delayRun 211x1 + per block 689/32 + idle 2.0 = 234.5 (cap 252.0); with the feed 254.5 (cap 272.0)
+rvb: hbDown 18x0.5 + hbDown 9x1 + reverbProcess 25x0.5 + plateRun 219x0.5 + shimmerRun 77x0.0625 + rvbOut 41x0.5 + per block 712.25/32 + idle 2.0 = 189.5 (cap 191.8); with the feed 209.5 (cap 211.8)
+ech: monoPeak 9x1 + echoTapeRun 100x1 + echoProcess 14x0.25 + plateRun 149x0.25 + echoOut 91x0.25 + per block 992.25/32 + idle 2.0 = 205.5 (cap 210.5); with the feed 225.4 (cap 230.5)
+----- Drum async
+Drum_calcVoiceAsync: per-block longest 79, loops 0; calls ['
+----- link budget
+Flash : 705,236 / 753,664 B used, headroom 48,428 B
+ITCM  : 15,416 / 16,384 B
+DTCM  : statics 4,396 B
+FXBUF : 126,656 B at 0x20001140 (min 122,880, margin 3,776)
+----- voice structs (arm-none-eabi-gcc sizeof; HEAD 636 / 1,248): the slot is INSTRUMENT_RUNTIME_SLOT_BYTES 1,264
+AlkalineVoice 640, ColloidVoice 1,252
